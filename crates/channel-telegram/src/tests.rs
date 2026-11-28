@@ -2153,12 +2153,24 @@ async fn a_pasted_secret_never_reaches_the_inbox_file_the_daemon_or_a_raw_consum
     );
 
     channel.poll_once().await.unwrap();
-    // The whole file, as bytes: no record anywhere holds a fragment of a value.
+    // The whole file, as bytes: no record anywhere holds a fragment of a value. Only fragments
+    // that cannot occur by chance are searched in the raw bytes: a bare "4111" or "1111" shows up
+    // in the file's own epoch-millisecond timestamps and random ids about once in 250 runs, so
+    // those short digit runs are looked for in what the sender wrote (the stored payload) instead.
     let file = std::fs::read_to_string(dir.path().join("telegram-inbox.jsonl")).unwrap();
-    for fragment in ["Ab12Cd34", "Mn34", "4111", "1111"] {
+    for fragment in ["Ab12Cd34", "Mn34", "4111 1111", "1111 1111", "41111111"] {
         assert!(!file.contains(fragment), "inbox file holds {fragment}");
     }
     let records = inbox_records(dir.path());
+    for record in &records {
+        let payload = record["payload"].to_string();
+        for fragment in ["Ab12Cd34", "Mn34", "4111", "1111"] {
+            assert!(
+                !payload.contains(fragment),
+                "inbox payload holds {fragment}: {payload}"
+            );
+        }
+    }
     let first = |id: i64| records.iter().find(|r| r["update_id"] == id).unwrap();
     assert_eq!(
         first(1)["payload"]["message"]["text"],
