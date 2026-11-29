@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 
 use axum::{
     Json,
-    extract::{Path, Query, State},
+    extract::{Path, State},
     http::StatusCode,
 };
 use protocol::{BotId, Event};
@@ -26,7 +26,11 @@ use workflow_replay::{
 };
 
 use super::{WorkflowDto, WorkflowScope, privacy, store, store_error};
-use crate::{ApiError, AppState, error::ErrorBody, routes::ApiJson};
+use crate::{
+    ApiError, AppState,
+    error::ErrorBody,
+    routes::{ApiJson, ApiQuery},
+};
 
 /// Largest import file accepted, in bytes.
 pub(crate) const MAX_IMPORT_BYTES: usize = 256 * 1024;
@@ -389,7 +393,7 @@ pub(crate) async fn duplicate(
 pub(crate) async fn export(
     State(s): State<AppState>,
     Path(name): Path<String>,
-    Query(scope): Query<WorkflowScope>,
+    ApiQuery(scope): ApiQuery<WorkflowScope>,
 ) -> Result<Json<WorkflowExport>, ApiError> {
     tokio::task::spawn_blocking(move || {
         let mut wf = store(&s, BotId(scope.bot_id))?
@@ -555,7 +559,7 @@ fn history_of(s: &AppState, bot: BotId, name: &str) -> Result<Vec<WorkflowRunRec
 pub(crate) async fn history(
     State(s): State<AppState>,
     Path(name): Path<String>,
-    Query(scope): Query<WorkflowScope>,
+    ApiQuery(scope): ApiQuery<WorkflowScope>,
 ) -> Result<Json<Vec<WorkflowRunRecord>>, ApiError> {
     tokio::task::spawn_blocking(move || {
         let bot = BotId(scope.bot_id);

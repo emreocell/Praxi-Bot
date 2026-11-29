@@ -3604,6 +3604,10 @@
         "hint": "El chat ha avanzado. Recárgalo y luego edita o regenera el mensaje más reciente.",
         "title": "Este ya no es el último mensaje"
       },
+      "method_not_allowed": {
+        "hint": "Usa los controles de esta pantalla o recarga la app e inténtalo de nuevo.",
+        "title": "Esta acción no se admite aquí"
+      },
       "modified_since": {
         "hint": "Restaurar sobrescribiría tus cambios más recientes. Revísalos primero.",
         "title": "Algunos archivos cambiaron después de que el bot los tocara"

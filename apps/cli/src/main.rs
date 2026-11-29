@@ -1,5 +1,12 @@
 //! Command-line interface entry point for the Praxi-Bot agent (`bot`).
 
+/// `println!` that survives a closed stdout pipe (see `stdout_pipe`).
+macro_rules! outln {
+    ($($arg:tt)*) => {
+        $crate::stdout_pipe::line(format_args!($($arg)*))
+    };
+}
+
 mod backup_cmd;
 mod backup_crypto;
 mod bot_ref;
@@ -47,6 +54,7 @@ mod remote;
 mod serve;
 mod server_target;
 mod skills_cmd;
+mod stdout_pipe;
 mod update;
 mod view_targets;
 mod voice_gemini;
@@ -833,6 +841,11 @@ static SERVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 
 fn main() {
     if let Err(e) = run() {
+        // Only a client command's own stdout going away is quiet (see
+        // `stdout_pipe`); SIGPIPE stays ignored so servers never die on a dead pipe.
+        if stdout_pipe::is_quiet_exit(&*e) {
+            std::process::exit(0);
+        }
         if SERVING.load(std::sync::atomic::Ordering::Relaxed) {
             let reason = if e.to_string().contains("no usable provider") {
                 "no usable provider"
@@ -875,7 +888,7 @@ fn run() -> Result<()> {
     }
     let cli = Cli::parse();
     let Some(command) = &cli.command else {
-        println!(
+        outln!(
             "Praxi-Bot CLI. Run `bot setup` to configure a provider and first bot, or `bot --help` to list commands."
         );
         return Ok(());
@@ -913,7 +926,7 @@ fn run() -> Result<()> {
     // Lets browser discovery find a browser installed into this data directory, once its
     // manifest checks out.
     daemon_api::browser_install::register(&data_dir);
-    let mut say = |s: &str| println!("{s}");
+    let mut say = |s: &str| stdout_pipe::line(format_args!("{s}"));
 
     if cli.remote.is_some()
         && !matches!(
@@ -995,9 +1008,13 @@ fn run() -> Result<()> {
         } => return mcp_serve::run(&cli, args, &data_dir),
         Command::Token { action } => {
             let client = make_client(&cli, &data_dir)?;
-            let result =
-                current_thread_runtime()?.block_on(mcp_serve::token_command(&client, action))?;
-            println!("{}", serde_json::to_string_pretty(&result)?);
+            let json = cli.json;
+            current_thread_runtime()?.block_on(mcp_serve::token_command(
+                &client,
+                action,
+                json,
+                &mut stdout_pipe::client_stdout(),
+            ))?;
             return Ok(());
         }
         Command::Serve { .. } => return run_serve(&cli, command, &data_dir),
@@ -1068,7 +1085,7 @@ fn run() -> Result<()> {
         Command::Providers {
             action: ProvidersCmd::List,
         } if cli.json => {
-            println!(
+            outln!(
                 "{}",
                 serde_json::to_string_pretty(&commands::providers_list_json(&data_dir)?)?
             );
@@ -1103,7 +1120,7 @@ fn run() -> Result<()> {
     };
 
     match command {
-        Command::Setup(c) => run_setup(c, &env),
+        Command::Setup(c) => run_setup(c, &env, &cli),
         Command::Backup { action } => backup_cmd::run(
             action,
             &data_dir,
@@ -1128,7 +1145,7 @@ fn run() -> Result<()> {
         } => run_discord(&cli, &data_dir, store, action, &mut say),
         Command::Secrets { action } => match action {
             SecretsCmd::List if cli.json => {
-                println!(
+                outln!(
                     "{}",
                     serde_json::to_string_pretty(&commands::secrets_list_json(store)?)?
                 );
@@ -1269,7 +1286,7 @@ fn run_doctor(cli: &Cli, c: &DoctorCmd, data_dir: &std::path::Path) -> Result<()
     };
     let checks = doctor::run_checks(&env);
     if cli.json {
-        println!(
+        outln!(
             "{}",
             serde_json::to_string_pretty(&doctor::to_json(&checks))?
         );
@@ -1492,7 +1509,8 @@ fn make_client(cli: &Cli, data_dir: &std::path::Path) -> Result<Client> {
             };
             client::fail(client::exit::AUTH, msg)
         })?,
-        None => return Err(no_verified_daemon()),
+        // An address was chosen (`--url`) but there is nothing to authenticate with.
+        None => return Err(missing_token_for_url(&base)),
     };
     // The owner key of this data dir: present when the daemon is a terminal
     // `bot serve` or a host, absent for a daemon the app started (memory only).
@@ -1518,10 +1536,19 @@ fn make_client(cli: &Cli, data_dir: &std::path::Path) -> Result<Client> {
     Ok(client)
 }
 
-fn no_verified_daemon() -> Box<dyn std::error::Error> {
+fn missing_token_for_url(base: &str) -> Box<dyn std::error::Error> {
     client::fail(
         client::exit::AUTH,
-        "no verified Praxi daemon for this data directory (its recorded process must own the          loopback port, run as you and be this `bot` binary); start `bot serve`, or set          `BOT_API_TOKEN` with `--url` to a daemon you trust",
+        format!(
+            "no API token for {base}: the on-disk token is only sent to this data directory's verified daemon; set `BOT_API_TOKEN` to the token of the daemon you trust"
+        ),
+    )
+}
+
+fn no_verified_daemon() -> Box<dyn std::error::Error> {
+    client::fail(
+        client::exit::UNREACHABLE,
+        "no verified Praxi daemon for this data directory (its recorded process must own the loopback port, run as you and be this `bot` binary); start `bot serve`, or set `BOT_API_TOKEN` with `--url` to a daemon you trust",
     )
 }
 
@@ -1697,7 +1724,7 @@ fn run_client(cli: &Cli, command: &Command, data_dir: &std::path::Path) -> Resul
         Some((_, proxy)) => Client::new(&proxy.base_url, proxy.token.clone()),
         None => make_client(cli, data_dir)?,
     };
-    let mut out = std::io::stdout().lock();
+    let mut out = stdout_pipe::client_stdout();
     let json = cli.json;
     let outcome = rt.block_on(async {
         match command {
@@ -2020,7 +2047,7 @@ async fn run_schedules(
     }
 }
 
-fn run_setup(c: &SetupCmd, env: &SetupEnv<'_>) -> Result<()> {
+fn run_setup(c: &SetupCmd, env: &SetupEnv<'_>, cli: &Cli) -> Result<()> {
     let plan = if let Some(provider) = &c.provider {
         let args = SetupArgs {
             provider: provider.clone(),
@@ -2042,32 +2069,53 @@ fn run_setup(c: &SetupCmd, env: &SetupEnv<'_>) -> Result<()> {
         wizard::run_wizard(&mut TerminalPrompter, env)?
     };
     let out = wizard::apply_plan(&plan, env)?;
-    println!(
+    outln!(
         "Provider: {}{}",
         out.provider_id,
         if out.is_default { " (default)" } else { "" }
     );
     if let Some(m) = &out.model_ref {
-        println!("Model:    {m}");
+        outln!("Model:    {m}");
     }
     if let Some(s) = &out.secret_name {
-        println!("Secret:   {s} (API key stored in secret backend)");
+        outln!("Secret:   {s} (API key stored in secret backend)");
     }
     match out.bot_id {
         Some(id) => {
-            println!("Bot:      {id}");
-            println!(
+            outln!("Bot:      {id}");
+            outln!(
                 "Next: run `bot serve` to start the daemon, then `bot chat {id} \"Hello\"` to chat."
             );
         }
-        None => println!(
+        None => outln!(
             "No default model was selected, so no bot was created. Set one with `bot providers default {} --model <MODEL>`, then create a bot with `bot bots add <FILE>`.",
             out.provider_id
         ),
     }
     if let Some(hint) = import_cmd::setup_hint(env.data_dir) {
-        println!("{hint}");
+        outln!("{hint}");
     }
+    reload_providers_if_daemon_running(cli, env.data_dir)?;
+    Ok(())
+}
+
+/// Pick up `providers.toml` without making the user restart `bot serve`.
+fn reload_providers_if_daemon_running(cli: &Cli, data_dir: &std::path::Path) -> Result<()> {
+    let Ok(Some(_)) = recorded_daemon(data_dir) else {
+        return Ok(());
+    };
+    let Ok(client) = make_client(cli, data_dir) else {
+        return Ok(());
+    };
+    let Some(key) = client.owner_key() else {
+        return Ok(());
+    };
+    let _ = current_thread_runtime()?.block_on(client.request_owner(
+        reqwest::Method::POST,
+        "/v1/providers/reload",
+        None,
+        key,
+    ));
     Ok(())
 }
 

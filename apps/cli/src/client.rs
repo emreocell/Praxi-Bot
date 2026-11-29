@@ -240,6 +240,11 @@ impl Client {
         self
     }
 
+    #[must_use]
+    pub fn owner_key(&self) -> Option<&str> {
+        self.owner_key.as_deref()
+    }
+
     /// Record why the owner key is missing (see [`load_owner_key`]); used for messages only.
     #[must_use]
     pub fn with_owner_access(mut self, access: OwnerAccess) -> Self {
@@ -265,11 +270,21 @@ impl Client {
     }
 
     fn unreachable(&self, e: &reqwest::Error) -> Box<dyn std::error::Error> {
-        if e.is_connect() || e.is_timeout() {
+        if e.is_connect() {
             fail(
                 exit::UNREACHABLE,
                 format!(
                     "daemon not reachable at {}; start it with `bot serve` or check `--port` / `--url`",
+                    self.base
+                ),
+            )
+        } else if e.is_timeout() {
+            // Same code as before the message was reworded: scripts that retry
+            // on 3 keep working; only the text says the daemon may be busy.
+            fail(
+                exit::UNREACHABLE,
+                format!(
+                    "daemon request to {} timed out; the daemon may still be working — retry or check `bot status`",
                     self.base
                 ),
             )
@@ -319,7 +334,19 @@ impl Client {
 
     /// Send a request, return the JSON body (`Null` for empty bodies).
     pub async fn request(&self, method: Method, path: &str, body: Option<Value>) -> Result<Value> {
-        self.request_with(method, path, body, None).await
+        self.request_with(method, path, body, None, Duration::from_secs(30))
+            .await
+    }
+
+    /// Like [`Self::request`] but with a longer HTTP timeout (MCP server enablement).
+    pub async fn request_long(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+        timeout: Duration,
+    ) -> Result<Value> {
+        self.request_with(method, path, body, None, timeout).await
     }
 
     /// Send a request and return the raw body. Chat export answers with
@@ -356,7 +383,8 @@ impl Client {
         body: Option<Value>,
         owner_key: &str,
     ) -> Result<Value> {
-        self.request_with(method, path, body, Some(owner_key)).await
+        self.request_with(method, path, body, Some(owner_key), Duration::from_secs(30))
+            .await
     }
 
     async fn request_with(
@@ -365,6 +393,7 @@ impl Client {
         path: &str,
         body: Option<Value>,
         owner_key: Option<&str>,
+        timeout: Duration,
     ) -> Result<Value> {
         self.verify_peer()?;
         let owner_key = owner_key.or_else(|| {
@@ -376,7 +405,7 @@ impl Client {
             .http
             .request(method, format!("{}{path}", self.base))
             .bearer_auth(&self.token)
-            .timeout(Duration::from_secs(30));
+            .timeout(timeout);
         if let Some(key) = owner_key {
             rb = rb.header(daemon_api::owner::OWNER_HEADER, key);
         }
@@ -385,8 +414,19 @@ impl Client {
         }
         let resp = rb.send().await.map_err(|e| self.unreachable(&e))?;
         let resp = self.check(resp).await?;
+        if resp.status() == StatusCode::NO_CONTENT {
+            return Ok(Value::Null);
+        }
         let bytes = resp.bytes().await?;
-        Ok(serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+        if bytes.is_empty() {
+            return Ok(Value::Null);
+        }
+        serde_json::from_slice(&bytes).map_err(|e| {
+            fail(
+                exit::GENERIC,
+                format!("daemon returned invalid JSON from {path}: {e}"),
+            )
+        })
     }
 
     /// `GET /v1/health` (no token needed).
