@@ -100,6 +100,9 @@ impl Page {
 
 #[async_trait]
 impl BrowserDriver for Page {
+    async fn has_payment_form(&self) -> bool {
+        false // This fake has no payment controls.
+    }
     fn live_handover(&self) -> bool {
         true
     }

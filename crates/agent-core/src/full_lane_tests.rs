@@ -829,6 +829,139 @@ async fn a_checkout_page_asks_for_each_trusted_initiator_and_each_call() {
     }
 }
 
+/// A money tool that records the payment approval it ran with. `page`: the payment token it
+/// reads (a browser checkout), or none (a payment the browser cannot bind).
+struct PhonePay {
+    spec: tool_registry::ToolSpec,
+    page: Option<u64>,
+    seen: parking_lot::Mutex<Vec<tool_registry::PaymentApproval>>,
+}
+
+#[async_trait::async_trait]
+impl tool_registry::Tool for PhonePay {
+    fn spec(&self) -> &tool_registry::ToolSpec {
+        &self.spec
+    }
+
+    async fn payment_page(&self, _: &tool_registry::ToolContext, _: &Value) -> Option<u64> {
+        self.page
+    }
+
+    async fn checkout_facts(
+        &self,
+        _: &tool_registry::ToolContext,
+        _: &Value,
+    ) -> Option<tool_registry::CheckoutFacts> {
+        Some(tool_registry::CheckoutFacts {
+            domain: Some("shop.example".into()),
+            merchant: Some("Shop".into()),
+            amount: Some("€12.00".into()),
+            screenshot: None,
+            binding: self.page,
+        })
+    }
+
+    async fn call(
+        &self,
+        ctx: &tool_registry::ToolContext,
+        _: Value,
+    ) -> Result<tool_registry::ToolOutput, tool_registry::ToolError> {
+        self.seen.lock().push(ctx.payment.clone());
+        Ok(tool_registry::ToolOutput::text("paid"))
+    }
+}
+
+/// Second security review of the phone approval: an approval from the phone reaches the tool
+/// only as the narrower `PaymentApproval::Remote` of the bound checkout, never as `Approved`
+/// (which would lift the payment network block); a phone approval of a money call the browser
+/// cannot bind is refused, and a card that is not a money ask cannot be approved from the phone.
+#[tokio::test]
+async fn a_phone_approval_runs_only_as_the_narrow_remote_approval() {
+    use tool_registry::PaymentApproval;
+
+    for (name, category, page) in [
+        ("browser_click", PermissionCategory::Browser, Some(7)),
+        ("pay_cli", PermissionCategory::Money, None),
+    ] {
+        let env = setup();
+        let tool = Arc::new(PhonePay {
+            spec: with_class(name, Effect::Write, category, ContentClass::none(), "").spec,
+            page,
+            seen: parking_lot::Mutex::new(Vec::new()),
+        });
+        let fake = Fake::new(vec![
+            calls(&[("p1", name, json!({"ref": "e1"}))]),
+            text("Done"),
+        ]);
+        let lp = make_loop(
+            &env.storage,
+            env.bot,
+            &fake,
+            &[],
+            profile(FULL),
+            lane_cfg(Policy::full()),
+        );
+        assert!(lp.sh.tools.register(tool.clone()));
+        let mut rx = lp.subscribe();
+        let run = start_run(&lp, &env, Start::Owner, "pay the order");
+        let event = until(&mut rx, |e| {
+            matches!(e, Event::ApprovalNeeded(_) | Event::RunFinished(_))
+        })
+        .await;
+        let Event::ApprovalNeeded(card) = event else {
+            panic!("{name}: no card: {event:?}");
+        };
+        assert_eq!(card.details.as_ref().unwrap()["money_movement"], true);
+        if page.is_none() {
+            // Not bound to a checkout: not offered on the phone, and not approvable there.
+            assert!(lp.approve_from_phone(card.call_id, env.user).is_err());
+            assert!(
+                lp.is_pending(card.call_id),
+                "{name}: still waits for the app"
+            );
+            assert!(tool.seen.lock().is_empty());
+            lp.cancel(run).unwrap();
+            continue;
+        }
+        assert_eq!(card.details.as_ref().unwrap()["checkout"]["bound"], true);
+        lp.approve_from_phone(card.call_id, env.user).unwrap();
+        let event = until(&mut rx, |e| matches!(e, Event::RunFinished(_))).await;
+        assert!(matches!(event, Event::RunFinished(_)), "{event:?}");
+        assert!(matches!(
+            tool.seen.lock().as_slice(),
+            [PaymentApproval::Remote(7)]
+        ));
+    }
+
+    // Not a money ask: the phone cannot approve it, and the ask still waits for the app.
+    let env = setup();
+    let fake = Fake::new(vec![
+        calls(&[("w", "write_note", json!({"path": "a.txt"}))]),
+        text("Done"),
+    ]);
+    let note = Arc::new(crate::tests::tool("write_note", Effect::Write, "ok"));
+    let lp = make_loop(
+        &env.storage,
+        env.bot,
+        &fake,
+        &[&note],
+        profile(""),
+        crate::tests::cfg(Policy::read_and_draft()),
+    );
+    let mut rx = lp.subscribe();
+    let run = start_run(&lp, &env, Start::Owner, "write it");
+    let event = until(&mut rx, |e| {
+        matches!(e, Event::ApprovalNeeded(_) | Event::RunFinished(_))
+    })
+    .await;
+    let Event::ApprovalNeeded(card) = event else {
+        panic!("no card: {event:?}");
+    };
+    assert!(lp.approve_from_phone(card.call_id, env.user).is_err());
+    assert!(lp.is_pending(card.call_id));
+    lp.cancel(run).unwrap();
+}
+
 /// Nobody is at the screen of an unattended Full run: its question is parked, not answered. The
 /// model is told not to pick an answer (a default it chose may be text a page, a mail or the
 /// trigger's payload planted) and to end its turn with the question, so the owner reads it in the

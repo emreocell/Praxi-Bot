@@ -231,6 +231,24 @@ ya da çok büyük dosyalar 6 çıkış koduyla başarısız olur.
 | --- | --- |
 | `bot bots list` | Botları listeler |
 | `bot bots add <FILE>` | Bir profil TOML dosyasından bot oluşturur |
+| `bot bots engine <BOT> --mode native\|governed [--level LEVEL] [--workspace DIR] [--yes]` | Botun dosya ve kabuk işlemlerini kimin çalıştıracağını seçer (yalnızca sahip) |
+
+`bot bots engine`, masaüstündeki motor ayarlarının terminaldeki karşılığıdır. `--mode governed`
+(her botun varsayılanı) dosya ve kabuğu Praxi'nin kendi araçlarıyla çalıştırır ve her işlemde
+sorar. `--mode native` bunları botun kodlama CLI'sine (`cli:<engine>` modeli) bırakır: CLI
+dosyaları kendisi değiştirir, komutları kendisi çalıştırır; çalışma klasörü `--workspace` ile
+verilir (verilmezse Praxi bot için bir klasör açar), onay düzeyi `--level` ile seçilir (`ask`,
+`accept_edits`, `auto` veya `full`). Praxi bu işlemleri görmez ve denetlemez. Komut önce bu riski
+yazar ve bir şeyi değiştirmeden önce `--yes` ister. Codex her zaman native modu ister: hâlâ
+governed olan bir Codex botunun turu `engine_needs_native` ile biter ve mesajda bu komut yazar.
+
+Yalnızca sahibin yapabildiği işlemler (bu komut, izin ön ayarı, araç listesi veya CLI modeli olan
+bir bot oluşturmak, bot silmek, onaylar) bu veri klasörünün sahip anahtarını ister. `bot`, okuma
+hakkı varsa anahtarı kendisi gönderir: daemon bu veri klasörünün doğrulanmış `bot serve` (veya
+servis) süreci olmalı, senin hesabınla çalışmalı ve `owner-key` dosyası yalnızca senin
+okuyabildiğin sıradan bir dosya olmalı. Masaüstü uygulamasının başlattığı daemon sahip anahtarını
+yalnızca bellekte tutar; bu işlemler için uygulamayı kullan. Başka bir makinedeki daemon için
+komutu o makinede çalıştır. Anahtar asla yazdırılmaz veya günlüğe yazılmaz.
 
 ### `bot profile`
 

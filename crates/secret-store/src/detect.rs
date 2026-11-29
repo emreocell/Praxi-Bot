@@ -237,6 +237,11 @@ const SCAN_CONTEXT: usize = 4 * 1024;
 /// Find suspected secrets in `text`. Results are sorted by start and do not
 /// overlap; a known shape wins over a labelled match on the same bytes.
 ///
+/// The text is also read in folded form (see [`crate::fold`]): invisible
+/// characters such as a zero-width space inside `pass\u{200B}word` are
+/// ignored and compatibility forms such as full-width letters count as their
+/// plain counterparts. Spans always refer to `text` as given.
+///
 /// Pure and local. The text is read in fixed-size windows (a candidate
 /// belongs to the piece that holds its first byte), so the work is linear in
 /// the length of `text` and no part of a long text goes unscanned. A shape
@@ -244,6 +249,36 @@ const SCAN_CONTEXT: usize = 4 * 1024;
 /// window's far edge, so its tail stays; no real credential is that long.
 #[must_use]
 pub fn detect_secrets(text: &str) -> Vec<SecretCandidate> {
+    let mut out = detect_in(text);
+    let folds = crate::fold::folds(text);
+    if folds.is_empty() {
+        return out;
+    }
+    for fold in &folds {
+        out.extend(detect_in(&fold.text).into_iter().map(|c| {
+            let span = fold.span(c.span());
+            SecretCandidate {
+                start: span.start,
+                end: span.end,
+                ..c
+            }
+        }));
+    }
+    // Same rule as in `detect_in`: earliest first, longest first, no overlaps.
+    out.sort_by_key(|c| (c.start, std::cmp::Reverse(c.end)));
+    let mut last_end = 0usize;
+    out.retain(|c| {
+        let keep = c.start >= last_end;
+        if keep {
+            last_end = c.end;
+        }
+        keep
+    });
+    out
+}
+
+/// [`detect_secrets`] on the text exactly as it is.
+fn detect_in(text: &str) -> Vec<SecretCandidate> {
     // A private key block can be long, so it is found over the whole text.
     let mut known: Vec<SecretCandidate> = Vec::new();
     detect_private_keys(text, &mut known);

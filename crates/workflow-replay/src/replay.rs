@@ -669,7 +669,8 @@ impl Replayer {
         };
         let unchanged = match authorization.payment {
             PaymentApproval::Unchecked => true,
-            PaymentApproval::Check => page.is_none(),
+            // A phone approval is for one live click, never a replayed step on a checkout.
+            PaymentApproval::Check | PaymentApproval::Remote(_) => page.is_none(),
             PaymentApproval::Approved(approved) => page == Some(approved),
         };
         if unchanged {

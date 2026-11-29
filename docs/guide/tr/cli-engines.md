@@ -68,6 +68,8 @@ Her botun bir motor kipi vardır. Bunu yalnızca yerel sahip ayarlayabilir (bot 
 
 Varsayılan düzey **Sor**'dur. **Tam erişim** için her bot başına ayrı bir onay gerekir. Bir botu kendi araçlarıyla çalışmaya geçirmek de onay ister; ikisi de denetim günlüğüne yazılır.
 
+Daemon'un çalıştığı makinede bir terminalden `bot bots engine <bot> --mode native --yes` uygulamayla aynı işi yapar (bkz. [CLI başvurusu](cli-reference.md#bot-bots)); `--yes` olmadan yalnızca riski yazar. Codex yalnızca böyle çalışır: hâlâ governed olan bir Codex botunun ilk turu `engine_needs_native` ile biter ve mesajda bu komut yazar.
+
 | CLI | Sor | Düzenlemeleri kabul et | Otomatik | Tam erişim |
 | --- | --- | --- | --- | --- |
 | Claude Code | `--permission-mode default` (yeni sürümlerde `manual`) | `acceptEdits` | `auto` | `bypassPermissions` |

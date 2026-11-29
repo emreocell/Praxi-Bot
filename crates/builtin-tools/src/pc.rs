@@ -326,6 +326,13 @@ impl ToolWrapper for Renamed {
     async fn payment_page(&self, ctx: &ToolContext, input: &Value) -> Option<u64> {
         self.inner.payment_page(ctx, input).await
     }
+    async fn checkout_facts(
+        &self,
+        ctx: &ToolContext,
+        input: &Value,
+    ) -> Option<tool_registry::CheckoutFacts> {
+        self.inner.checkout_facts(ctx, input).await
+    }
     async fn approval_details(
         &self,
         ctx: &ToolContext,
@@ -767,6 +774,16 @@ impl ToolWrapper for Dispatch {
             Err(_) => None,
         }
     }
+    async fn checkout_facts(
+        &self,
+        ctx: &ToolContext,
+        input: &Value,
+    ) -> Option<tool_registry::CheckoutFacts> {
+        match self.family.tool(ctx, &self.spec.name) {
+            Ok(t) => t.checkout_facts(ctx, input).await,
+            Err(_) => None,
+        }
+    }
     async fn approval_details(
         &self,
         ctx: &ToolContext,
@@ -1077,11 +1094,12 @@ mod tests {
                 .await
                 .is_some()
         );
+        // An unreadable remote page may contain payment controls, even on a shop URL.
         assert!(
             click(&shop)
                 .payment_page(&ctx_of("bot-a"), &json!({"ref": "e1"}))
                 .await
-                .is_none()
+                .is_some()
         );
     }
 
