@@ -35,6 +35,7 @@ mod exec;
 mod full_autonomy;
 mod grounding;
 mod history;
+mod image_generate;
 mod knowledge;
 mod ledger;
 mod loops;
@@ -148,9 +149,10 @@ pub use profile::{
 pub use scoped_grant::{Scope, ScopeKind};
 pub use shared::{
     ApprovalScope, CategoryDecision, Delivery, EffectivePolicy, ExternalSource, Grant, GrantTarget,
-    HandoverInfo, LoopError, MessageMode, MissionTarget, Providers, QueuedMessage, ScheduleWork,
-    SecretRequestInfo, SkillHintFn, SkillHints, StreamItem, WorkspaceWarningEvent, build_providers,
-    embedding_key_resolver, initiator_of, occurrence_kind, schedule_id_of,
+    HandoverInfo, LoopError, MessageMode, MissionHandoverNotice, MissionTarget, Providers,
+    QueuedMessage, ScheduleWork, SecretRequestInfo, SkillHintFn, SkillHints, StreamItem,
+    WorkspaceWarningEvent, build_providers, embedding_key_resolver, initiator_of, occurrence_kind,
+    schedule_id_of,
 };
 pub use site_profiles::ApprovalSubject;
 pub use subagent::MAX_DEPTH as MAX_SUBAGENT_DEPTH;

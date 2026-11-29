@@ -4027,19 +4027,6 @@ fn mission_refusal_text(why: &str) -> String {
     )
 }
 
-/// What the model reads when a CAPTCHA ends the work on an item of a mission: the item is
-/// given up (nobody can solve it from the ledger), the session moves on.
-fn mission_give_up_text(key: Option<&str>, reason: &str) -> String {
-    match key {
-        Some(key) => format!(
-            "Not waiting: this is a mission, so a person is not asked right now, and a CAPTCHA cannot be solved from the ledger. Item {key:?} is given up ({reason}); the report lists it. Do not retry the site. Take the next open item now."
-        ),
-        None => format!(
-            "Not waiting: this is a mission, so a person is not asked right now, and a CAPTCHA cannot be solved from the ledger. Mark the item you are working on as failed with mission_item (error: {reason}), do not retry the site, and take the next open item now."
-        ),
-    }
-}
-
 /// How [`Shared::route_question`] disposed of a question.
 pub(crate) enum QuestionRoute {
     /// The owner answered the card.
@@ -4090,62 +4077,215 @@ fn handover_outcome(kind: HandoverKind, done: bool, why: &str) -> (String, bool)
     }
 }
 
+/// What the model reads when a CAPTCHA ends the work on an item of a mission and no page can
+/// be kept for the owner (the mission or the app already keeps as many as allowed): the item is
+/// given up, the session moves on.
+fn mission_give_up_text(key: Option<&str>, reason: &str) -> String {
+    match key {
+        Some(key) => format!(
+            "Not waiting: this is a mission, so a person is not asked right now. Item {key:?} is given up ({reason}); the report lists it. Do not retry the site. Take the next open item now."
+        ),
+        None => format!(
+            "Not waiting: this is a mission, so a person is not asked right now. Mark the item you are working on as failed with mission_item (error: {reason}), do not retry the site, and take the next open item now."
+        ),
+    }
+}
+
 impl Shared {
-    /// A CAPTCHA or 2FA in a mission session blocks only the item it stops: nobody
-    /// waits for the owner. The item the bot is working on is parked in the ledger
-    /// (the owner finds it in the blocked list and the digest) and the session moves on.
-    fn park_item_for_handover(
-        &self,
+    /// A mission's 2FA code: never typed into a mission answer (it would sit in the ledger and
+    /// reach the model). The item is parked `live_only`; the owner finishes the step on the
+    /// site or skips the item.
+    fn park_code_item(
+        self: &Arc<Self>,
         ctx: &RunCtx,
+        call_id: ToolCallId,
         mission: &str,
-        kind: HandoverKind,
         card: &builtin_tools::HandoverCard,
     ) -> (String, bool) {
-        builtin_tools::handover_hub().disarm(&ctx.run_id.to_string());
+        let kind = HandoverKind::Code;
         let site = truncate_utf8(&card.site, 80);
-        let reason = match kind {
-            HandoverKind::Captcha => {
-                // Policy: nobody can solve a CAPTCHA from a mission (no live hand-over, and a
-                // typed answer does not pass it), so the item is given up with the reason, not
-                // parked for an owner who could only skip it.
-                let reason = format!("a CAPTCHA on {site}; Praxi does not solve CAPTCHAs");
-                let key = self.mission_store.read().clone().and_then(|s| {
-                    s.give_up_sole_doing_item(mission, &reason, storage::now_ms())
-                        .ok()
-                        .flatten()
-                });
-                self.audit(
-                    ctx,
-                    "system",
-                    "handover.given_up",
-                    &json!({"kind": kind, "site": card.site, "item": key}),
-                );
-                return (mission_give_up_text(key.as_deref(), &reason), true);
-            }
-            // A one-time code is never typed into a mission answer (it would sit in the ledger
-            // and reach the model): the owner finishes this step live on the site or skips it.
-            HandoverKind::Code => format!(
-                "a 2FA / verification code for {site} is needed; Praxi never stores it or shows it to the bot, so finish this step yourself on the site, or skip the item"
-            ),
-        };
         let store = self.mission_store.read().clone();
+        builtin_tools::handover_hub().disarm(&ctx.run_id.to_string());
+        let reason = format!(
+            "a 2FA / verification code for {site} is needed; Praxi never stores it or shows it to the bot, so finish this step yourself on the site, or skip the item"
+        );
         let key = store.and_then(|s| {
-            s.block_sole_doing_item(
-                mission,
-                &reason,
-                kind == HandoverKind::Code,
-                storage::now_ms(),
-            )
-            .ok()
-            .flatten()
+            s.block_sole_doing_item(mission, &reason, true, storage::now_ms())
+                .ok()
+                .flatten()
         });
         self.audit(
             ctx,
             "system",
             "handover.parked",
-            &json!({"kind": kind, "site": card.site, "item": key}),
+            &json!({"call_id": call_id, "kind": kind, "site": card.site, "item": key}),
         );
         (mission_park_text(key.as_deref(), &reason), true)
+    }
+
+    /// A CAPTCHA or 2FA in a mission session blocks only the item it stops: nobody
+    /// waits for the owner. The item the bot is working on is parked in the ledger
+    /// (the owner finds it in the blocked list and the digest) and the session moves on.
+    ///
+    /// A CAPTCHA is parked for the owner on the live page. First the bot's whole browser is
+    /// locked ([`builtin_tools::HandoverHub::park`]): no browser call of any run of the bot
+    /// reaches it until the hand-over is settled, only the owner's live view. Then the ledger
+    /// records it with an absolute deadline ([`missions::MissionStore::park_live_handover`]);
+    /// the row outlives the session and a restart, and the supervisor expires it. Over a cap
+    /// or a budget the item is given up instead and the lock let go. A code is never parked
+    /// with a card: the owner finishes that step on the site.
+    #[allow(clippy::too_many_lines)] // Lock, ledger row, caps and give-ups, card, notice.
+    async fn park_item_for_handover(
+        self: &Arc<Self>,
+        ctx: &RunCtx,
+        call_id: ToolCallId,
+        mission: &str,
+        kind: HandoverKind,
+        card: &builtin_tools::HandoverCard,
+    ) -> (String, bool) {
+        if kind == HandoverKind::Code {
+            return self.park_code_item(ctx, call_id, mission, card);
+        }
+        let hub = builtin_tools::handover_hub();
+        let site = truncate_utf8(&card.site, 80);
+        let store = self.mission_store.read().clone();
+        let limit = self.cfg.mission_handover_timeout;
+        let reason = format!("needs you on this page: a CAPTCHA on {site}");
+        let (call, run, bot) = (
+            call_id.0.to_string(),
+            ctx.run_id.to_string(),
+            ctx.bot_id.to_string(),
+        );
+        let give_up = |why: &str| {
+            hub.disarm(&run);
+            let reason = format!("a CAPTCHA on {site}; {why}");
+            let key = store.as_ref().and_then(|s| {
+                s.give_up_sole_doing_item(mission, &reason, storage::now_ms())
+                    .ok()
+                    .flatten()
+            });
+            self.audit(
+                ctx,
+                "system",
+                "handover.given_up",
+                &json!({"call_id": call_id, "kind": kind, "site": card.site, "item": key, "reason": why}),
+            );
+            (mission_give_up_text(key.as_deref(), &reason), true)
+        };
+        let Some(store) = store.clone() else {
+            return give_up("the page could not be kept for the owner");
+        };
+        // 1. Lock the bot's browser: from here on nothing of the bot moves the page. Until the
+        //    ledger row below exists the lock is a reservation `held` owns: an early return, or
+        //    this future being dropped (the session stopped), lets go of it and its slot.
+        let held = match hub.park(&run, &call, &bot).await {
+            Ok(held) => held,
+            Err(refused) => {
+                return give_up(match refused {
+                    builtin_tools::ParkRefused::BotBusy => {
+                        "this bot's browser is already held for the owner on another page"
+                    }
+                    builtin_tools::ParkRefused::Full => {
+                        "the app already keeps as many pages for the owner as it allows"
+                    }
+                    builtin_tools::ParkRefused::Busy => {
+                        "another browser call of this bot kept running, so the page could not be handed to the owner"
+                    }
+                    builtin_tools::ParkRefused::Remote => {
+                        "the page is in a browser on another computer, which the app cannot show to the owner in the live view or keep that computer's other tools away from, so it cannot be handed over there"
+                    }
+                    builtin_tools::ParkRefused::NotArmed | builtin_tools::ParkRefused::PageGone => {
+                        "the page could not be kept for the owner"
+                    }
+                });
+            }
+        };
+        // 2. Record it with its absolute deadline. Anything but a recorded row lets go of the
+        //    browser again (nothing in the ledger holds it).
+        let now = storage::now_ms();
+        let expires_at_ms =
+            now.saturating_add(i64::try_from(limit.as_millis()).unwrap_or(i64::MAX));
+        let parked = store.park_live_handover(
+            mission,
+            &missions::NewHandover {
+                call_id: &call,
+                bot_id: &bot,
+                run_id: &run,
+                kind: "captcha",
+                reason: &reason,
+                expires_at_ms,
+            },
+            self.cfg.max_parked_handovers_per_mission,
+            now,
+        );
+        let item = match parked {
+            Ok(missions::Park::Parked(item)) => {
+                // The ledger owns the lock now: the sweep lets go of it once the row is settled.
+                // `false`: an owner answer settled the new row and let go of it already.
+                let _still_held = held.commit();
+                item
+            }
+            other => {
+                drop(held);
+                return match other {
+                    Ok(missions::Park::NoSoleItem) => (
+                        // The page can only be kept for the item it stops: the model names it first.
+                        "Not waiting: this is a mission, and no single item is marked doing, so this CAPTCHA could not be parked for the owner. Mark the item of this site as doing with mission_item, then call browser_handover once more; if that is refused again, mark the item failed with the CAPTCHA as the error and take the next open item. Never try to solve the CAPTCHA.".to_owned(),
+                        true,
+                    ),
+                    Ok(missions::Park::Exhausted { item, why }) => {
+                        // The budget is used up: the item failed in the ledger, nobody is asked.
+                        self.audit(
+                            ctx,
+                            "system",
+                            "handover.given_up",
+                            &json!({"call_id": call_id, "kind": kind, "site": card.site, "item": item, "reason": "budget"}),
+                        );
+                        (mission_give_up_text(Some(&item), &why), true)
+                    }
+                    Ok(missions::Park::OverCap) => {
+                        give_up("this mission already has a page waiting for the owner")
+                    }
+                    Ok(missions::Park::Parked(_)) | Err(_) => {
+                        give_up("the page could not be kept for the owner")
+                    }
+                };
+            }
+        };
+        self.audit(
+            ctx,
+            "system",
+            "handover.parked",
+            &json!({"call_id": call_id, "kind": kind, "site": card.site, "item": item, "expires_at_ms": expires_at_ms}),
+        );
+        let tainted = self
+            .root_run_id(ctx)
+            .is_none_or(|r| self.router.tainted_runs.lock().contains(&r));
+        let site_shown = self.redact(card.site.clone());
+        self.emit(
+            ctx,
+            Event::HandoverRequested(protocol::event::HandoverRequested {
+                run_id: ctx.run_id,
+                call_id,
+                kind,
+                site: site_shown.clone(),
+                untrusted_content: tainted,
+                expires_in_secs: limit.as_secs(),
+                parked: true,
+            }),
+        );
+        if let Some(hook) = self.mission_handover_notify.lock().clone() {
+            hook(crate::shared::MissionHandoverNotice {
+                mission_id: mission.to_owned(),
+                item: item.clone(),
+                bot_id: bot,
+                call_id,
+                site: site_shown,
+            });
+        }
+        let mut text = mission_park_text(Some(&item), &reason);
+        text.push_str(" This bot's browser is locked for the owner until then: do not use it; take an item that needs no browser, or end the session.");
+        (text, true)
     }
 
     /// An approval nobody gave in time in a mission session: the call is denied and the item
@@ -4322,6 +4462,7 @@ impl Shared {
     ///
     /// Refused (nothing shown) unless the run was started by the owner at the
     /// desktop and the per-run limit is not used up.
+    #[allow(clippy::too_many_lines)] // One linear park / wait / outcome sequence.
     pub(crate) async fn request_handover(
         self: &Arc<Self>,
         ctx: &RunCtx,
@@ -4351,39 +4492,45 @@ impl Shared {
                 "only a run the owner started at the desktop can hand a step over; tell the owner in your answer instead",
             );
         }
-        // The per-run limit counts parked handovers of a mission too: a page that throws a
-        // 2FA prompt at every item cannot make a session park without end. A CAPTCHA in a
-        // mission is different: it asks nobody for anything, it only gives that one item up
-        // (a failed item, never retried), so a run over many sites with a CAPTCHA each must
-        // reach the later items instead of being refused after the fourth.
-        let gives_up_only = ctx.mission.is_some() && kind == HandoverKind::Captcha;
-        if !gives_up_only {
-            let mut st = ctx.state.lock();
-            if st.handovers >= self.cfg.max_handovers_per_run {
-                drop(st);
-                return refuse("this run has asked for help too often");
+        // A mission's CAPTCHA does not count against this per-run limit (a run over many sites
+        // must reach the later items); its budgets are kept in the mission ledger instead, per
+        // item, per mission and per day, and survive restarts.
+        let mission_park = ctx.mission.clone();
+        let skip_handover_limit = mission_park.is_some() && kind == HandoverKind::Captcha;
+        if !skip_handover_limit {
+            {
+                let mut st = ctx.state.lock();
+                if st.handovers >= self.cfg.max_handovers_per_run {
+                    return refuse("this run has asked for help too often");
+                }
+                st.handovers += 1;
             }
-            st.handovers += 1;
         }
-        if let Some(mission) = &ctx.mission {
-            return self.park_item_for_handover(ctx, mission, kind, card);
+        if let Some(mission) = mission_park.as_deref() {
+            return self
+                .park_item_for_handover(ctx, call_id, mission, kind, card)
+                .await;
         }
         let tainted = self
             .root_run_id(ctx)
             .is_none_or(|r| self.router.tainted_runs.lock().contains(&r));
+        let summary = format!("handover: {}", truncate_utf8(&card.site, 80));
+        let (approval_id, mut guard, rx) =
+            self.park(ctx, call_id, &summary, true, false, PendingKind::Handover);
         let limit = if self.cfg.approval_timeout.is_zero() {
             self.cfg.handover_timeout
         } else {
             self.cfg.handover_timeout.min(self.cfg.approval_timeout)
         };
-        let summary = format!("handover: {}", truncate_utf8(&card.site, 80));
-        let (approval_id, mut guard, rx) =
-            self.park(ctx, call_id, &summary, true, false, PendingKind::Handover);
         self.handovers.lock().insert(
             call_id,
             crate::shared::HandoverInfo {
                 run_id: ctx.run_id,
                 kind,
+                bot_id: ctx.bot_id.to_string(),
+                mission: None,
+                deadline: tokio::time::Instant::now() + limit,
+                lease: None,
             },
         );
         self.audit(
@@ -4401,6 +4548,7 @@ impl Shared {
                 site: self.redact(card.site.clone()),
                 untrusted_content: tainted,
                 expires_in_secs: limit.as_secs(),
+                parked: false,
             }),
         );
         let mut rx = rx;

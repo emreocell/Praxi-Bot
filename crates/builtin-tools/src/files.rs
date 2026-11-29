@@ -502,6 +502,77 @@ impl FileGate {
             .then(|| browser_cdp::plain_path(&opened))
     }
 
+    /// Judge `rel` (relative to the calling bot's own workspace) as a NEW file of `len` bytes:
+    /// the `fs_write` rules (roots, credential and protected-path denylist, daemon data, native
+    /// CLI configuration, other bots' workspaces, links and reparse points that leave the
+    /// workspace) and the bot's write quota. Returns the workspace and the lexical target.
+    ///
+    /// # Errors
+    /// No workspace, a path that is not a plain relative path, or a refusal by the rules.
+    pub fn check_new_in_workspace(
+        &self,
+        bot_id: Option<&str>,
+        rel: &str,
+        len: u64,
+    ) -> Result<(PathBuf, PathBuf), ToolError> {
+        let sh = self.scoped(bot_id);
+        let ws = sh
+            .bot_workspace
+            .clone()
+            .ok_or_else(|| exec_err("this bot has no workspace folder to save files in"))?;
+        let rel_path = Path::new(rel.trim());
+        let plain = !rel.trim().is_empty()
+            && !rel.contains('\0')
+            && rel_path
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)));
+        if !plain || rel_path.file_name().is_none() {
+            return Err(ToolError::InvalidInput(
+                "path must be a plain path inside the workspace (no .., no absolute path)".into(),
+            ));
+        }
+        let target = ws.join(rel_path);
+        let raw = target.to_string_lossy().into_owned();
+        with_base_dir(sh.workdir.clone(), || {
+            let opened = validate_path(&sh, &raw, Follow::Write)?;
+            validate_mutation(&sh, &raw, &opened)?;
+            if !under_dir(&opened, &ws) {
+                return Err(denied("the file would land outside this bot's workspace"));
+            }
+            check_write_budget(&sh, &opened, len)
+        })?;
+        Ok((ws, target))
+    }
+
+    /// Save `bytes` as a NEW file at `rel` in the calling bot's own workspace after
+    /// [`Self::check_new_in_workspace`]. The write itself walks the folders from the workspace
+    /// without following links (`openat` + `O_NOFOLLOW` on unix) and creates the file
+    /// exclusively, so a link or file swapped in after the check is never written through or
+    /// overwritten: an existing name gets a `-N` suffix. Returns the path written.
+    ///
+    /// # Errors
+    /// The rules refuse the path, or the file cannot be created safely.
+    pub fn write_new_in_workspace(
+        &self,
+        bot_id: Option<&str>,
+        rel: &str,
+        bytes: &[u8],
+    ) -> Result<PathBuf, ToolError> {
+        let len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        // Same lock as `fs_write`: a checkpoint restore never runs in the middle of this write.
+        let mutation_lock = file_mutations(&self.shared.data_dir);
+        let _mutation = mutation_lock.read();
+        let (ws, target) = self.check_new_in_workspace(bot_id, rel, len)?;
+        let (Some(dir), Some(name)) = (target.parent(), target.file_name()) else {
+            return Err(exec_err("invalid file name"));
+        };
+        let name = name
+            .to_str()
+            .ok_or_else(|| ToolError::InvalidInput("file name must be valid text".into()))?;
+        connector_email::attachment::write_unique(&ws, dir, name, bytes)
+            .map_err(|_| exec_err("the file could not be saved safely in the workspace"))
+    }
+
     /// Record `dir` and everything under it as coming from outside (see [`crate::provenance`]).
     /// Written once per folder for the life of the gate.
     ///

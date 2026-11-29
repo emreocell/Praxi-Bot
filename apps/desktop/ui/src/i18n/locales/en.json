@@ -2378,6 +2378,9 @@
         "read": "This run read: {{list}}",
         "reviewFull": "Read everything that will be sent"
       },
+      "image": {
+        "cost": "Paid image: up to ${{cost}} with {{model}} at {{host}}"
+      },
       "input": {
         "label": "Full input (check before you allow)",
         "shortened": "Shortened: only the first {{shown}} characters are shown."
@@ -3134,6 +3137,11 @@
         "done": "Looked at a code repository",
         "failed": "Couldn't look at a code repository",
         "running": "Looking at a code repository"
+      },
+      "image_generate": {
+        "done": "Generated an image",
+        "failed": "Couldn't generate an image",
+        "running": "Generating an image"
       },
       "knowledge_search": {
         "done": "Searched knowledge sources",

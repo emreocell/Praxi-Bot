@@ -463,6 +463,166 @@ async fn a_running_mission_refuses_the_delete_and_a_stopped_one_goes_with_the_bo
     assert!(store.get(&mission.id).unwrap().is_none());
 }
 
+/// A mission of `bot` whose only item is `doing`, with a CAPTCHA parked for the owner: the
+/// ledger row and the lock on the bot's browser. Returns the mission id and the call id.
+async fn parked_captcha(t: &T, bot: &str, chat: &str) -> (String, String) {
+    let store = t.state.mission_store().unwrap();
+    let now = storage::now_ms();
+    let mission = store
+        .create(
+            &missions::NewMission {
+                user_id: t.state.user_id().to_string(),
+                bot_id: bot.to_owned(),
+                chat_id: chat.to_owned(),
+                title: "Sign-ups".into(),
+                goal_text: "register me".into(),
+                target_done: None,
+                budgets: missions::Budgets::default(),
+                items: vec![missions::NewItem {
+                    key: "a.example".into(),
+                    kind: "site".into(),
+                    title: "a.example".into(),
+                    payload: None,
+                }],
+            },
+            now,
+        )
+        .unwrap();
+    store
+        .update_item(
+            &mission.id,
+            "a.example",
+            &missions::ItemUpdate {
+                status: Some(missions::ItemStatus::Doing),
+                ..missions::ItemUpdate::default()
+            },
+            false,
+            now,
+        )
+        .unwrap();
+    let call = uuid::Uuid::new_v4().to_string();
+    let run = uuid::Uuid::new_v4().to_string();
+    let parked = store
+        .park_live_handover(
+            &mission.id,
+            &missions::NewHandover {
+                call_id: &call,
+                bot_id: bot,
+                run_id: &run,
+                kind: "captcha",
+                reason: "needs you on this page: a CAPTCHA on https://signup.example",
+                expires_at_ms: now + 3_600_000,
+            },
+            1,
+            now,
+        )
+        .unwrap();
+    assert!(matches!(parked, missions::Park::Parked(_)), "{parked:?}");
+    hold_page(bot, &run, &call).await;
+    (mission.id, call)
+}
+
+/// Lock `bot`'s browser for the owner under `call` (as the CAPTCHA tool and the session do).
+async fn hold_page(bot: &str, run: &str, call: &str) {
+    let hub = builtin_tools::handover_hub();
+    hub.arm(
+        run,
+        Arc::new(super::mission_long_run::CaptchaPage),
+        builtin_tools::HandoverKind::Captcha,
+        "https://signup.example",
+        "checkbox \"I'm not a robot\"",
+    );
+    assert!(hub.park(run, call, bot).await.unwrap().commit());
+}
+
+fn refused_for_the_captcha(r: &super::Resp) {
+    assert_eq!(r.status, StatusCode::CONFLICT, "{:?}", r.json());
+    let message = r.json()["error"]["message"].as_str().unwrap().to_owned();
+    assert!(message.contains("CAPTCHA"), "{message}");
+}
+
+/// A CAPTCHA held for the owner keeps the bot until the ledger settled it and its lock is let
+/// go: a deleted row could never be found settled, and the browser would stay locked.
+#[tokio::test]
+async fn a_captcha_held_for_the_owner_refuses_the_delete_until_its_lock_is_let_go() {
+    let t = setup();
+    t.state.enable_missions().unwrap();
+    let (bot, chat) = make_chat(&t).await;
+    let store = t.state.mission_store().unwrap();
+    let hub = builtin_tools::handover_hub();
+    let (mission, call_id) = parked_captcha(&t, &bot, &chat).await;
+
+    // Paused: no session holds it and nothing wakes it, but its CAPTCHA still waits.
+    store
+        .set_state(&mission, missions::MissionState::Paused, Some("test"), 2)
+        .unwrap();
+    let r = call(&t, Method::DELETE, &delete_path(&bot), None).await;
+    refused_for_the_captcha(&r);
+    assert!(store.get(&mission).unwrap().is_some());
+    assert_eq!(store.open_live_handovers().unwrap(), vec![call_id.clone()]);
+    assert!(hub.browser_locked(&bot));
+    assert!(!t.state.storage().is_retired(bot_id(&bot)));
+
+    // Cancelled: the delete settles the hand-over nothing waits on, lets go of the lock, and
+    // only then deletes the rows.
+    store
+        .set_state(&mission, missions::MissionState::Cancelled, Some("test"), 3)
+        .unwrap();
+    let r = call(&t, Method::DELETE, &delete_path(&bot), None).await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
+    assert_eq!(r.json()["missions"], 1);
+    assert!(!hub.browser_locked(&bot));
+    assert!(store.get(&mission).unwrap().is_none());
+}
+
+/// A lock the ledger has no open row for (a sweep has not let go of it yet) refuses the delete
+/// as well; and a sweep racing the delete never leaves a lock whose row is gone.
+#[tokio::test]
+async fn a_lock_not_yet_let_go_refuses_the_delete_and_a_racing_sweep_never_strands_one() {
+    let t = setup();
+    t.state.enable_missions().unwrap();
+    let (bot, chat) = make_chat(&t).await;
+    let store = t.state.mission_store().unwrap();
+    let hub = builtin_tools::handover_hub();
+    let (mission, call_id) = parked_captcha(&t, &bot, &chat).await;
+    // The owner settles the item by hand and the ledger settles the row: only a sweep lets go.
+    store
+        .set_state(&mission, missions::MissionState::Cancelled, Some("test"), 2)
+        .unwrap();
+    assert_eq!(
+        store
+            .settle_orphan_live_handovers(storage::now_ms())
+            .unwrap()
+            .len(),
+        1
+    );
+    // A second lock of the bot the ledger knows nothing of: no sweep lets go of it.
+    let stray = uuid::Uuid::new_v4().to_string();
+    hub.release_parked(&call_id);
+    hold_page(&bot, &uuid::Uuid::new_v4().to_string(), &stray).await;
+    let r = call(&t, Method::DELETE, &delete_path(&bot), None).await;
+    refused_for_the_captcha(&r);
+    assert!(store.get(&mission).unwrap().is_some());
+    assert!(hub.release_parked(&stray));
+
+    // The ledger's lock again, settled, with a sweep running beside the delete.
+    hold_page(&bot, &uuid::Uuid::new_v4().to_string(), &call_id).await;
+    let state = t.state.clone();
+    let sweep = tokio::task::spawn_blocking(move || state.agent().sweep_parked_handovers());
+    let r = call(&t, Method::DELETE, &delete_path(&bot), None).await;
+    sweep.await.unwrap();
+    let deleted = store.get(&mission).unwrap().is_none();
+    if r.status == StatusCode::OK {
+        assert!(deleted);
+    } else {
+        refused_for_the_captcha(&r);
+        assert!(!deleted);
+    }
+    // Whatever the order, the lock is let go: never a lock left whose row is gone.
+    let _still_held = t.state.agent().sweep_parked_handovers();
+    assert!(!hub.browser_locked(&bot));
+}
+
 // ---- mailboxes ---------------------------------------------------------------
 
 /// A mail control with a list of accounts that records what is removed at the provider, what

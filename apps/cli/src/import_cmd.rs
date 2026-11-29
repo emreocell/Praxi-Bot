@@ -313,6 +313,10 @@ pub async fn run(
     json_out: bool,
     out: &mut dyn Write,
 ) -> crate::Result<()> {
+    let resolved_bot = match args.bot {
+        Some(wanted) => Some(crate::bot_ref::resolve_bot(c, wanted).await?),
+        None => None,
+    };
     let folder = absolute(args.folder)?;
     let scan_body = json!({ "only": args.from, "folder": folder });
     let scan = c
@@ -352,7 +356,7 @@ pub async fn run(
         .request(reqwest::Method::POST, "/v1/import/run", Some(body))
         .await?;
     let mut results: Vec<Value> = done["results"].as_array().cloned().unwrap_or_default();
-    if let Some(bot) = args.bot {
+    if let Some(bot) = resolved_bot.as_deref() {
         for r in &mut results {
             let Some(extra) = r["text"].as_str().map(str::to_owned) else {
                 continue;
