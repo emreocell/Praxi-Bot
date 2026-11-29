@@ -394,6 +394,7 @@ pub fn build_builtin_tools(cfg: BuiltinConfig, registry: &ToolRegistry) -> Vec<A
             registry.clone(),
             gate,
             research_dir.clone(),
+            Arc::clone(&cfg.gate),
         ));
     }
     if cfg.optional_tools != OptionalTools::default() {
