@@ -251,8 +251,14 @@ pub struct KnowledgeSourceChange {
 pub(crate) fn err(error: memory_store::MemoryError) -> ApiError {
     match error {
         memory_store::MemoryError::NotFound(message) => ApiError::not_found(message),
-        memory_store::MemoryError::Invalid(message) => ApiError::bad_request(message),
-        memory_store::MemoryError::Io(error) => ApiError::bad_request(error.to_string()),
+        // Rule violations and lost races ("revision changed", "source disabled")
+        // stay 409: clients retry those after re-reading the source.
+        memory_store::MemoryError::Invalid(message) => ApiError::conflict(message),
+        // A path the owner named that does not exist is their input; any other
+        // I/O failure is a server fault and must not read as a client error.
+        memory_store::MemoryError::Io(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            ApiError::bad_request(error.to_string())
+        }
         _ => ApiError::internal("knowledge operation failed"),
     }
 }

@@ -1,5 +1,12 @@
 //! Command-line interface entry point for the Praxi-Bot agent (`bot`).
 
+/// `println!` that survives a closed stdout pipe (see `stdout_pipe`).
+macro_rules! outln {
+    ($($arg:tt)*) => {
+        $crate::stdout_pipe::line(format_args!($($arg)*))
+    };
+}
+
 mod backup_cmd;
 mod backup_crypto;
 mod browser_cmd;
@@ -44,6 +51,7 @@ mod remote;
 mod serve;
 mod server_target;
 mod skills_cmd;
+mod stdout_pipe;
 mod update;
 mod view_targets;
 mod voice_gemini;
@@ -805,18 +813,10 @@ fn read_value(env_var: Option<&str>, prompt: &str) -> Result<SecretValue> {
 static SERVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn main() {
-    #[cfg(unix)]
-    {
-        // Let closed pipes terminate quietly instead of panicking in writeln!.
-        #[allow(unsafe_code)]
-        unsafe {
-            libc::signal(libc::SIGPIPE, libc::SIG_DFL);
-        }
-    }
     if let Err(e) = run() {
-        if e.downcast_ref::<std::io::Error>()
-            .is_some_and(|io| io.kind() == std::io::ErrorKind::BrokenPipe)
-        {
+        // Only a client command's own stdout going away is quiet (see
+        // `stdout_pipe`); SIGPIPE stays ignored so servers never die on a dead pipe.
+        if stdout_pipe::is_quiet_exit(&*e) {
             std::process::exit(0);
         }
         if SERVING.load(std::sync::atomic::Ordering::Relaxed) {
@@ -861,7 +861,7 @@ fn run() -> Result<()> {
     }
     let cli = Cli::parse();
     let Some(command) = &cli.command else {
-        println!(
+        outln!(
             "Praxi-Bot CLI. Run `bot setup` to configure a provider and first bot, or `bot --help` to list commands."
         );
         return Ok(());
@@ -899,7 +899,7 @@ fn run() -> Result<()> {
     // Lets browser discovery find a browser installed into this data directory, once its
     // manifest checks out.
     daemon_api::browser_install::register(&data_dir);
-    let mut say = |s: &str| println!("{s}");
+    let mut say = |s: &str| stdout_pipe::line(format_args!("{s}"));
 
     if cli.remote.is_some()
         && !matches!(
@@ -985,7 +985,7 @@ fn run() -> Result<()> {
                 &client,
                 action,
                 json,
-                &mut std::io::stdout(),
+                &mut stdout_pipe::client_stdout(),
             ))?;
             return Ok(());
         }
@@ -1056,7 +1056,7 @@ fn run() -> Result<()> {
         Command::Providers {
             action: ProvidersCmd::List,
         } if cli.json => {
-            println!(
+            outln!(
                 "{}",
                 serde_json::to_string_pretty(&commands::providers_list_json(&data_dir)?)?
             );
@@ -1116,7 +1116,7 @@ fn run() -> Result<()> {
         } => run_discord(&cli, &data_dir, store, action, &mut say),
         Command::Secrets { action } => match action {
             SecretsCmd::List if cli.json => {
-                println!(
+                outln!(
                     "{}",
                     serde_json::to_string_pretty(&commands::secrets_list_json(store)?)?
                 );
@@ -1262,7 +1262,7 @@ fn run_doctor(cli: &Cli, c: &DoctorCmd, data_dir: &std::path::Path) -> Result<()
     };
     let checks = doctor::run_checks(&env);
     if cli.json {
-        println!(
+        outln!(
             "{}",
             serde_json::to_string_pretty(&doctor::to_json(&checks))?
         );
@@ -1485,7 +1485,8 @@ fn make_client(cli: &Cli, data_dir: &std::path::Path) -> Result<Client> {
             };
             client::fail(client::exit::AUTH, msg)
         })?,
-        None => return Err(no_verified_daemon()),
+        // An address was chosen (`--url`) but there is nothing to authenticate with.
+        None => return Err(missing_token_for_url(&base)),
     };
     // The owner key of this data dir: present when the daemon is a terminal
     // `bot serve` or a host, absent for a daemon the app started (memory only).
@@ -1505,6 +1506,15 @@ fn make_client(cli: &Cli, data_dir: &std::path::Path) -> Result<Client> {
         ));
     }
     Ok(client)
+}
+
+fn missing_token_for_url(base: &str) -> Box<dyn std::error::Error> {
+    client::fail(
+        client::exit::AUTH,
+        format!(
+            "no API token for {base}: the on-disk token is only sent to this data directory's verified daemon; set `BOT_API_TOKEN` to the token of the daemon you trust"
+        ),
+    )
 }
 
 fn no_verified_daemon() -> Box<dyn std::error::Error> {
@@ -1686,7 +1696,7 @@ fn run_client(cli: &Cli, command: &Command, data_dir: &std::path::Path) -> Resul
         Some((_, proxy)) => Client::new(&proxy.base_url, proxy.token.clone()),
         None => make_client(cli, data_dir)?,
     };
-    let mut out = std::io::stdout().lock();
+    let mut out = stdout_pipe::client_stdout();
     let json = cli.json;
     let outcome = rt.block_on(async {
         match command {
@@ -2005,31 +2015,31 @@ fn run_setup(c: &SetupCmd, env: &SetupEnv<'_>, cli: &Cli) -> Result<()> {
         wizard::run_wizard(&mut TerminalPrompter, env)?
     };
     let out = wizard::apply_plan(&plan, env)?;
-    println!(
+    outln!(
         "Provider: {}{}",
         out.provider_id,
         if out.is_default { " (default)" } else { "" }
     );
     if let Some(m) = &out.model_ref {
-        println!("Model:    {m}");
+        outln!("Model:    {m}");
     }
     if let Some(s) = &out.secret_name {
-        println!("Secret:   {s} (API key stored in secret backend)");
+        outln!("Secret:   {s} (API key stored in secret backend)");
     }
     match out.bot_id {
         Some(id) => {
-            println!("Bot:      {id}");
-            println!(
+            outln!("Bot:      {id}");
+            outln!(
                 "Next: run `bot serve` to start the daemon, then `bot chat {id} \"Hello\"` to chat."
             );
         }
-        None => println!(
+        None => outln!(
             "No default model was selected, so no bot was created. Set one with `bot providers default {} --model <MODEL>`, then create a bot with `bot bots add <FILE>`.",
             out.provider_id
         ),
     }
     if let Some(hint) = import_cmd::setup_hint(env.data_dir) {
-        println!("{hint}");
+        outln!("{hint}");
     }
     reload_providers_if_daemon_running(cli, env.data_dir)?;
     Ok(())

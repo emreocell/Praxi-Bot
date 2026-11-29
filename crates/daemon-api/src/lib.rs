@@ -1410,7 +1410,9 @@ impl AppState {
 pub fn router(state: AppState) -> Router {
     api_routes()
         .fallback(crate::error::not_found)
-        .method_not_allowed_fallback(crate::error::method_not_allowed)
+        .layer(axum::middleware::map_response(
+            crate::error::json_method_not_allowed,
+        ))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             mission_routes::mission_gate,

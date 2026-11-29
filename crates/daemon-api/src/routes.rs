@@ -51,29 +51,22 @@ impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for ApiJson<T> {
                 "unsupported_media_type",
                 e.body_text(),
             )),
-            Err(e @ JsonRejection::BytesRejection(_))
-                if e.body_text().contains("length limit exceeded") =>
-            {
-                Err(ApiError::new(
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    "payload_too_large",
-                    "request body exceeds the 2 MiB limit",
-                ))
-            }
             Err(e) => Err(json_body_error(&e)),
         }
     }
 }
 
+/// 413 when the route's body limit was hit (the limit differs per route, so no
+/// number is named), otherwise a 400 that keeps serde's field/position detail.
 fn json_body_error(e: &JsonRejection) -> ApiError {
-    if e.body_text().contains("length limit exceeded") {
+    if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
         ApiError::new(
             StatusCode::PAYLOAD_TOO_LARGE,
             "payload_too_large",
-            "request body exceeds the 2 MiB limit",
+            "request body is larger than this endpoint accepts",
         )
     } else {
-        ApiError::bad_request("invalid JSON body")
+        ApiError::bad_request(e.body_text())
     }
 }
 

@@ -139,6 +139,17 @@ pub struct ChatOpts<'a> {
 /// # Errors
 /// Daemon errors; exit 7 when the run ends with an error.
 pub async fn chat(c: &Client, o: &ChatOpts<'_>, json_out: bool, out: &mut dyn Write) -> Result<()> {
+    // The id travels in a query string: refuse anything that is not a bot id
+    // before it can reach the URL.
+    let bot_id = uuid::Uuid::parse_str(o.bot_id).map_err(|_| {
+        fail(
+            exit::REJECTED,
+            format!(
+                "{:?} is not a bot id (a UUID); see `bot bots list`",
+                o.bot_id
+            ),
+        )
+    })?;
     let chat_id = if let Some(id) = o.chat_id {
         id.to_owned()
     } else {
@@ -160,7 +171,7 @@ pub async fn chat(c: &Client, o: &ChatOpts<'_>, json_out: bool, out: &mut dyn Wr
     let sent = c
         .request(
             Method::POST,
-            &format!("/v1/chats/{chat_id}/messages?bot_id={}", o.bot_id),
+            &format!("/v1/chats/{chat_id}/messages?bot_id={bot_id}"),
             Some(json!({ "text": o.message, "mode": o.mode })),
         )
         .await?;
@@ -1213,4 +1224,25 @@ mod tests {
         assert_eq!(fmt_ms(None), "-");
     }
 
+    #[tokio::test]
+    async fn chat_refuses_a_bot_id_that_is_not_a_uuid_before_any_request() {
+        // Nothing listens here: the check must fail first, with the rejected code.
+        let c = Client::new("http://127.0.0.1:9", TOKEN.to_owned());
+        for bad in ["not-a-uuid", "", "0190&bot_id=other", "../bots"] {
+            let err = chat(
+                &c,
+                &ChatOpts {
+                    bot_id: bad,
+                    message: "x",
+                    chat_id: Some("c"),
+                    mode: "queue",
+                },
+                false,
+                &mut Vec::new(),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(code_of(&*err), exit::REJECTED, "{bad:?}: {err}");
+        }
+    }
 }

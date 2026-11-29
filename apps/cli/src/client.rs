@@ -224,8 +224,10 @@ impl Client {
                 ),
             )
         } else if e.is_timeout() {
+            // Same code as before the message was reworded: scripts that retry
+            // on 3 keep working; only the text says the daemon may be busy.
             fail(
-                exit::GENERIC,
+                exit::UNREACHABLE,
                 format!(
                     "daemon request to {} timed out; the daemon may still be working — retry or check `bot status`",
                     self.base

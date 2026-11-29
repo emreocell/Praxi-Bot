@@ -83,12 +83,9 @@ pub async fn token_command(
                     Some(json!({"bots":bot,"scopes":scope,"ttl_seconds":parse_ttl(ttl)?})),
                 )
                 .await?;
-            if json_out {
-                writeln!(out, "{}", serde_json::to_string_pretty(&value)?)?;
-            } else {
-                let id = value["id"].as_str().unwrap_or("?");
-                writeln!(out, "created credential {id}")?;
-            }
+            // The documented output (id, bots, scopes, expires_at_ms) with or
+            // without `--json`; the bearer value is never part of it.
+            writeln!(out, "{}", serde_json::to_string_pretty(&value)?)?;
         }
         TokenCmd::Revoke { id } => {
             client

@@ -289,7 +289,7 @@ fn write_export(path: &std::path::Path, bytes: &[u8], force: bool) -> Result<()>
             return Err(fail(
                 exit::REJECTED,
                 format!(
-                    "{} already exists; pass --force to replace it\n",
+                    "{} already exists; pass --force to replace it",
                     path.display()
                 ),
             ));

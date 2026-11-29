@@ -292,3 +292,65 @@ fn general_secret_cli_cannot_read_or_replace_scoped_credentials() {
     crate::commands::secrets_delete(&store, ordinary).unwrap();
     assert!(store.get(ordinary).unwrap().is_none());
 }
+
+#[tokio::test]
+async fn token_create_prints_the_documented_grant_and_never_a_bearer() {
+    let daemon = MockServer::start().await;
+    let bot = Uuid::now_v7();
+    let id = Uuid::now_v7();
+    Mock::given(method("POST"))
+        .and(path("/v1/mcp-server/tokens"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+            "id": id, "bots": [bot], "scopes": ["mcp:tasks"], "expires_at_ms": 1_800_000_000_000_i64
+        })))
+        .expect(2)
+        .mount(&daemon)
+        .await;
+    let client = Client::new(&daemon.uri(), TOKEN.to_owned());
+    let action = TokenCmd::Create {
+        bot: vec![bot],
+        scope: vec!["mcp:tasks".into()],
+        ttl: "30d".into(),
+    };
+    // docs/guide/mcp-server.md: id, bots, scopes and expires_at_ms, with or without --json.
+    for json_out in [false, true] {
+        let mut out = Vec::new();
+        token_command(&client, &action, json_out, &mut out)
+            .await
+            .unwrap();
+        let printed: Value = serde_json::from_slice(&out).unwrap();
+        assert_eq!(printed["id"], id.to_string());
+        assert_eq!(printed["bots"][0], bot.to_string());
+        assert_eq!(printed["scopes"][0], "mcp:tasks");
+        assert_eq!(printed["expires_at_ms"], 1_800_000_000_000_i64);
+        assert!(!String::from_utf8(out).unwrap().contains("praxi-mcp."));
+    }
+}
+
+#[tokio::test]
+async fn token_revoke_confirms_in_text_and_json() {
+    let daemon = MockServer::start().await;
+    let id = Uuid::now_v7();
+    Mock::given(method("DELETE"))
+        .and(path(format!("/v1/mcp-server/tokens/{id}")))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(2)
+        .mount(&daemon)
+        .await;
+    let client = Client::new(&daemon.uri(), TOKEN.to_owned());
+    let action = TokenCmd::Revoke { id };
+    let mut text = Vec::new();
+    token_command(&client, &action, false, &mut text)
+        .await
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(text).unwrap(),
+        format!("revoked credential {id}\n")
+    );
+    let mut json_out = Vec::new();
+    token_command(&client, &action, true, &mut json_out)
+        .await
+        .unwrap();
+    let printed: Value = serde_json::from_slice(&json_out).unwrap();
+    assert_eq!(printed["revoked"], id.to_string());
+}

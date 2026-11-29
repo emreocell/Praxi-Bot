@@ -110,13 +110,27 @@ pub(crate) async fn not_found() -> impl IntoResponse {
     ApiError::not_found("route")
 }
 
-/// JSON body for disallowed HTTP methods.
-pub(crate) async fn method_not_allowed() -> impl IntoResponse {
-    ApiError::new(
+/// Give axum's empty 405 the JSON error body, keeping the `Allow` header it
+/// computed from the route's methods (a fallback handler would lose it).
+pub(crate) async fn json_method_not_allowed(response: Response) -> Response {
+    let is_json = response
+        .headers()
+        .get(axum::http::header::CONTENT_TYPE)
+        .is_some_and(|v| v.as_bytes().starts_with(b"application/json"));
+    if response.status() != StatusCode::METHOD_NOT_ALLOWED || is_json {
+        return response;
+    }
+    let allow = response.headers().get(axum::http::header::ALLOW).cloned();
+    let mut json = ApiError::new(
         StatusCode::METHOD_NOT_ALLOWED,
         "method_not_allowed",
         "method not allowed",
     )
+    .into_response();
+    if let Some(allow) = allow {
+        json.headers_mut().insert(axum::http::header::ALLOW, allow);
+    }
+    json
 }
 
 impl IntoResponse for ApiError {
