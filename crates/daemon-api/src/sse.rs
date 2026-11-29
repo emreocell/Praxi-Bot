@@ -1409,7 +1409,11 @@ mod tests {
                 assert_eq!(new, old);
                 // One frame: a single event line, and every line of it is a
                 // field the server wrote (no payload text became a field).
-                assert_eq!(new.matches("event:").count(), 1, "{new}");
+                assert_eq!(
+                    new.lines().filter(|l| l.starts_with("event:")).count(),
+                    1,
+                    "{new}"
+                );
                 assert!(new.ends_with("\n\n") && !new[..new.len() - 2].contains("\n\n"));
                 assert!(new.lines().filter(|l| !l.is_empty()).all(|l| {
                     l.starts_with("id:") || l.starts_with("event:") || l.starts_with("data:")
