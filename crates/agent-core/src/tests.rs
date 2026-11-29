@@ -3183,7 +3183,7 @@ async fn report_inner_write_requires_its_own_approval(approve_write: bool) {
             .details
             .as_ref()
             .and_then(|d| d.get("research_report"))
-            .and_then(|v| v.as_bool()),
+            .and_then(serde_json::Value::as_bool),
         Some(true)
     );
     assert!(
