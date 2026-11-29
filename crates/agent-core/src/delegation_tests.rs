@@ -1192,3 +1192,44 @@ async fn full_shell_stops_at_the_per_run_budget() {
     }
     assert!(decide_shell(&w, &ctx, "echo more").0.is_ask());
 }
+
+#[tokio::test]
+async fn a_helpers_paid_web_call_is_held_against_the_asking_bots_limit_too() {
+    use tool_registry::PaidCallMeter;
+    let w = browse_world();
+    let ctx = owned_root_ctx(&w).await;
+    let mut ctx = as_helper(&w, ctx);
+    // The helper runs under its own id; the bot that asked is the original one.
+    ctx.bot_id = w.helper;
+    let mut limits = crate::bot_limits::BotLimits::default();
+    limits.daily.hard_usd = Some(0.015);
+    w.env
+        .storage
+        .set_bot_spend_limits(
+            w.env.user,
+            w.env.bot,
+            &serde_json::to_string(&limits).unwrap(),
+            &json!({}),
+        )
+        .unwrap();
+    let meter = crate::paid::RunMeter::new(Arc::clone(&w.lp.sh), Arc::new(ctx));
+    let call = tool_registry::PaidCall {
+        service: "firecrawl",
+        operation: "scrape",
+        estimate_usd: 0.01,
+        estimate_credits: 2,
+    };
+    // The helper itself has no limit, but the asking bot has room for one call only.
+    let first = meter.begin(&call).expect("fits the asking bot's limit");
+    let err = meter
+        .begin(&call)
+        .err()
+        .expect("the asking bot's hold counts");
+    assert!(err.contains("bot_limit_reached"), "{err}");
+    assert!(
+        w.lp.sh.spend.bot.reserved.lock().contains_key(&w.env.bot),
+        "the asking bot is charged"
+    );
+    drop(first);
+    assert!(w.lp.sh.spend.bot.reserved.lock().is_empty());
+}

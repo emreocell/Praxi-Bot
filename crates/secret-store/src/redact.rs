@@ -138,7 +138,9 @@ impl Redactor {
         Ok(r)
     }
 
-    /// Mask all known values and patterns in `text`.
+    /// Mask all known values and patterns in `text`. A value or key written
+    /// with invisible characters inside, or in full-width or other
+    /// compatibility letters, is masked too (see [`crate::fold`]).
     #[must_use]
     pub fn redact(&self, text: &str) -> String {
         let mut out = text.to_string();
@@ -147,13 +149,47 @@ impl Redactor {
                 out = out.replace(v.as_str(), REDACTED);
             }
         }
+        let hidden = self.hidden_value_spans(&out);
+        if !hidden.is_empty() {
+            let mut masked = String::with_capacity(out.len());
+            let mut at = 0;
+            for span in hidden {
+                masked.push_str(&out[at..span.start]);
+                masked.push_str(REDACTED);
+                at = span.end;
+            }
+            masked.push_str(&out[at..]);
+            out = masked;
+        }
         scan::mask(&out, REDACTED)
     }
 
     /// Whether `text` contains anything that would be masked.
     #[must_use]
     pub fn contains_secret(&self, text: &str) -> bool {
-        self.values.iter().any(|v| text.contains(v.as_str())) || !scan::scan_text(text).is_empty()
+        self.values.iter().any(|v| text.contains(v.as_str()))
+            || !self.hidden_value_spans(text).is_empty()
+            || !scan::scan_text(text).is_empty()
+    }
+
+    /// Spans of `text` (merged, in `text`'s own offsets) where a registered
+    /// value shows up only once the text is folded: the plain occurrences are
+    /// the caller's business.
+    fn hidden_value_spans(&self, text: &str) -> Vec<std::ops::Range<usize>> {
+        if self.values.is_empty() {
+            return Vec::new();
+        }
+        let mut spans = Vec::new();
+        for fold in crate::fold::folds(text) {
+            for v in &self.values {
+                spans.extend(
+                    fold.text
+                        .match_indices(v.as_str())
+                        .map(|(at, m)| fold.span(at..at + m.len())),
+                );
+            }
+        }
+        crate::fold::merge_spans(spans)
     }
 }
 

@@ -6501,6 +6501,32 @@
     "relay": "Röle · {{rtt}} ms",
     "relayHint": "Aktarmalı: bağlantı bir yardımcı sunucudan geçiyor, bu yüzden biraz yavaş olabilir. Sayı gecikmedir."
   },
+  "phoneApproval": {
+    "address": "Tünelinin herkese açık adresi",
+    "addressHint": "Bu bilgisayardaki Praxi'ye yönlendiren bir https adresi, örneğin bir Cloudflare Tunnel. Yalnızca adres, yol yok. Tünel Host: 127.0.0.1 göndermeli.",
+    "badAddress": "Yolu olmayan bir https adresi gir, örneğin https://pay.example.org.",
+    "badPin": "PIN 6 ile 12 rakam olmalı.",
+    "checkout": {
+      "amount": "Tutar: {{value}}",
+      "claims": "(satıcı ve tutar, ödeme sayfasının gösterdiği gibi)",
+      "merchant": "Satıcı: {{value}}",
+      "site": "Site: {{value}}"
+    },
+    "description": "Para hiçbir zaman Telegram ya da Discord'dan onaylanmaz. Bu açıkken sohbetteki ödeme kartında, kendi tünelin üzerinden bu bilgisayardaki bir sayfaya giden tek kullanımlık bir bağlantı (10 dakika) olur. Sayfa, ödeme ekranını ve Onayla düğmesini göstermeden önce bu PIN'i sorar.",
+    "locked": "Çok fazla yanlış PIN girildi. Telefon bağlantıları {{time}} saatine kadar çalışmaz.",
+    "newPin": "Yeni PIN (şu ankini korumak için boş bırak)",
+    "off": "Kapalı: ödemeler yalnızca bu uygulamada onaylanır.",
+    "on": "Açık: sohbetteki ödeme kartlarında telefon bağlantısı var.",
+    "pin": "PIN",
+    "pinHint": "6 ile 12 rakam. Yalnızca özeti saklanır, sohbete asla gönderilmez. Telefonunun kilit kodunu kullanma.",
+    "pinMismatch": "İki PIN aynı değil.",
+    "repeatPin": "PIN tekrar",
+    "save": "Kaydet",
+    "saved": "Kaydedildi. Bu değişiklikten önce gönderilen bağlantılar artık çalışmaz.",
+    "title": "Ödemeleri telefondan onayla",
+    "turnOff": "Kapat",
+    "turnOn": "Aç"
+  },
   "popout": {
     "chatFallbackTitle": "Sohbet penceresi",
     "connecting": "Bağlanıyor...",
@@ -8378,6 +8404,7 @@
         "brave": "Brave Search API",
         "duckduckgo": "DuckDuckGo (HTML)",
         "duckduckgo_lite": "DuckDuckGo Lite",
+        "firecrawl": "Firecrawl",
         "searxng": "SearXNG",
         "tavily": "Tavily Search API"
       },
@@ -8387,6 +8414,21 @@
       "configError": "web.toml yüklenemedi ({{message}}). Varsayılanlar gösteriliyor — aşağıda değişiklikleri kaydetmek dosyayı yenileyecektir.",
       "description": "Botların internette arama yapmasını sağlar. Sunucuda bir arama sağlayıcısı gerekir.",
       "fallbackNotes": "Başarılı olmadan önceki denemelerde alınan hatalar: {{details}}",
+      "firecrawl": {
+        "allow": "Kendi Firecrawl sunucum üzerinden sayfa okumaya izin ver",
+        "cloud": "Bulut",
+        "key": "Firecrawl API anahtarı",
+        "mode": "Firecrawl modu",
+        "price": "Kredi başına fiyat (USD)",
+        "priceHintCloud": "Firecrawl Bulut kredi karşılığı ücretlendirir. Her çağrı yapılmadan önce bu fiyattan harcama limitlerine sayılır. Boş bırakırsan Firecrawl'ın herkese açık fiyatı kullanılır (kredi başına 0,005 $, en yüksek tarife; tahmin yüksek tarafta kalır). Arama 10 sonuç için 2 kredi, sayfa okuma 1 kredi tutar.",
+        "priceHintSelfHosted": "Kendi sunucun para harcatmaz; çağrılar kaydedilir ama ücretsizdir. Harcama limitlerine sayılmalarını istiyorsan kredi başına bir fiyat gir.",
+        "priceInvalid": "0 ile 1 arasında bir fiyat gir, örneğin 0,005.",
+        "remove": "Firecrawl bağlantısını kaldır",
+        "risk": "Yönlendirmeler sunucunun ağındaki adreslere erişmesine neden olabilir.",
+        "selfHosted": "Kendi sunucum",
+        "url": "Sunucu adresi",
+        "useScrape": "Sayfaları okumak için Firecrawl kullan"
+      },
       "keyEmptyPlaceholder": "API anahtarı gir…",
       "keyStoredPlaceholder": "Anahtar kayıtlı (değiştirmek için yeni anahtar gir)",
       "keyWriteOnlyHint": "Yalnızca kaydedilir: sistemin gizli bilgi deposunda saklanır, bir daha görüntülenmez.",
@@ -8400,6 +8442,7 @@
       "providerChoice": "Bir arama sağlayıcısı seç",
       "providerHelp": {
         "brave": "Brave Search API hesabında bir anahtar oluştur ve buraya yapıştır.",
+        "firecrawl": "Arama ve isteğe bağlı sayfa okuma için Firecrawl bağla.",
         "searxng": "Kendi SearXNG sunucunun adresi, örneğin http://127.0.0.1:8080. Web arama rehberinde sunucu için tek komutla kurulum var.",
         "tavily": "Tavily hesabında bir anahtar oluştur ve buraya yapıştır."
       },

@@ -223,6 +223,69 @@ async fn secrets_rejected() {
     assert!(matches!(direct, Err(MemoryError::Invalid(_))));
 }
 
+/// A credential hidden behind invisible or compatibility characters is refused
+/// by the pipeline and by the store, in the content and in the quote alike.
+#[tokio::test]
+async fn hidden_secrets_rejected() {
+    let hidden = [
+        "my pass\u{200B}word is hunter2",
+        "pass\u{00AD}word: hunter2",
+        "\u{202E}password\u{202C}: hunter2",
+        "ｐａｓｓｗｏｒｄ: hunter2",
+        "key s\u{200B}k-abcdefghijklmnop1234",
+    ];
+    for text in hidden {
+        let s = store();
+        let (u, b) = (UserId::new(), BotId::new());
+        let model = FakeModel::with(vec![cand(text, Some(text))]);
+        let out = Pipeline::new(&s, &model)
+            .ingest(&ctx(u, b, text))
+            .await
+            .unwrap();
+        assert_eq!(
+            out,
+            vec![Outcome::Rejected(RejectReason::Secret)],
+            "{text:?}"
+        );
+        let direct = s.add(&NewMemory::new(u, None, Kind::Profile, text), "t");
+        assert!(matches!(direct, Err(MemoryError::Invalid(_))), "{text:?}");
+        let mut quoted = NewMemory::new(u, None, Kind::Profile, "The user has a login");
+        quoted.source_quote = Some(text.to_owned());
+        assert!(
+            matches!(s.add(&quoted, "t"), Err(MemoryError::Invalid(_))),
+            "{text:?}"
+        );
+        assert!(
+            s.list(u, &ListFilter::default()).unwrap().is_empty(),
+            "{text:?} was stored"
+        );
+    }
+}
+
+/// Ordinary notes in other scripts are not refused, and are stored as written.
+#[tokio::test]
+async fn non_latin_notes_are_not_mistaken_for_secrets() {
+    let s = store();
+    let u = UserId::new();
+    for text in [
+        "Kullanıcı İstanbul'da yaşıyor ve şifre yöneticisi kullanıyor",
+        "用户住在上海，喜欢喝茶 🍵",
+        "Пользователь любит чай",
+        "likes 😀 and the word zero\u{200B}width",
+    ] {
+        s.add(&NewMemory::new(u, None, Kind::Profile, text), "t")
+            .unwrap_or_else(|e| panic!("{text:?}: {e}"));
+    }
+    let stored: Vec<String> = s
+        .list(u, &ListFilter::default())
+        .unwrap()
+        .into_iter()
+        .map(|m| m.content)
+        .collect();
+    assert!(stored.contains(&"likes 😀 and the word zero\u{200B}width".to_owned()));
+    assert_eq!(stored.len(), 4);
+}
+
 #[tokio::test]
 async fn untrusted_flagged_and_cannot_overwrite_user_memories() {
     let s = store();

@@ -2079,21 +2079,28 @@ impl TurnExecutor {
                             &resolved.input,
                             details,
                             target.clone(),
+                            payment_page,
                         )
                         .await
                     {
-                        Ok(permit) => Slot::Run {
-                            tool,
-                            name: resolved.name.clone(),
-                            input,
-                            call: call_uuid,
-                            meta,
-                            permit: Some(permit),
-                            auto_reason: None,
-                            grant: None,
-                            payment,
-                            class,
-                            target,
+                        Ok(permit) => match permit.payment(payment) {
+                            Ok(payment) => Slot::Run {
+                                tool,
+                                name: resolved.name.clone(),
+                                input,
+                                call: call_uuid,
+                                meta,
+                                permit: Some(permit),
+                                auto_reason: None,
+                                grant: None,
+                                payment,
+                                class,
+                                target,
+                            },
+                            Err(reason) => Slot::Done {
+                                text: user_denied(Some(reason)),
+                                is_error: true,
+                            },
                         },
                         Err(reason) => Slot::Done {
                             text: user_denied(reason),
@@ -2567,6 +2574,12 @@ impl TurnExecutor {
         let started = std::time::Instant::now();
         let control = self.sh.control.read().clone();
         let url_guard = self.sh.url_guard_for(ctx, &tool.spec().name);
+        // Paid calls a tool makes (Firecrawl Cloud) are counted against the limits like model calls.
+        let paid_calls: Option<Arc<dyn tool_registry::PaidCallMeter>> =
+            self.sh.ctx(run).ok().map(|c| {
+                Arc::new(crate::paid::RunMeter::new(Arc::clone(&self.sh), c))
+                    as Arc<dyn tool_registry::PaidCallMeter>
+            });
         // `wait` may legitimately last up to its own cap (300 s); every other tool keeps the
         // configured limit.
         let tool_timeout = if tool.spec().name == "wait" {
@@ -2629,6 +2642,7 @@ impl TurnExecutor {
                     exposure_private: exposure.private,
                     control_guard,
                     lane: ctx.lane(),
+                    paid_calls: paid_calls.clone(),
                 };
                 call_with_url_guard(url_guard.as_ref(), tool, &tctx, input).await
             },

@@ -87,9 +87,10 @@ döndüren ilki kazanır (varsayılan sıra):
 1. Kendi çalıştırdığın bir [SearXNG](https://docs.searxng.org/) örneği (`searxng_url`),
 2. Brave Search API (`brave_key`),
 3. Tavily Search API (`tavily_key`),
-4. DuckDuckGo HTML (`duckduckgo`, varsayılan `true`),
-5. DuckDuckGo Lite (`duckduckgo_lite`, varsayılan `true`),
-6. Bing HTML (`bing`, varsayılan `true`).
+4. Firecrawl (`firecrawl_url`, `firecrawl_key`),
+5. DuckDuckGo HTML (`duckduckgo`, varsayılan `true`),
+6. DuckDuckGo Lite (`duckduckgo_lite`, varsayılan `true`),
+7. Bing HTML (`bing`, varsayılan `true`).
 
 ```toml
 [search]
@@ -99,7 +100,7 @@ tavily_key = "web/tavily"               # NAME of a secret, never the key itself
 duckduckgo = true                       # keyless fallback (default true)
 duckduckgo_lite = true                  # keyless fallback (default true)
 bing = true                             # keyless fallback (default true)
-order = ["searxng", "brave", "tavily", "duckduckgo", "duckduckgo_lite", "bing"]
+order = ["searxng", "brave", "tavily", "firecrawl", "duckduckgo", "duckduckgo_lite", "bing"]
 
 [http]
 timeout_secs = 20            # whole request (search backends are capped at 8s each)
@@ -116,6 +117,48 @@ Her anahtar isteğe bağlıdır. Brave ya da Tavily anahtarlarını gizli bilgi 
 bot secrets set web/brave
 bot secrets set web/tavily
 ```
+
+### Firecrawl ile arama ve sayfa okuma
+
+**Ayarlar > Web** bölümünde Firecrawl'ı seç, bulutu veya kendi sunucunu seçip
+API anahtarını ya da sunucu adresini gir. **Bu sağlayıcıyı dene** ile aramayı
+sınayabilirsin. Anahtarlar gizli bilgi deposunda saklanır. Sayfaları okumak için
+de Firecrawl'ı seçebilirsin; varsayılan olarak yerleşik getirici kullanılır.
+Arama ve sayfa içerikleri güvenilmeyen içerik olarak değerlendirilir.
+
+Kendi sunucunda sayfa okumak için **Kendi Firecrawl sunucum üzerinden sayfa
+okumaya izin ver** anahtarını ayrıca açman gerekir. Yönlendirmeler sunucunun
+kendi ağındaki adreslere erişmesine neden olabilir. Arama için bu izin gerekmez.
+Praxi, istenen ve son adresi URL politikası ve botun site kurallarıyla kontrol
+eder; son adres yoksa veya engelliyse içeriği atar. Yönlendirmeleri Firecrawl
+izlediği için ara adresler kontrol edilemez.
+
+**Maliyet ve limitler.** Firecrawl Bulut kredi karşılığı ücretlendirir: arama 10
+sonuç için 2 kredi, sayfa okuma 1 kredi tutar (Praxi, PDF ek ücreti ihtimaline karşı
+sayfa için 2 kredi ayırır). Praxi her çağrıyı model çağrılarıyla aynı limitlere
+sayar. Her çağrıdan önce **Kredi başına fiyat** üzerinden (varsayılan 0,005 $, en
+yüksek herkese açık tarife) temkinli bir tahmin ayırır; bot ya da aylık limit
+aşılacaksa çağrıyı açık bir mesajla reddeder. Yardımcı bot, model çağrılarında
+olduğu gibi isteyen botun hesabına yazılır. Çağrıdan sonra Firecrawl'ın bildirdiği
+`creditsUsed` değerini işler; arama için en az 2, sayfa için en az 1 kredi
+sayar ve ayrılan tahmini aşmaz. Kredi bildirilmezse tahmin kullanılır. Bildirilen
+ham kredi miktarı kayıtta tutulur.
+Bu üst sınır Firecrawl faturasını değil, kaydedilen harcamayı sınırlar; bildirilen
+miktar ayrılan tutarı aşarsa faturayı kontrol et. Son kayıt kaydedilemezse tahmin,
+yeniden başlatmadan sonra da bekleyen harcama olarak kalır. Firecrawl'ın reddettiği
+çağrı (hata kodu ya da okunamayan sayfa) ücretlendirilmez. Çağrılar Kullanım
+sayfasında `firecrawl/search` ve `firecrawl/scrape` olarak görünür. Firecrawl
+Bulut yalnızca bir bot çalışırken kullanılır; bu yüzden **Bu sağlayıcıyı dene**
+düğmesi onu sınayamaz, bunun yerine bir bota arama yaptır. Kendi sunucun varsayılan
+olarak para harcatmaz: çağrılar kaydedilir ama ücretsizdir; kredi başına fiyat
+girersen limitlere sayılır.
+
+`<data_dir>/web.toml` içindeki `[search]` bölümünde de `firecrawl_key` ile
+gizli bilgi adını, gerekiyorsa `firecrawl_url` ile kendi HTTP(S) sunucunun
+adresini belirtebilirsin. Sayfa okumak için `firecrawl_scrape = true`, kendi
+sunucundaki yönlendirme riskini kabul etmek için ayrıca
+`firecrawl_allow_self_hosted_scrape = true` yaz. Kredi başına fiyatı `firecrawl_credit_price_usd` ile değiştirebilirsin. Dosyayı değiştirdikten sonra
+Praxi'yi yeniden başlat. Adreste kullanıcı adı veya parola bulunmamalıdır.
 
 Bozuk bir `web.toml` (bir yazım hatası, geçersiz bir değer) daemonu asla durdurmaz. Bir uyarı
 günlüğe yazılır ve varsayılanlar kullanılır. Bilinmeyen anahtarlar yazım hatası sayılır, böylece

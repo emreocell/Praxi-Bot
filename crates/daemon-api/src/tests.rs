@@ -61,6 +61,7 @@ mod openapi_apps;
 mod owner_notices;
 mod peer_knowledge;
 mod peer_owner;
+mod phone_approval;
 mod profile_share;
 mod safe_mode;
 mod schedules;
@@ -5196,6 +5197,38 @@ async fn usage_purpose_totals_are_additive_and_preserve_the_legacy_shape() {
         assert_eq!(u["total"][key], sum, "{key}");
         assert_eq!(u["by_bot"][0][key], sum, "{key}");
     }
+}
+
+#[tokio::test]
+async fn usage_includes_paid_web_calls_at_their_service_price() {
+    let t = setup();
+    let (_, chat) = make_chat(&t).await;
+    run_and_reply(&t, &chat, "hello").await;
+    let st = t.state.storage();
+    let user = t.state.user_id();
+    let run = st.list_runs(user).unwrap()[0].id;
+    // A settled Firecrawl search: no tokens, a price in the ledger row.
+    let row = json!({"ledger_version": 1, "call_id": uuid::Uuid::now_v7(),
+        "purpose": "web_service", "model": "firecrawl/search", "step_n": 0, "calls": 1,
+        "tokens": {"prompt_tokens": 0, "completion_tokens": 0}, "cost_usd": 0.01});
+    st.append_audit(user, Some(run), "bot", "llm.call_started", &row)
+        .unwrap();
+    st.append_audit(user, Some(run), "bot", "usage", &row)
+        .unwrap();
+    let u = call(&t, Method::GET, "/v1/usage", None).await.json();
+    assert_eq!(u["by_purpose"]["web_service"]["model_calls"], 1);
+    assert_eq!(u["by_purpose"]["web_service"]["cost_usd"], 0.01);
+    assert_eq!(u["by_purpose"]["web_service"]["prompt_tokens"], 0);
+    assert_eq!(u["total"]["model_calls"], 2);
+    assert_eq!(u["total"]["cost_usd"], 0.01);
+    let model = u["by_model"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["model"] == "firecrawl/search")
+        .expect("listed by model");
+    assert_eq!(model["provider"], "firecrawl");
+    assert_eq!(model["cost_usd"], 0.01);
 }
 
 #[tokio::test]

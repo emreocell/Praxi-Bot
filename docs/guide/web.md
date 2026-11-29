@@ -77,9 +77,10 @@ You can configure backends, priority order, API keys, and run a live probe eithe
 1. a [SearXNG](https://docs.searxng.org/) instance you run (`searxng_url`),
 2. Brave Search API (`brave_key`),
 3. Tavily Search API (`tavily_key`),
-4. DuckDuckGo HTML (`duckduckgo`, default `true`),
-5. DuckDuckGo Lite (`duckduckgo_lite`, default `true`),
-6. Bing HTML (`bing`, default `true`).
+4. Firecrawl (`firecrawl_url`, `firecrawl_key`),
+5. DuckDuckGo HTML (`duckduckgo`, default `true`),
+6. DuckDuckGo Lite (`duckduckgo_lite`, default `true`),
+7. Bing HTML (`bing`, default `true`).
 
 ```toml
 [search]
@@ -89,7 +90,7 @@ tavily_key = "web/tavily"               # NAME of a secret, never the key itself
 duckduckgo = true                       # keyless fallback (default true)
 duckduckgo_lite = true                  # keyless fallback (default true)
 bing = true                             # keyless fallback (default true)
-order = ["searxng", "brave", "tavily", "duckduckgo", "duckduckgo_lite", "bing"]
+order = ["searxng", "brave", "tavily", "firecrawl", "duckduckgo", "duckduckgo_lite", "bing"]
 
 [http]
 timeout_secs = 20            # whole request (search backends are capped at 8s each)
@@ -104,6 +105,45 @@ Every key is optional. Store Brave or Tavily keys in the secret store (or enter 
 bot secrets set web/brave
 bot secrets set web/tavily
 ```
+
+### Firecrawl search and page reading
+
+In **Settings > Web**, choose Firecrawl, select cloud or your own server, enter
+its API key or server URL, and use **Try this provider** to test search. Keys
+are stored in the secret store. You can choose Firecrawl to read pages too;
+the built-in fetcher remains the default. Search and page content are untrusted.
+
+For your own server, page reading requires the separate **Allow scraping through
+my own Firecrawl server** switch. A redirect may make that server fetch an
+address inside your network. Search works without this switch. Praxi checks the
+requested and reported final addresses against its URL policy and your bot's
+site rules; it discards page content when the final address is missing or blocked.
+Firecrawl follows redirects itself, so intermediate addresses cannot be checked.
+
+**Cost and limits.** Firecrawl Cloud charges credits: a search costs 2 credits
+per 10 results and reading a page 1 credit (Praxi reserves 2 for a page, in case
+of a PDF surcharge). Praxi counts every call against the same limits as model
+calls. Before each call it reserves a conservative estimate at your **Price per
+credit** (default $0.005, the highest public rate) and refuses the call, with a
+clear message, when the bot or the monthly limit would be exceeded. A helper bot
+charges the bot that asked, like its model calls. After the call it books the
+`creditsUsed` Firecrawl reports, subject to a minimum of 2 credits per search or
+1 per page and a maximum of the reserved estimate. If no credits are reported,
+the estimate is used. The raw reported credits are retained in the ledger. The cap limits recorded spend, not Firecrawl's actual
+invoice; review the invoice if the reported amount exceeds the reservation. If
+settlement cannot be saved, the estimate stays as a pending charge across restarts.
+A call Firecrawl refused (an error status, or a page it could not read) is not
+billed. The calls appear on the Usage page as `firecrawl/search` and
+`firecrawl/scrape`. Firecrawl Cloud is only used while a bot runs, so the
+**Try this provider** button cannot test it; ask a bot to search instead. Your own
+server costs no money by default: its calls are recorded but free, unless you
+enter a price per credit.
+
+You can also configure `[search]` in `<data_dir>/web.toml`: set
+`firecrawl_key` to a secret name, `firecrawl_url` to the self-hosted HTTP(S)
+URL if applicable, `firecrawl_scrape = true` to select page reading, and
+`firecrawl_allow_self_hosted_scrape = true` to accept the self-hosted redirect
+risk. Set `firecrawl_credit_price_usd` to change the price per credit. Restart after editing the file. The URL must not contain credentials.
 
 A broken `web.toml` (a typo, a bad value) never stops the daemon: it logs a
 warning and uses the defaults. Unknown keys count as a typo, so mistakes are

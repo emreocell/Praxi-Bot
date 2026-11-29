@@ -247,10 +247,26 @@ const SECRET_WORDS: &[&str] = &[
     "parolalar",
 ];
 
+/// `text` with invisible characters dropped and compatibility forms folded, so
+/// `pass<ZWSP>word.txt` is read as `password.txt`.
+fn folded(text: &str) -> String {
+    secret_store::fold_for_detection(text)
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| text.to_owned())
+}
+
 /// A file name that looks like it holds secrets: key and certificate stores,
 /// dot-env files, token files and credential exports. Such files are never
 /// indexed and are reported to the owner as skipped.
 fn secret_name(name: &str) -> bool {
+    plain_secret_name(name)
+        || secret_store::fold_for_detection(name)
+            .iter()
+            .any(|folded| plain_secret_name(folded))
+}
+
+fn plain_secret_name(name: &str) -> bool {
     // Turkish "İ" lowercases to "i" plus a combining dot; drop the dot so
     // "ŞİFRELER" matches "şifreler".
     let lowered = name.to_lowercase().replace('\u{307}', "");
@@ -904,6 +920,13 @@ pub fn is_secret_content_refusal(error: &MemoryError) -> bool {
 /// is the cheaper mistake. Not exhaustive: an encrypted or oddly wrapped key
 /// can still get through.
 fn has_private_key(text: &str) -> bool {
+    plain_has_private_key(text)
+        || secret_store::fold_for_detection(text)
+            .iter()
+            .any(|folded| plain_has_private_key(folded))
+}
+
+fn plain_has_private_key(text: &str) -> bool {
     let mut run = 0_usize;
     let mut der_start = false;
     for line in text.lines() {
@@ -945,6 +968,30 @@ pub fn redact_source(text: &str) -> String {
         .join("\n")
 }
 
+/// `text` with its `%XX` escapes decoded (a URL fragment keeps non-ASCII
+/// characters, such as a zero-width space, percent-encoded).
+fn percent_decoded(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |b: u8| char::from(b).to_digit(16);
+        if bytes[i] == b'%'
+            && let (Some(hi), Some(lo)) = (
+                bytes.get(i + 1).copied().and_then(hex),
+                bytes.get(i + 2).copied().and_then(hex),
+            )
+        {
+            out.push(u8::try_from(hi * 16 + lo).unwrap_or(b'%'));
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// Index a user-saved page without fetching its URL or any embedded resource.
 ///
 /// # Errors
@@ -962,7 +1009,7 @@ pub fn saved_web(url: &str, content: &str, html: bool) -> Result<DocumentInput> 
         ));
     }
     if parsed.query_pairs().any(|(key, value)| {
-        let key = key.to_ascii_lowercase().replace('-', "_");
+        let key = folded(&key).to_ascii_lowercase().replace('-', "_");
         matches!(
             key.as_str(),
             "key"
@@ -981,7 +1028,9 @@ pub fn saved_web(url: &str, content: &str, html: bool) -> Result<DocumentInput> 
                 | "sig"
                 | "credential"
         ) || crate::contains_secret(&value)
-    }) || parsed.fragment().is_some_and(crate::contains_secret)
+    }) || parsed
+        .fragment()
+        .is_some_and(|f| crate::contains_secret(f) || crate::contains_secret(&percent_decoded(f)))
     {
         return Err(invalid("saved URL contains secret-like data"));
     }
@@ -1568,6 +1617,68 @@ mod tests {
         ] {
             assert!(!has_private_key(&text), "{name}");
         }
+    }
+
+    #[test]
+    fn hidden_characters_do_not_hide_a_secret_from_the_source_filters() {
+        // File names.
+        for name in [
+            "pass\u{200B}words.txt",
+            "ｐａｓｓｗｏｒｄｓ.txt",
+            "my\u{00AD}passwords.docx",
+            "\u{202E}passwords.txt",
+            "id_rsa\u{200B}",
+            ".en\u{200B}v",
+        ] {
+            assert!(secret_name(name), "{name:?}");
+        }
+        for name in [
+            "Türkçe notlar.md",
+            "笔记.txt",
+            "zero\u{200B}width.md",
+            "ｆｕｌｌ.md",
+        ] {
+            assert!(!secret_name(name), "{name:?}");
+        }
+        // Key material and credential dumps in the content.
+        assert!(has_private_key("-----BEGIN RSA PRI\u{200B}VATE KEY-----"));
+        assert!(has_private_key(
+            "-----BEGIN\u{00AD} OPENSSH PRIVATE KEY-----"
+        ));
+        assert!(has_private_key("ＡＧＥ-ＳＥＣＲＥＴ-ＫＥＹ-１QQQQ"));
+        assert!(!has_private_key(
+            "Türkçe metin, 中文, 😀 and zero\u{200B}width"
+        ));
+        let dump = "service: pass\u{200B}word: hunter22\n".repeat(MAX_CREDENTIAL_HITS);
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("accounts.md"), dump).unwrap();
+        let error = SelectedSource::open(dir.path(), true)
+            .unwrap()
+            .read("accounts.md")
+            .unwrap_err();
+        assert!(is_secret_content_refusal(&error));
+        // Line-by-line redaction keeps the line count.
+        let out =
+            redact_source("ok\nthe pass\u{200B}word: hunter22\nｓｋ-abcdefghijklmnop1234\nfine");
+        assert_eq!(out.lines().count(), 4);
+        assert!(
+            !out.contains("hunter22") && !out.contains("abcdefghijklmnop"),
+            "{out}"
+        );
+        assert!(out.starts_with("ok\n") && out.ends_with("\nfine"));
+        // Saved-page URLs.
+        for url in [
+            "https://example.com/?pass\u{200B}word=short-password",
+            "https://example.com/?ａｃｃｅｓｓ_ｔｏｋｅｎ=short-token",
+            "https://example.com/?q=s\u{200B}k-abcdefghijklmnop1234",
+            "https://example.com/#s\u{200B}k-abcdefghijklmnop1234",
+        ] {
+            assert!(
+                saved_web(url, "A source snapshot.", false).is_err(),
+                "{url}"
+            );
+        }
+        assert!(saved_web("https://example.com/?q=%C5%9Fifre", "A page.", false).is_ok());
     }
 
     #[test]

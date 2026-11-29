@@ -44,6 +44,9 @@ pub enum CallPurpose {
     Reader,
     /// Background summary of the older part of a long chat.
     Summary,
+    /// A paid call a tool makes to an outside web service (Firecrawl); `cost_usd` is
+    /// the service's own price, not tokens.
+    WebService,
     /// Provider-backed image generation (`image_generate` tool).
     ImageGeneration,
 }
@@ -62,6 +65,7 @@ impl CallPurpose {
             Self::Decider => "decider",
             Self::Reader => "reader",
             Self::Summary => "summary",
+            Self::WebService => "web_service",
             Self::ImageGeneration => "image_generation",
         }
     }
@@ -244,9 +248,10 @@ fn write_summary(sh: &Shared, id: RunId) -> storage::Result<()> {
     let Some(run) = sh.storage.get_run(id)? else {
         return Ok(());
     };
-    if sh
-        .storage
-        .run_has_audit_action(run.user_id, id, "run.usage_summary")?
+    let rows = sh.storage.list_audit(run.user_id)?;
+    if rows
+        .iter()
+        .any(|a| a.run_id == Some(id) && a.action == "run.usage_summary")
     {
         return Ok(());
     }
@@ -259,12 +264,6 @@ fn write_summary(sh: &Shared, id: RunId) -> storage::Result<()> {
             }
         }
     }
-    let included_runs: Vec<RunId> = included.iter().copied().collect();
-    let rows = sh.storage.list_audit_for_runs(
-        run.user_id,
-        &included_runs,
-        &["llm.call_started", "usage"],
-    )?;
     let mut totals: BTreeMap<CallPurpose, Totals> = BTreeMap::new();
     for (run_id, calls) in calls_from_audit(&rows) {
         if !included.contains(&run_id) {
@@ -295,7 +294,7 @@ fn write_summary(sh: &Shared, id: RunId) -> storage::Result<()> {
 impl Shared {
     /// Production redaction for every string; no provider response/error text
     /// or prompt is accepted by the call guard in the first place.
-    fn audit_usage_record(
+    pub(crate) fn audit_usage_record(
         &self,
         user: UserId,
         run: RunId,
@@ -327,7 +326,7 @@ fn check_spend_limit(
     model: &str,
     fixed_usd: Option<f64>,
 ) -> Result<f64, String> {
-    use crate::spend::{SPEND_LIMIT_REACHED, estimate_usd, month_bounds_ms, spend_status};
+    use crate::spend::estimate_usd;
     let Some(limit) = *sh.spend.limit.read() else {
         return Ok(0.0);
     };
@@ -335,11 +334,6 @@ fn check_spend_limit(
     if fixed_usd.is_none() && price.is_none() {
         return Ok(0.0);
     }
-    // Held across check and reservation so parallel calls cannot all pass.
-    let mut reserved = sh.spend.reserved.lock();
-    // Fail closed: with a limit set, an unreadable ledger must not allow spending.
-    let status = spend_status(&sh.storage, ctx.user_id, storage::now_ms())
-        .map_err(|_| "usage ledger unavailable".to_owned())?;
     let estimate = fixed_usd
         .or_else(|| {
             price.map(|price| {
@@ -353,6 +347,34 @@ fn check_spend_limit(
             })
         })
         .unwrap_or(0.0);
+    admit_spend(
+        sh,
+        ctx,
+        limit,
+        estimate,
+        ("model", model),
+        ("The model was not called.", "model calls"),
+    )
+}
+
+/// The installation limit check shared by model calls and paid web calls:
+/// refuse when `estimate` would take month-to-date spend past `limit`,
+/// otherwise reserve it. `subject` names what is being called in the audit
+/// row; `words` = (what happens to a refused call, what the 80% warning counts).
+pub(crate) fn admit_spend(
+    sh: &Arc<Shared>,
+    ctx: &RunCtx,
+    limit: f64,
+    estimate: f64,
+    subject: (&str, &str),
+    words: (&str, &str),
+) -> Result<f64, String> {
+    use crate::spend::{SPEND_LIMIT_REACHED, spend_status};
+    // Held across check and reservation so parallel calls cannot all pass.
+    let mut reserved = sh.spend.reserved.lock();
+    // Fail closed: with a limit set, an unreadable ledger must not allow spending.
+    let status = spend_status(&sh.storage, ctx.user_id, storage::now_ms())
+        .map_err(|_| "usage ledger unavailable".to_owned())?;
     if status.spent_usd + reserved.usd + estimate > limit {
         let _ = sh.audit_usage_record(
             ctx.user_id,
@@ -360,7 +382,7 @@ fn check_spend_limit(
             "spend.limit_blocked",
             &json!({
                 "limit_usd": limit, "spent_usd": status.spent_usd,
-                "estimate_usd": estimate, "model": model,
+                "estimate_usd": estimate, subject.0: subject.1,
             }),
         );
         let blocked_at = status.spent_usd + reserved.usd;
@@ -372,26 +394,33 @@ fn check_spend_limit(
         };
         return Err(format!(
             "[{SPEND_LIMIT_REACHED}] Monthly spending limit reached: ${blocked_at:.2} spent or \
-             in flight of ${limit:.2} this month (the next call could exceed it). The model was \
-             not called. Raise or remove the limit on the Usage page, then run again.{hint}",
+             in flight of ${limit:.2} this month (the next call could exceed it). {} Raise or \
+             remove the limit on the Usage page, then run again.{hint}",
+            words.0,
         ));
     }
     reserved.add(estimate);
     drop(reserved);
-    if status.spent_usd >= 0.8 * limit {
+    monthly_warning(sh, ctx, limit, status.spent_usd, words.1);
+    Ok(estimate)
+}
+
+/// Emit the existing monthly warning after paid-call settlement as well as admission.
+fn monthly_warning(sh: &Arc<Shared>, ctx: &RunCtx, limit: f64, spent_usd: f64, words: &str) {
+    use crate::spend::month_bounds_ms;
+    if spent_usd >= 0.8 * limit {
         let month = month_bounds_ms(storage::now_ms()).0;
         let first = warn_is_new(sh, ctx, month, limit);
         if first {
             let message = format!(
-                "Monthly spending limit: 80% used (${:.2} of ${limit:.2}). New model calls stop \
-                 at the limit; raise it on the Usage page.",
-                status.spent_usd
+                "Monthly spending limit: 80% used (${spent_usd:.2} of ${limit:.2}). New {words} stop at the \
+                 limit; raise it on the Usage page."
             );
             let _ = sh.audit_usage_record(
                 ctx.user_id,
                 ctx.run_id,
                 "spend.limit_warning",
-                &json!({ "limit_usd": limit, "spent_usd": status.spent_usd }),
+                &json!({ "limit_usd": limit, "spent_usd": spent_usd }),
             );
             sh.emit(
                 ctx,
@@ -403,7 +432,29 @@ fn check_spend_limit(
             );
         }
     }
-    Ok(estimate)
+}
+
+/// Recheck paid-call thresholds after the completed usage row is visible.
+pub(crate) fn paid_settlement_alerts(sh: &Arc<Shared>, ctx: &RunCtx) {
+    use crate::bot_limits::{Period, PeriodLimit, crossed_alerts, load_limits, period_usage};
+    if let Ok(limits) = load_limits(&sh.storage, ctx.bot_id) {
+        let now = storage::now_ms();
+        let usage: Result<Vec<_>, _> = Period::ALL
+            .into_iter()
+            .filter(|p| *limits.period(*p) != PeriodLimit::default())
+            .map(|p| period_usage(&sh.storage, ctx.user_id, ctx.bot_id, p, now).map(|u| (p, u)))
+            .collect();
+        if let Ok(usage) = usage {
+            for alert in crossed_alerts(&limits, &usage) {
+                bot_alert(sh, ctx, &alert);
+            }
+        }
+    }
+    if let Some(limit) = *sh.spend.limit.read()
+        && let Ok(status) = crate::spend::spend_status(&sh.storage, ctx.user_id, storage::now_ms())
+    {
+        monthly_warning(sh, ctx, limit, status.spent_usd, "paid web calls");
+    }
 }
 
 /// Whether the 80% warning for this month and limit has not been issued yet.
@@ -441,10 +492,7 @@ fn check_bot_limits(
     prompt_hint: Option<u64>,
     fixed_usd: Option<f64>,
 ) -> Result<Option<(crate::bot_limits::Reservation, f64, u64, u64)>, String> {
-    use crate::bot_limits::{
-        BOT_LIMIT_REACHED, Period, PeriodLimit, Reservation, crossed_alerts, estimate_tokens,
-        find_breach, load_limits, period_usage,
-    };
+    use crate::bot_limits::{BOT_LIMIT_REACHED, estimate_tokens, load_limits};
     let unavailable = |what: &str| {
         format!(
             "[{BOT_LIMIT_REACHED} period=unknown metric=unknown resets_ms=0] Bot spending limits \
@@ -455,7 +503,6 @@ fn check_bot_limits(
     if !limits.any() {
         return Ok(None);
     }
-    let now = storage::now_ms();
     let (est_usd, est_tokens, prompt_est) = if let Some(usd) = fixed_usd {
         (Some(usd), 0, 0)
     } else {
@@ -473,7 +520,50 @@ fn check_bot_limits(
             prompt_est,
         )
     };
+    let reservation = admit_bot(
+        sh,
+        ctx,
+        bot,
+        &limits,
+        est_usd,
+        est_tokens,
+        ("model", model),
+        "The model was not called or was stopped.",
+    )?;
+    Ok(Some((
+        reservation,
+        est_usd.unwrap_or(0.0),
+        est_tokens,
+        prompt_est,
+    )))
+}
 
+/// The bot-limit check shared by model calls and paid web calls: refuse when the
+/// estimate would break a hard limit, otherwise reserve it and raise the 80% /
+/// 100% alerts. `subject` names what is being called in the audit row;
+/// `skipped` is the sentence saying what happened to a refused call.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn admit_bot(
+    sh: &Arc<Shared>,
+    ctx: &RunCtx,
+    bot: BotId,
+    limits: &crate::bot_limits::BotLimits,
+    est_usd: Option<f64>,
+    est_tokens: u64,
+    subject: (&str, &str),
+    skipped: &str,
+) -> Result<crate::bot_limits::Reservation, String> {
+    use crate::bot_limits::{
+        BOT_LIMIT_REACHED, Period, PeriodLimit, Reservation, crossed_alerts, find_breach,
+        period_usage,
+    };
+    let unavailable = |what: &str| {
+        format!(
+            "[{BOT_LIMIT_REACHED} period=unknown metric=unknown resets_ms=0] Bot spending limits \
+             could not be checked ({what}), so the call was not made."
+        )
+    };
+    let now = storage::now_ms();
     // Held across check and reservation so parallel calls cannot all pass.
     let mut map = sh.spend.bot.reserved.lock();
     let mut usage = Vec::new();
@@ -486,7 +576,7 @@ fn check_bot_limits(
         usage.push((p, u));
     }
     let reserved = map.get(&bot).copied().unwrap_or_default();
-    if let Some(b) = find_breach(&limits, &usage, reserved, est_usd, est_tokens) {
+    if let Some(b) = find_breach(limits, &usage, reserved, est_usd, est_tokens) {
         drop(map);
         let _ = sh.audit_usage_record(
             ctx.user_id,
@@ -495,10 +585,10 @@ fn check_bot_limits(
             &json!({
                 "bot_id": bot.to_string(), "period": b.period.as_str(),
                 "metric": b.metric.as_str(), "limit": b.limit, "used": b.used,
-                "model": model, "resets_ms": b.resets_ms,
+                subject.0: subject.1, "resets_ms": b.resets_ms,
             }),
         );
-        return Err(breach_message(&b));
+        return Err(breach_message(&b, skipped));
     }
     let entry = map.entry(bot).or_default();
     entry.usd += est_usd.unwrap_or(0.0);
@@ -508,24 +598,19 @@ fn check_bot_limits(
     // Alerts name the bot of the run; the asking bot of a hand-off is only
     // checked and charged.
     if bot == ctx.bot_id {
-        for a in crossed_alerts(&limits, &usage) {
+        for a in crossed_alerts(limits, &usage) {
             bot_alert(sh, ctx, &a);
         }
     }
-    Ok(Some((
-        Reservation {
-            bot,
-            usd: est_usd.unwrap_or(0.0),
-            tokens: est_tokens,
-        },
-        est_usd.unwrap_or(0.0),
-        est_tokens,
-        prompt_est,
-    )))
+    Ok(Reservation {
+        bot,
+        usd: est_usd.unwrap_or(0.0),
+        tokens: est_tokens,
+    })
 }
 
 /// The stable, plain-language error of a broken hard limit.
-fn breach_message(b: &crate::bot_limits::Breach) -> String {
+fn breach_message(b: &crate::bot_limits::Breach, skipped: &str) -> String {
     use crate::bot_limits::{BOT_LIMIT_REACHED, Metric};
     let (used, limit) = if b.metric == Metric::Usd {
         (format!("${:.2}", b.used), format!("${:.2}", b.limit))
@@ -538,8 +623,8 @@ fn breach_message(b: &crate::bot_limits::Breach) -> String {
     format!(
         "[{BOT_LIMIT_REACHED} period={} metric={} resets_ms={}] This bot's {} limit of \
          {limit} is used up or would be exceeded by the next call ({used} used or in \
-         flight). The model was not called or was stopped. Raise the limit in the bot's \
-         settings, wait until it resets, or stop here.",
+         flight). {skipped} Raise the limit in the bot's settings, wait until it resets, or \
+         stop here.",
         b.period.as_str(),
         b.metric.as_str(),
         b.resets_ms,
@@ -604,7 +689,7 @@ fn bot_alert(sh: &Arc<Shared>, ctx: &RunCtx, a: &crate::bot_limits::Alert) {
     );
 }
 
-fn release_reservation(sh: &Shared, amount: f64) {
+pub(crate) fn release_reservation(sh: &Shared, amount: f64) {
     sh.spend.reserved.lock().release(amount);
 }
 
@@ -852,7 +937,10 @@ impl CallGuard {
                 "model": self.detail["model"], "resets_ms": b.resets_ms, "streaming": true,
             }),
         );
-        Err(breach_message(&b))
+        Err(breach_message(
+            &b,
+            "The model was not called or was stopped.",
+        ))
     }
 
     /// The model tier this call ran on, when tiering is active for the step.

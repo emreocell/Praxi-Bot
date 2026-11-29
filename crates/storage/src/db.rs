@@ -64,7 +64,7 @@ const RUN_USER_MESSAGE_SOURCES_SQL: &str =
     "SELECT source FROM messages WHERE run_id = ?1 AND role = 'user' ORDER BY created_at_ms";
 const RUN_HAS_AUDIT_ACTION_SQL: &str =
     "SELECT EXISTS(SELECT 1 FROM audit_log WHERE user_id = ?1 AND run_id = ?2 AND action = ?3)";
-const BOT_USAGE_SINCE_SQL: &str = "SELECT                COALESCE(SUM(CASE                  WHEN json_type(a.detail_json, '$.cost_usd') IN ('real','integer') THEN MAX(json_extract(a.detail_json, '$.cost_usd'), 0.0)                  WHEN json_type(a.detail_json, '$.tokens') = 'object' THEN 0.0                  ELSE COALESCE(MAX(json_extract(a.detail_json, '$.limit_estimate_usd'), 0.0), 0.0) END), 0.0),                COALESCE(SUM(CASE                  WHEN json_type(a.detail_json, '$.tokens') = 'object' THEN MAX(COALESCE(json_extract(a.detail_json, '$.prompt_tokens'), 0), 0) + MAX(COALESCE(json_extract(a.detail_json, '$.completion_tokens'), 0), 0)                  ELSE MAX(COALESCE(json_extract(a.detail_json, '$.limit_estimate_tokens'), 0), 0) END), 0),                COALESCE(SUM(CASE WHEN json_type(a.detail_json, '$.tokens') = 'object' THEN 0 ELSE 1 END), 0)              FROM audit_log a JOIN runs r ON r.id = a.run_id              WHERE a.user_id = ?1 AND (r.bot_id = ?2 OR json_extract(r.spec_json, '$.delegation.caller_bot_id') = ?2) AND a.action = 'usage' AND a.ts_ms >= ?3                AND json_extract(a.detail_json, '$.ledger_version') = 1";
+const BOT_USAGE_SINCE_SQL: &str = "SELECT                COALESCE(SUM(CASE                  WHEN json_type(a.detail_json, '$.cost_usd') IN ('real','integer') THEN MAX(json_extract(a.detail_json, '$.cost_usd'), 0.0)                  WHEN json_type(a.detail_json, '$.tokens') = 'object' THEN 0.0                  ELSE COALESCE(MAX(json_extract(a.detail_json, '$.limit_estimate_usd'), 0.0), 0.0) END), 0.0),                COALESCE(SUM(CASE                  WHEN json_type(a.detail_json, '$.tokens') = 'object' THEN MAX(COALESCE(json_extract(a.detail_json, '$.prompt_tokens'), 0), 0) + MAX(COALESCE(json_extract(a.detail_json, '$.completion_tokens'), 0), 0)                  ELSE MAX(COALESCE(json_extract(a.detail_json, '$.limit_estimate_tokens'), 0), 0) END), 0),                COALESCE(SUM(CASE WHEN json_type(a.detail_json, '$.tokens') = 'object' THEN 0 ELSE 1 END), 0)              FROM audit_log a JOIN runs r ON r.id = a.run_id              WHERE a.user_id = ?1 AND (r.bot_id = ?2 OR json_extract(r.spec_json, '$.delegation.caller_bot_id') = ?2) AND (a.action = 'usage' OR (a.action = 'llm.call_started' AND json_extract(a.detail_json, '$.paid_pending') = 1 AND NOT EXISTS (SELECT 1 FROM audit_log completed WHERE completed.user_id = a.user_id AND completed.run_id = a.run_id AND completed.action = 'usage' AND json_extract(completed.detail_json, '$.call_id') = json_extract(a.detail_json, '$.call_id')))) AND a.ts_ms >= ?3                AND json_extract(a.detail_json, '$.ledger_version') = 1";
 
 fn audit_for_run_sql(actions: usize) -> String {
     let marks = vec!["?"; actions].join(",");
@@ -2112,7 +2112,7 @@ impl Storage {
     #[allow(clippy::cast_sign_loss)]
     pub fn usage_totals_since(&self, user_id: UserId, since_ms: i64) -> Result<(f64, u64)> {
         Ok(self.conn().query_row(
-            "SELECT COALESCE(SUM(CASE WHEN json_type(detail_json, '$.cost_usd') IN ('real','integer') THEN MAX(json_extract(detail_json, '$.cost_usd'), 0.0) END), 0.0), COALESCE(SUM(CASE WHEN COALESCE(json_type(detail_json, '$.cost_usd'), 'null') NOT IN ('real','integer') AND json_type(detail_json, '$.tokens') = 'object' THEN 1 END), 0) FROM audit_log WHERE user_id = ?1 AND action = 'usage' AND ts_ms >= ?2 AND json_extract(detail_json, '$.ledger_version') = 1",
+            "SELECT COALESCE(SUM(CASE WHEN json_type(detail_json, '$.cost_usd') IN ('real','integer') THEN MAX(json_extract(detail_json, '$.cost_usd'), 0.0) END), 0.0), COALESCE(SUM(CASE WHEN COALESCE(json_type(detail_json, '$.cost_usd'), 'null') NOT IN ('real','integer') AND json_type(detail_json, '$.tokens') = 'object' THEN 1 END), 0) FROM audit_log a WHERE user_id = ?1 AND (action = 'usage' OR (action = 'llm.call_started' AND json_extract(detail_json, '$.paid_pending') = 1 AND NOT EXISTS (SELECT 1 FROM audit_log completed WHERE completed.user_id = a.user_id AND completed.run_id = a.run_id AND completed.action = 'usage' AND json_extract(completed.detail_json, '$.call_id') = json_extract(a.detail_json, '$.call_id')))) AND ts_ms >= ?2 AND json_extract(detail_json, '$.ledger_version') = 1",
             params![user_id.to_string(), since_ms],
             |row| Ok((row.get::<_, f64>(0)?, row.get::<_, i64>(1)?.max(0) as u64)),
         )?)
@@ -3939,19 +3939,34 @@ mod tests {
     #[test]
     fn hot_path_queries_use_their_indexes() {
         let f = fx();
-        let cases = [
+        let cases: [(_, usize, &[_]); 4] = [
             (
                 RUN_USER_MESSAGE_SOURCES_SQL.to_owned(),
                 1,
-                "idx_messages_run",
+                &["idx_messages_run"],
             ),
-            (RUN_HAS_AUDIT_ACTION_SQL.to_owned(), 3, "idx_audit_run"),
-            (audit_for_run_sql(2), 4, "idx_audit_run"),
-            (BOT_USAGE_SINCE_SQL.to_owned(), 3, "idx_audit_user_action"),
+            (
+                RUN_HAS_AUDIT_ACTION_SQL.to_owned(),
+                3,
+                &["idx_audit_run", "idx_audit_log_user_run_action"],
+            ),
+            (
+                audit_for_run_sql(2),
+                4,
+                &["idx_audit_run", "idx_audit_log_user_run_action"],
+            ),
+            (
+                BOT_USAGE_SINCE_SQL.to_owned(),
+                3,
+                &["idx_audit_user_action", "idx_audit_user"],
+            ),
         ];
-        for (sql, params, index) in cases {
+        for (sql, params, indexes) in cases {
             let plan = plan(&f.st, &sql, params);
-            assert!(plan.contains(index), "{index} unused:\n{plan}");
+            assert!(
+                indexes.iter().any(|index| plan.contains(index)),
+                "{indexes:?} unused:\n{plan}"
+            );
             assert!(
                 !plan.lines().any(|l| l.starts_with("SCAN messages")
                     || l.starts_with("SCAN audit_log")

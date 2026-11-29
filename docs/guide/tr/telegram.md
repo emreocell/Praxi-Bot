@@ -65,10 +65,19 @@ Nasıl güvende tutulur:
 - **Yeni görev, başka sohbet metinleri gibidir.** Hedefi, eşleşmiş sahip tarafından Telegram'da yazılmış diye
   etiketlenir (buradan gelen sohbet mesajıyla aynı konum; uygulamada başlatılan görevin bir altında), yapıştırdığın
   bir gizli bilgi gönderilmeden önce kesilir ve görev botun kendi sınırları, bütçeleri ve onay kurallarıyla çalışır.
-  Para, e-posta gönderme ve gizli bilgiler yine **uygulamada** sorar.
+  Para, e-posta gönderme ve gizli bilgiler yine **uygulamada** sorulur.
 - **Kaçış.** Görev başlıkları, nedenler ve sonuçlar botun (ve onun üzerinden web sayfalarının) sözleridir. Bağlantılar,
   anmalar ve `/komutlar` zararsız hâle getirilerek alıntı olarak gösterilir.
 - Yanıtlar daemon'ın kendi hata metnini tekrarlamaz; ne yapacağını söyleyen kısa bir satır alırsın.
+
+## Bir ödemeyi telefondan onaylamak
+
+Ödemelere şu anda masaüstü uygulamasında karar verilir. Telegram “uygulamada karar ver” der;
+ödeme onay bağlantısı sunulmaz. Tarayıcıdaki ödeme sayfası, tıklama sırasında gösterilenden
+farklı bir tutar gönderebilir; sayfadaki tutarı kontrol etmek gerçek ödemeyi güvenceye almaz.
+Tam tutarı yetkilendiren bir ödeme sağlayıcısı API'si gibi güvenilir bir ödeme sınırı olan
+entegrasyonlar için telefondan onay yeniden değerlendirilebilir. Ayrıntılar
+[telefondan onay ADR'sinde](../../design/phone-money-approval-adr.md) (İngilizce).
 
 ## Dil
 

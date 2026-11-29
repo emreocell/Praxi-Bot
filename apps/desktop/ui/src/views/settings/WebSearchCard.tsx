@@ -17,7 +17,7 @@ import type {
 } from "../../api/types";
 import { MoreInfo } from "../../components/ChoiceList";
 import { FormField, formStyles } from "../../components/SettingsForm";
-import { SettingGroup, Switch } from "../../components/SettingsUi";
+import { SettingGroup, Switch, SwitchField } from "../../components/SettingsUi";
 import { useToast } from "../../components/Toast";
 import { applyWebSearchUpdate } from "../../lib/webSearchDraft";
 import {
@@ -26,6 +26,7 @@ import {
   clearInput,
   draftChanged,
   initialProvider,
+  parseCreditPrice,
   providerConfigured,
   saveInput
 } from "../../lib/webSearchProvider";
@@ -51,6 +52,8 @@ function backendLabelKey(id: string): string {
       return "settingsModal.webSearch.backends.brave";
     case "tavily":
       return "settingsModal.webSearch.backends.tavily";
+    case "firecrawl":
+      return "settingsModal.webSearch.backends.firecrawl";
     case "duckduckgo":
       return "settingsModal.webSearch.backends.duckduckgo";
     case "duckduckgo_lite":
@@ -76,6 +79,12 @@ export function WebSearchCard() {
   const [searxngUrl, setSearxngUrl] = useState("");
   const [braveKey, setBraveKey] = useState("");
   const [tavilyKey, setTavilyKey] = useState("");
+  const [firecrawlKey, setFirecrawlKey] = useState("");
+  const [firecrawlUrl, setFirecrawlUrl] = useState("");
+  const [firecrawlSelfHosted, setFirecrawlSelfHosted] = useState(false);
+  const [firecrawlScrape, setFirecrawlScrape] = useState(false);
+  const [firecrawlAllow, setFirecrawlAllow] = useState(false);
+  const [firecrawlPrice, setFirecrawlPrice] = useState("");
 
   const [testQuery, setTestQuery] = useState("");
   const [testing, setTesting] = useState(false);
@@ -86,6 +95,11 @@ export function WebSearchCard() {
   const applyConfig = useCallback((next: WebSearchConfig) => {
     setConfig(next);
     setSearxngUrl(next.searxng_url ?? "");
+    setFirecrawlUrl(next.firecrawl_url ?? "");
+    setFirecrawlSelfHosted(Boolean(next.firecrawl_url));
+    setFirecrawlScrape(next.firecrawl_scrape);
+    setFirecrawlAllow(next.firecrawl_allow_self_hosted_scrape);
+    setFirecrawlPrice(next.firecrawl_credit_price_usd?.toString() ?? "");
   }, []);
 
   const applyDraft = useCallback(
@@ -99,6 +113,14 @@ export function WebSearchCard() {
       setSearxngUrl(next.searxngUrl);
       setBraveKey(next.braveKey);
       setTavilyKey(next.tavilyKey);
+      if (sent.firecrawl_key !== undefined) setFirecrawlKey("");
+      if (sent.firecrawl_url !== undefined) {
+        setFirecrawlUrl(updated.firecrawl_url ?? "");
+        setFirecrawlSelfHosted(Boolean(updated.firecrawl_url));
+      }
+      if (sent.firecrawl_scrape !== undefined) setFirecrawlScrape(updated.firecrawl_scrape);
+      if (sent.firecrawl_credit_price_usd !== undefined || sent.clear_firecrawl_credit_price !== undefined) setFirecrawlPrice(updated.firecrawl_credit_price_usd?.toString() ?? "");
+      if (sent.firecrawl_allow_self_hosted_scrape !== undefined || sent.firecrawl_url !== undefined) setFirecrawlAllow(updated.firecrawl_allow_self_hosted_scrape);
     },
     [braveKey, searxngUrl, tavilyKey]
   );
@@ -199,8 +221,14 @@ export function WebSearchCard() {
     if (!client || !config) {
       return;
     }
-    if (draftChanged(provider, draftValue(provider), config)) {
-      const input = saveInput(provider, draftValue(provider));
+    if (selectedHasDraft) {
+      const input: WebSearchConfigInput = provider === "firecrawl" ? {
+        firecrawl_url: firecrawlSelfHosted ? firecrawlUrl.trim() : "",
+        ...(firecrawlKey.trim() ? { firecrawl_key: firecrawlKey.trim() } : ((firecrawlSelfHosted ? firecrawlUrl.trim() : "") !== (config?.firecrawl_url ?? "") ? { clear_firecrawl_key: true } : {})),
+        firecrawl_scrape: firecrawlScrape,
+        firecrawl_allow_self_hosted_scrape: firecrawlSelfHosted && firecrawlAllow,
+        ...(firecrawlPriceChanged ? (priceParsed.ok && priceParsed.value !== null ? { firecrawl_credit_price_usd: priceParsed.value } : { clear_firecrawl_credit_price: true }) : {})
+      } : saveInput(provider, draftValue(provider));
       setSaving(true);
       try {
         const updated = await client.updateWebSearch(input);
@@ -237,15 +265,20 @@ export function WebSearchCard() {
         ? { text: t("settingsModal.webSearch.status.active"), active: true }
         : { text: t("settingsModal.webSearch.status.needsKey"), active: false };
     }
-    const enabled = isKeylessBackend(id) ? cfg[id] : false;
+    const enabled = id === "firecrawl"
+      ? cfg.active_backends.includes(id)
+      : isKeylessBackend(id) ? cfg[id] : false;
     return enabled
       ? { text: t("settingsModal.webSearch.status.active"), active: true }
       : { text: t("settingsModal.webSearch.status.disabled"), active: false };
   };
 
+  const priceParsed = parseCreditPrice(firecrawlPrice);
+  const firecrawlPriceChanged = config !== null && priceParsed.ok && priceParsed.value !== config.firecrawl_credit_price_usd;
   const selectedConfigured = config !== null && providerConfigured(provider, config);
-  const selectedHasDraft =
-    config !== null && draftChanged(provider, draftValue(provider), config);
+  const selectedHasDraft = config !== null && (provider === "firecrawl"
+    ? Boolean(firecrawlKey.trim()) || (firecrawlSelfHosted ? firecrawlUrl.trim() : "") !== (config.firecrawl_url ?? "") || firecrawlScrape !== config.firecrawl_scrape || (firecrawlSelfHosted && firecrawlAllow) !== config.firecrawl_allow_self_hosted_scrape || firecrawlPriceChanged
+    : draftChanged(provider, draftValue(provider), config));
   const busy = saving || testing;
 
   const keyField = (
@@ -360,12 +393,26 @@ export function WebSearchCard() {
                 </FormField>
               ) : null}
 
+              {provider === "firecrawl" ? <>
+                <FormField id="firecrawl-mode" label={t("settingsModal.webSearch.firecrawl.mode")} width="md">
+                  <select id="firecrawl-mode" className={formStyles.input} value={firecrawlSelfHosted ? "self" : "cloud"} onChange={(e) => { setFirecrawlSelfHosted(e.target.value === "self"); setFirecrawlAllow(false); }}>
+                    <option value="cloud">{t("settingsModal.webSearch.firecrawl.cloud")}</option>
+                    <option value="self">{t("settingsModal.webSearch.firecrawl.selfHosted")}</option>
+                  </select>
+                </FormField>
+                {firecrawlSelfHosted ? <FormField id="firecrawl-url" label={t("settingsModal.webSearch.firecrawl.url")} width="md"><input id="firecrawl-url" type="url" className={formStyles.input} value={firecrawlUrl} onChange={(e) => { setFirecrawlUrl(e.target.value); setFirecrawlAllow(false); }} /></FormField> : null}
+                <FormField id="firecrawl-key" label={t("settingsModal.webSearch.firecrawl.key")} helpTitle={t("settingsModal.webSearch.firecrawl.key")} helpBody={t("settingsModal.webSearch.keyWriteOnlyHint")} width="md"><input id="firecrawl-key" type="password" autoComplete="off" className={formStyles.input} value={firecrawlKey} onChange={(e) => setFirecrawlKey(e.target.value)} placeholder={t(config.firecrawl_key_set ? "settingsModal.webSearch.keyStoredPlaceholder" : "settingsModal.webSearch.keyEmptyPlaceholder")} /></FormField>
+                <FormField id="firecrawl-price" label={t("settingsModal.webSearch.firecrawl.price")} helpTitle={t("settingsModal.webSearch.firecrawl.price")} helpBody={t(firecrawlSelfHosted ? "settingsModal.webSearch.firecrawl.priceHintSelfHosted" : "settingsModal.webSearch.firecrawl.priceHintCloud")} width="sm"><input id="firecrawl-price" type="text" inputMode="decimal" className={formStyles.input} value={firecrawlPrice} onChange={(e) => setFirecrawlPrice(e.target.value)} placeholder={firecrawlSelfHosted ? "0" : "0.005"} aria-invalid={!priceParsed.ok} /></FormField>
+                {priceParsed.ok ? null : <p role="alert">{t("settingsModal.webSearch.firecrawl.priceInvalid")}</p>}
+                <SwitchField checked={firecrawlScrape} onChange={setFirecrawlScrape} label={t("settingsModal.webSearch.firecrawl.useScrape")} />
+                {firecrawlSelfHosted ? <SwitchField checked={firecrawlAllow} onChange={setFirecrawlAllow} label={t("settingsModal.webSearch.firecrawl.allow")} hint={t("settingsModal.webSearch.firecrawl.risk")} /> : null}
+              </> : null}
               <div className={styles.actions}>
                 <Button
                   type="submit"
                   size="sm"
                   variant="primary"
-                  disabled={busy || !(selectedHasDraft || selectedConfigured)}
+                  disabled={busy || !(selectedHasDraft || selectedConfigured) || (provider === "firecrawl" && ((firecrawlSelfHosted && !firecrawlUrl.trim()) || !priceParsed.ok))}
                   data-testid="web-provider-save-test"
                 >
                   <PlugZap />
@@ -383,7 +430,9 @@ export function WebSearchCard() {
                     onClick={() => clearProvider(provider)}
                   >
                     <Trash2 />
-                    {provider === "searxng"
+                    {provider === "firecrawl"
+                      ? t("settingsModal.webSearch.firecrawl.remove")
+                      : provider === "searxng"
                       ? t("settingsModal.webSearch.clearUrl")
                       : t("settingsModal.webSearch.clearKey")}
                   </Button>

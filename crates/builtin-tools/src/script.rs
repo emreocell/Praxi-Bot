@@ -365,6 +365,7 @@ impl ScriptHost for GateHost {
             // A script is never covered by a run-scoped control grant.
             control_guard: None,
             lane: self.lane.clone(),
+            paid_calls: None,
         };
         let out = if let Some(action) = &self.action {
             crate::control::scope_action(action.clone(), tool.call(&ctx, input)).await

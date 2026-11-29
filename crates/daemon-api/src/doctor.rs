@@ -2207,6 +2207,21 @@ impl KnownIds {
     }
 }
 
+/// `mask` applied to `text`, and again to its folded form (invisible characters
+/// dropped, NFKC) when that holds something more to mask, so `pass<ZWSP>word = x`
+/// and full-width letters are the words they spell. A text with nothing hidden in
+/// it keeps its own characters (an ellipsis stays an ellipsis).
+fn mask_also_folded(text: &str, mask: impl Fn(&str) -> String) -> String {
+    let masked = mask(text);
+    for folded in secret_store::fold_for_detection(&masked) {
+        let again = mask(&folded);
+        if again != folded {
+            return again;
+        }
+    }
+    masked
+}
+
 /// How text is scrubbed before it leaves the machine (see [`redact_report`]).
 #[derive(Default)]
 pub struct Scrub<'a> {
@@ -2239,13 +2254,13 @@ impl Scrub<'_> {
             s = replace_ci(&s, &home.replace('/', "\\"), "~");
         }
         s = mask_urls_keeping(&s, &self.known);
-        s = mask_secret_assignments(&s);
+        s = mask_also_folded(&s, mask_secret_assignments);
         s = mask_emails(&s);
         for (name, label) in &self.identities {
             s = replace_ci_word(&s, name, label);
         }
         s = mask_short_keys(&s);
-        let s = mask_long_tokens_keeping(&s, &self.known);
+        let s = mask_also_folded(&s, |t| mask_long_tokens_keeping(t, &self.known));
         match self.secrets {
             Some(r) => r(&s),
             None => s,
@@ -2274,7 +2289,9 @@ pub fn redact_report_text(markdown: &str, scrub: &Scrub<'_>) -> String {
         Some(r) => r(markdown),
         None => markdown.to_owned(),
     };
-    let s = mask_long_tokens_keeping(&mask_emails(&s), &scrub.known);
+    let s = mask_also_folded(&mask_emails(&s), |t| {
+        mask_long_tokens_keeping(t, &scrub.known)
+    });
     match scrub.secrets {
         Some(r) => r(&s),
         None => s,

@@ -166,6 +166,49 @@ async fn memory_crud_bot_isolation_forget_undo_and_recall_preview() {
     );
 }
 
+/// A note with an invisible character inside the keyword is refused, and what the
+/// model is later shown (the recall preview) never holds it.
+#[tokio::test]
+async fn memory_rejects_secrets_hidden_behind_invisible_characters() {
+    let t = setup();
+    let (bot, _) = make_chat(&t).await;
+    for content in [
+        "my pass\u{200B}word is hunter2",
+        "pass\u{00AD}word: hunter2",
+        "\u{202E}password\u{202C}: hunter2",
+        "ｐａｓｓｗｏｒｄ: hunter2",
+        "Use api key s\u{200B}k-abcdefghijklmnopqrstuvwxyz1234567890",
+    ] {
+        let bad = call(
+            &t,
+            Method::POST,
+            "/v1/memory",
+            Some(json!({"bot_id": bot, "kind": "bot", "content": content})),
+        )
+        .await;
+        assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{content:?}");
+    }
+    // Ordinary notes in other scripts are accepted and stored as written.
+    let note = "Kullanıcı şifre yöneticisi kullanıyor 😀 \u{200B}";
+    let ok = call(
+        &t,
+        Method::POST,
+        "/v1/memory",
+        Some(json!({"bot_id": bot, "kind": "bot", "content": note.trim()})),
+    )
+    .await;
+    assert_eq!(ok.status, StatusCode::CREATED, "{}", ok.json());
+    let preview = call(
+        &t,
+        Method::GET,
+        &format!("/v1/bots/{bot}/memory/preview?query=password%20manager"),
+        None,
+    )
+    .await;
+    assert_eq!(preview.status, StatusCode::OK);
+    assert!(!preview.json().to_string().contains("hunter2"));
+}
+
 #[tokio::test]
 async fn memory_rejects_secrets_and_blocks_peer_mutations() {
     let t = setup();

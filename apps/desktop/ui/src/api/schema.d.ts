@@ -4474,6 +4474,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/phone-approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Phone approval settings. */
+        get: operations["get_phone_approval"];
+        /**
+         * Turn phone approval on, or change the address or the PIN (only at this computer's own app,
+         *     never from a paired device). Any change drops every open link.
+         */
+        put: operations["put_phone_approval"];
+        post?: never;
+        /**
+         * Turn phone approval off: the PIN is deleted and every open link stops working. Turning it
+         *     off only takes the phone path away, so the host's administrator desktop may do it too.
+         */
+        delete: operations["delete_phone_approval"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/phone-approval/links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mint a one-time phone approval link for a pending money ask (owner key only). A new link
+         *     for the same ask replaces the old one.
+         */
+        post: operations["create_phone_link"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/policy": {
         parameters: {
             query?: never;
@@ -12091,6 +12136,43 @@ export interface components {
              */
             usd: number;
         };
+        /** @description Turn phone approval on or change it. */
+        PhoneApprovalSetup: {
+            /** @description Public https address of the owner's tunnel to this daemon (origin only, no path). */
+            address: string;
+            /** @description 6 to 12 digits. Required the first time; omitted keeps the current PIN. */
+            pin?: string | null;
+        };
+        /** @description Whether phone approval is on. */
+        PhoneApprovalStatus: {
+            /** @description The public address links point to (`https://host[:port]`). */
+            address?: string | null;
+            /** @description A PIN and an address are set. */
+            enabled: boolean;
+            /**
+             * Format: int64
+             * @description Too many wrong PINs: no link works until then (Unix ms).
+             */
+            locked_until_ms?: number | null;
+        };
+        /** @description A one-time phone link. */
+        PhoneLink: {
+            /**
+             * Format: int64
+             * @description When the link stops working (Unix ms).
+             */
+            expires_at_ms: number;
+            /** @description Open on the phone; it works once, until `expires_at_ms`, and needs the PIN. */
+            url: string;
+        };
+        /** @description Which ask a phone link is for. */
+        PhoneLinkRequest: {
+            /**
+             * Format: uuid
+             * @description The pending money ask (`call_id` of its `approval_needed` event).
+             */
+            call_id: string;
+        };
         /** @enum {string} */
         PointerPhase: "move" | "down" | "up";
         /** @description The global default permission policy (`GET` / `PUT /v1/policy`). */
@@ -13967,6 +14049,26 @@ export interface components {
             duckduckgo: boolean;
             /** @description Whether the `DuckDuckGo` Lite fallback is enabled. */
             duckduckgo_lite: boolean;
+            /** @description Whether self-hosted extraction has been explicitly enabled. */
+            firecrawl_allow_self_hosted_scrape: boolean;
+            /**
+             * Format: double
+             * @description The price per credit in effect, USD: the owner's value, else Firecrawl's public price
+             *     for the hosted service and `0` for a self-hosted server. Paid calls are reserved at
+             *     this price and count against the bot and monthly spending limits.
+             */
+            firecrawl_credit_price_effective_usd?: number;
+            /**
+             * Format: double
+             * @description Owner-set price of one Firecrawl credit in USD (`null`: not set, the default applies).
+             */
+            firecrawl_credit_price_usd?: number | null;
+            /** @description Whether a Firecrawl key is stored. */
+            firecrawl_key_set: boolean;
+            /** @description Whether Firecrawl is selected for extraction. */
+            firecrawl_scrape: boolean;
+            /** @description Firecrawl self-hosted server URL, if configured. */
+            firecrawl_url?: string | null;
             /**
              * @description `true` on a computer with no screen (a server or host) that has no search provider
              *     (Brave, Tavily or `SearXNG`): the free engines usually refuse such machines as robots, so
@@ -13975,7 +14077,7 @@ export interface components {
             needs_provider?: boolean;
             /**
              * @description Priority order of backend ids (`searxng`, `brave`, `tavily`,
-             *     `duckduckgo`, `duckduckgo_lite`, `bing`).
+             *     `firecrawl`, `duckduckgo`, `duckduckgo_lite`, `bing`).
              */
             order: string[];
             /** @description Configured `SearXNG` base URL; `null` if unset. */
@@ -13997,12 +14099,29 @@ export interface components {
             brave_key?: string | null;
             /** @description Remove the stored Brave Search API key. */
             clear_brave_key?: boolean | null;
+            /** @description Forget the owner-set credit price and use the default again. */
+            clear_firecrawl_credit_price?: boolean | null;
+            /** @description Remove the stored Firecrawl key. */
+            clear_firecrawl_key?: boolean | null;
             /** @description Remove the stored Tavily Search API key. */
             clear_tavily_key?: boolean | null;
             /** @description Enable or disable the `DuckDuckGo` HTML fallback. */
             duckduckgo?: boolean | null;
             /** @description Enable or disable the `DuckDuckGo` Lite fallback. */
             duckduckgo_lite?: boolean | null;
+            /** @description Allow extraction through the self-hosted server. */
+            firecrawl_allow_self_hosted_scrape?: boolean | null;
+            /**
+             * Format: double
+             * @description Price of one Firecrawl credit in USD (`0..=1`).
+             */
+            firecrawl_credit_price_usd?: number | null;
+            /** @description Firecrawl API key, write-only. */
+            firecrawl_key?: string | null;
+            /** @description Select Firecrawl for extraction. */
+            firecrawl_scrape?: boolean | null;
+            /** @description Self-hosted Firecrawl URL; empty clears it. */
+            firecrawl_url?: string | null;
             /** @description Desired priority order of backend ids. */
             order?: string[] | null;
             /** @description `SearXNG` base URL; empty string clears it. */
@@ -25548,6 +25667,140 @@ export interface operations {
                 };
                 content: {
                     "application/json": null | components["schemas"]["PeerLink"];
+                };
+            };
+        };
+    };
+    get_phone_approval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhoneApprovalStatus"];
+                };
+            };
+        };
+    };
+    put_phone_approval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PhoneApprovalSetup"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhoneApprovalStatus"];
+                };
+            };
+            /** @description not the person at this computer's own app */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description the settings changed meanwhile */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_phone_approval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhoneApprovalStatus"];
+                };
+            };
+        };
+    };
+    create_phone_link: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PhoneLinkRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhoneLink"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };

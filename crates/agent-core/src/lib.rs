@@ -45,6 +45,7 @@ mod mention;
 mod mission_start;
 mod money;
 pub mod page_guard;
+mod paid;
 mod profile;
 mod router;
 mod schedule_precheck;
@@ -100,6 +101,8 @@ mod mission_taint_tests;
 mod mode_tests;
 #[cfg(test)]
 mod notes_tests;
+#[cfg(test)]
+mod paid_tests;
 #[cfg(test)]
 mod pc_scope_tests;
 #[cfg(test)]

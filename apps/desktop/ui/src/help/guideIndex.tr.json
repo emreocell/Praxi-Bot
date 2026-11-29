@@ -893,6 +893,7 @@
     "headings": [
       "Sohbette",
       "Görevleri telefondan yönet",
+      "Bir ödemeyi telefondan onaylamak",
       "Dil",
       "Bilmen gerekenler"
     ],
@@ -981,6 +982,7 @@
     "headings": [
       "Araştırma raporları",
       "Arama arka ucu",
+      "Firecrawl ile arama ve sayfa okuma",
       "Sunucuda arama",
       "Sunucuya SearXNG kur (tek komut)",
       "Gizlilik",

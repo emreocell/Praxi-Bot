@@ -40,6 +40,12 @@ impl FakeWeb {
                 searxng_url: None,
                 brave_key_set: false,
                 tavily_key_set: false,
+                firecrawl_url: None,
+                firecrawl_key_set: false,
+                firecrawl_scrape: false,
+                firecrawl_allow_self_hosted_scrape: false,
+                firecrawl_credit_price_usd: None,
+                firecrawl_credit_price_effective_usd: 0.005,
                 duckduckgo: true,
                 duckduckgo_lite: true,
                 bing: true,
@@ -239,6 +245,22 @@ async fn update_and_test_validate_keys_query_length_and_invalid_config() {
     )
     .await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    for key in [
+        String::new(),
+        "a".repeat(1025),
+        "a\rb".into(),
+        "a\nb".into(),
+        "a\0b".into(),
+    ] {
+        let r = call(
+            &t,
+            Method::PUT,
+            "/v1/web/search",
+            Some(json!({"firecrawl_key": key})),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    }
 
     let r = call(
         &t,

@@ -1,6 +1,6 @@
 //! Embedder backing `/v1/web/search*` (`daemon_api::WebControl`):
 //! reads and atomically writes `<data_dir>/web.toml`, stores write-only API
-//! keys (`web/brave`, `web/tavily`) in `SecretStore`, hot-reloads `web_*`
+//! keys (`web/brave`, `web/tavily`, `web/firecrawl`) in `SecretStore`, hot-reloads `web_*`
 //! tools into `ToolRegistry`, and runs live search probes.
 
 use std::collections::HashSet;
@@ -22,6 +22,7 @@ use crate::serve::{
 };
 
 const DEFAULT_BRAVE_KEY_NAME: &str = "web/brave";
+const DEFAULT_FIRECRAWL_KEY_NAME: &str = "web/firecrawl";
 const DEFAULT_TAVILY_KEY_NAME: &str = "web/tavily";
 const DEFAULT_TEST_QUERY: &str = "rust programming";
 /// What the Test button reports when every engine refused this computer as a robot (the full
@@ -124,6 +125,11 @@ impl WebHost {
                 "searxng" => searxng_url.is_some(),
                 "brave" => brave_key_set && cfg.search.brave_key.is_some(),
                 "tavily" => tavily_key_set && cfg.search.tavily_key.is_some(),
+                "firecrawl" => {
+                    cfg.search.firecrawl_url.is_some()
+                        || (cfg.search.firecrawl_key.is_some()
+                            && self.secret_present(file.search.firecrawl_key.as_deref()))
+                }
                 "duckduckgo" => duckduckgo,
                 "duckduckgo_lite" => duckduckgo_lite,
                 "bing" => bing,
@@ -143,6 +149,15 @@ impl WebHost {
             searxng_url,
             brave_key_set,
             tavily_key_set,
+            firecrawl_url: cfg.search.firecrawl_url.clone(),
+            firecrawl_key_set: self.secret_present(file.search.firecrawl_key.as_deref()),
+            firecrawl_scrape: cfg.search.firecrawl_scrape.enabled,
+            firecrawl_allow_self_hosted_scrape: cfg.search.firecrawl_scrape.allow_self_hosted,
+            firecrawl_credit_price_usd: cfg.search.firecrawl_credit_usd,
+            firecrawl_credit_price_effective_usd: web_tools::firecrawl_cost::price_per_credit(
+                cfg.search.firecrawl_credit_usd,
+                cfg.search.firecrawl_url.is_none(),
+            ),
             duckduckgo,
             duckduckgo_lite,
             bing,
@@ -244,29 +259,76 @@ fn plan_secret_change(
     SecretChange::Set { name, value }
 }
 
-fn validate_searxng_url(raw: &str) -> Result<Option<String>, WebControlError> {
+fn validate_provider_url(raw: &str, field: &str) -> Result<Option<String>, WebControlError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Ok(None);
     }
     let u = url::Url::parse(trimmed)
-        .map_err(|e| WebControlError::Invalid(format!("invalid searxng_url: {e}")))?;
+        .map_err(|e| WebControlError::Invalid(format!("invalid {field}: {e}")))?;
     if !matches!(u.scheme(), "http" | "https") {
-        return Err(WebControlError::Invalid(
-            "searxng_url must use http:// or https://".into(),
-        ));
+        return Err(WebControlError::Invalid(format!(
+            "{field} must use http:// or https://"
+        )));
     }
     if u.host_str().is_none() {
-        return Err(WebControlError::Invalid(
-            "searxng_url must include a host".into(),
-        ));
+        return Err(WebControlError::Invalid(format!(
+            "{field} must include a host"
+        )));
     }
     if !u.username().is_empty() || u.password().is_some() {
+        return Err(WebControlError::Invalid(format!(
+            "{field} must not contain credentials"
+        )));
+    }
+    if field == "firecrawl_url" && (u.query().is_some() || u.fragment().is_some()) {
         return Err(WebControlError::Invalid(
-            "searxng_url must not contain credentials".into(),
+            "firecrawl_url must not contain a query or fragment".into(),
         ));
     }
     Ok(Some(trimmed.to_owned()))
+}
+
+/// Apply the owner's Firecrawl price per credit: a value in range sets it, `clear` forgets it.
+fn update_credit_price(
+    file: &mut WebConfigFile,
+    price: Option<f64>,
+    clear: bool,
+) -> Result<(), WebControlError> {
+    if clear {
+        if price.is_some() {
+            return Err(WebControlError::Invalid(
+                "cannot both set and clear the Firecrawl credit price in the same request".into(),
+            ));
+        }
+        file.search.firecrawl_credit_price_usd = None;
+    }
+    if let Some(p) = price {
+        if !(p.is_finite() && (0.0..=web_tools::firecrawl_cost::MAX_CREDIT_USD).contains(&p)) {
+            return Err(WebControlError::Invalid(format!(
+                "firecrawl_credit_price_usd must be between 0 and {}",
+                web_tools::firecrawl_cost::MAX_CREDIT_USD
+            )));
+        }
+        file.search.firecrawl_credit_price_usd = Some(p);
+    }
+    Ok(())
+}
+
+fn update_firecrawl_url(
+    file: &mut WebConfigFile,
+    raw: Option<&str>,
+) -> Result<bool, WebControlError> {
+    let Some(raw) = raw else {
+        return Ok(false);
+    };
+    let next = validate_provider_url(raw, "firecrawl_url")?;
+    let changed = next != file.search.firecrawl_url;
+    if changed {
+        file.search.firecrawl_allow_self_hosted_scrape = Some(false);
+    }
+    file.search.firecrawl_url = next;
+    Ok(changed)
 }
 
 #[async_trait]
@@ -291,6 +353,11 @@ impl WebControl for WebHost {
             ));
         }
 
+        if input.clear_firecrawl_key == Some(true) && input.firecrawl_key.is_some() {
+            return Err(WebControlError::Invalid(
+                "cannot both set and clear firecrawl_key in the same request".into(),
+            ));
+        }
         let _guard = self.update_lock.lock().await;
         // Start from defaults when web.toml is missing, unreadable, or malformed so
         // a valid settings save can repair/replace the broken file on disk.
@@ -300,8 +367,21 @@ impl WebControl for WebHost {
             file.search.order = Some(validate_order(order)?);
         }
         if let Some(url) = &input.searxng_url {
-            file.search.searxng_url = validate_searxng_url(url)?;
+            file.search.searxng_url = validate_provider_url(url, "searxng_url")?;
         }
+        let firecrawl_url_changed =
+            update_firecrawl_url(&mut file, input.firecrawl_url.as_deref())?;
+        if let Some(v) = input.firecrawl_scrape {
+            file.search.firecrawl_scrape = Some(v);
+        }
+        if let Some(v) = input.firecrawl_allow_self_hosted_scrape {
+            file.search.firecrawl_allow_self_hosted_scrape = Some(v);
+        }
+        update_credit_price(
+            &mut file,
+            input.firecrawl_credit_price_usd,
+            input.clear_firecrawl_credit_price == Some(true),
+        )?;
         if let Some(v) = input.duckduckgo {
             file.search.duckduckgo = Some(v);
         }
@@ -325,7 +405,19 @@ impl WebControl for WebHost {
             input.clear_tavily_key,
         );
 
-        if (matches!(brave_change, SecretChange::Set { .. })
+        let clear_firecrawl = input.clear_firecrawl_key == Some(true)
+            || (firecrawl_url_changed && input.firecrawl_key.is_none());
+        if clear_firecrawl {
+            file.search.firecrawl_scrape = Some(false);
+        }
+        let firecrawl_change = plan_secret_change(
+            &mut file.search.firecrawl_key,
+            DEFAULT_FIRECRAWL_KEY_NAME,
+            input.firecrawl_key,
+            Some(clear_firecrawl),
+        );
+        if (matches!(firecrawl_change, SecretChange::Set { .. })
+            || matches!(brave_change, SecretChange::Set { .. })
             || matches!(tavily_change, SecretChange::Set { .. }))
             && self.secrets.is_none()
         {
@@ -346,7 +438,7 @@ impl WebControl for WebHost {
         web_tools::tools(candidate_cfg.clone())
             .map_err(|e| WebControlError::Invalid(e.to_string()))?;
 
-        for change in [brave_change, tavily_change] {
+        for change in [brave_change, tavily_change, firecrawl_change] {
             match change {
                 SecretChange::Keep => {}
                 SecretChange::Set { name, value } => self.store_secret(name, value).await?,
@@ -545,6 +637,7 @@ mod tests {
                 "searxng",
                 "brave",
                 "tavily",
+                "firecrawl",
                 "duckduckgo",
                 "duckduckgo_lite",
                 "bing"
@@ -615,6 +708,109 @@ mod tests {
             .unwrap();
         assert!(!cleared.brave_key_set);
         assert!(store.get("web/brave").unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn firecrawl_settings_keep_key_secret_and_reset_server_consent_when_address_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (host, store, _) = host_with_store(dir.path());
+        let server = MockServer::start().await;
+        let updated = host
+            .update(WebSearchConfigInput {
+                firecrawl_url: Some(server.uri()),
+                firecrawl_key: Some("fake-test-key".into()),
+                firecrawl_scrape: Some(true),
+                firecrawl_allow_self_hosted_scrape: Some(true),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert!(
+            updated.firecrawl_key_set
+                && updated.firecrawl_scrape
+                && updated.firecrawl_allow_self_hosted_scrape
+        );
+        assert_eq!(
+            store.get("web/firecrawl").unwrap().unwrap().expose(),
+            "fake-test-key"
+        );
+        assert!(
+            !std::fs::read_to_string(dir.path().join(WEB_FILE))
+                .unwrap()
+                .contains("fake-test-key")
+        );
+        let changed = host
+            .update(WebSearchConfigInput {
+                firecrawl_url: Some("http://localhost:3002".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert!(!changed.firecrawl_allow_self_hosted_scrape);
+        assert!(!changed.firecrawl_key_set);
+        assert!(!changed.firecrawl_scrape);
+    }
+
+    #[tokio::test]
+    async fn firecrawl_credit_price_is_validated_saved_and_reset() {
+        let dir = tempfile::tempdir().unwrap();
+        let (host, _, _) = host_with_store(dir.path());
+        // Cloud (no server URL): the public price applies until the owner sets one.
+        let start = host.get();
+        assert_eq!(start.firecrawl_credit_price_usd, None);
+        assert!((start.firecrawl_credit_price_effective_usd - 0.005).abs() < 1e-12);
+        for bad in [-0.1, 1.5, f64::NAN] {
+            let err = host
+                .update(WebSearchConfigInput {
+                    firecrawl_credit_price_usd: Some(bad),
+                    ..Default::default()
+                })
+                .await
+                .unwrap_err();
+            assert!(matches!(err, WebControlError::Invalid(_)), "{bad}");
+        }
+        let set = host
+            .update(WebSearchConfigInput {
+                firecrawl_credit_price_usd: Some(0.002),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(set.firecrawl_credit_price_usd, Some(0.002));
+        assert!((set.firecrawl_credit_price_effective_usd - 0.002).abs() < 1e-12);
+        assert!(
+            std::fs::read_to_string(dir.path().join(WEB_FILE))
+                .unwrap()
+                .contains("firecrawl_credit_price_usd = 0.002")
+        );
+        // Setting and clearing at once is a mistake, not a guess.
+        assert!(
+            host.update(WebSearchConfigInput {
+                firecrawl_credit_price_usd: Some(0.003),
+                clear_firecrawl_credit_price: Some(true),
+                ..Default::default()
+            })
+            .await
+            .is_err()
+        );
+        let reset = host
+            .update(WebSearchConfigInput {
+                clear_firecrawl_credit_price: Some(true),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(reset.firecrawl_credit_price_usd, None);
+        assert!((reset.firecrawl_credit_price_effective_usd - 0.005).abs() < 1e-12);
+        // A server of the owner's own is free until a price is set.
+        let own = host
+            .update(WebSearchConfigInput {
+                firecrawl_url: Some("http://localhost:3002".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert!(own.firecrawl_credit_price_effective_usd.abs() < f64::EPSILON);
     }
 
     #[tokio::test]

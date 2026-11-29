@@ -746,7 +746,7 @@ pub fn daemon_protected_sockets(daemon_port: u16) -> Vec<SocketAddr> {
 /// max_bytes = 5242880
 /// max_redirects = 5
 /// ```
-#[derive(Debug, Clone, Default, serde::Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, serde::Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct WebConfigFile {
     #[serde(default)]
@@ -756,7 +756,7 @@ pub struct WebConfigFile {
 }
 
 /// `[search]` of [`WebConfigFile`].
-#[derive(Debug, Clone, Default, serde::Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, serde::Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct WebSearchSection {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -767,6 +767,22 @@ pub struct WebSearchSection {
     /// Name of the secret holding the Tavily Search API key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tavily_key: Option<String>,
+    /// Firecrawl service root for a self-hosted deployment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub firecrawl_url: Option<String>,
+    /// Name of the secret holding the Firecrawl API key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub firecrawl_key: Option<String>,
+    /// Select Firecrawl for page extraction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub firecrawl_scrape: Option<bool>,
+    /// Explicitly accept redirect risks on a self-hosted Firecrawl server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub firecrawl_allow_self_hosted_scrape: Option<bool>,
+    /// Owner-set price of one Firecrawl credit in USD; counts its calls against the spending
+    /// limits. Absent: the public price for Firecrawl Cloud, free for a self-hosted server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub firecrawl_credit_price_usd: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duckduckgo: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -811,6 +827,77 @@ pub fn load_web_file(data_dir: &Path) -> (WebConfigFile, Vec<String>) {
             vec![format!("{e}; using the default web tools settings")],
         ),
     }
+}
+
+fn resolve_web_key(
+    field: &str,
+    raw: Option<&str>,
+    has_store: bool,
+    warnings: &mut Vec<String>,
+) -> Option<secret_store::SecretRef> {
+    let name = raw.filter(|n| !n.trim().is_empty())?;
+    match secret_store::SecretRef::new(name) {
+        Ok(r) if has_store => Some(r),
+        Ok(_) => {
+            warnings.push(format!(
+                "web.toml: {field} {name:?} ignored, the secret store is not available"
+            ));
+            None
+        }
+        Err(e) => {
+            warnings.push(format!("web.toml: {field} ignored: {e}"));
+            None
+        }
+    }
+}
+
+fn configure_web_credentials(
+    cfg: &mut web_tools::SearchConfig,
+    s: &WebSearchSection,
+    has_store: bool,
+    warnings: &mut Vec<String>,
+) {
+    cfg.brave_key = resolve_web_key("brave_key", s.brave_key.as_deref(), has_store, warnings);
+    cfg.tavily_key = resolve_web_key("tavily_key", s.tavily_key.as_deref(), has_store, warnings);
+    cfg.firecrawl_url = s
+        .firecrawl_url
+        .as_deref()
+        .filter(|u| !u.trim().is_empty())
+        .and_then(|raw| {
+            let valid = url::Url::parse(raw.trim()).ok().filter(|u| {
+                matches!(u.scheme(), "http" | "https")
+                    && u.host_str().is_some()
+                    && u.username().is_empty()
+                    && u.password().is_none()
+                    && u.query().is_none()
+                    && u.fragment().is_none()
+            });
+            if valid.is_none() {
+                warnings.push("web.toml: invalid firecrawl_url ignored".into());
+            }
+            valid.map(|_| raw.trim().to_owned())
+        });
+    if s.firecrawl_url
+        .as_deref()
+        .is_none_or(|u| u.trim().is_empty())
+        || cfg.firecrawl_url.is_some()
+    {
+        cfg.firecrawl_key = resolve_web_key(
+            "firecrawl_key",
+            s.firecrawl_key.as_deref(),
+            has_store,
+            warnings,
+        );
+    }
+    cfg.firecrawl_scrape.enabled = s.firecrawl_scrape.unwrap_or(false);
+    cfg.firecrawl_scrape.allow_self_hosted = s.firecrawl_allow_self_hosted_scrape.unwrap_or(false);
+    cfg.firecrawl_credit_usd = s.firecrawl_credit_price_usd.filter(|p| {
+        let ok = p.is_finite() && (0.0..=web_tools::firecrawl_cost::MAX_CREDIT_USD).contains(p);
+        if !ok {
+            warnings.push("web.toml: invalid firecrawl_credit_price_usd ignored".into());
+        }
+        ok
+    });
 }
 
 /// Build the [`web_tools::WebToolsConfig`] for `file`. Invalid single values are
@@ -864,27 +951,7 @@ pub fn web_tools_config(
             }
         }
     }
-    let resolve_key = |field: &str,
-                       raw: Option<&str>,
-                       warnings: &mut Vec<String>|
-     -> Option<secret_store::SecretRef> {
-        let name = raw.filter(|n| !n.trim().is_empty())?;
-        match secret_store::SecretRef::new(name) {
-            Ok(r) if store.is_some() => Some(r),
-            Ok(_) => {
-                warnings.push(format!(
-                    "web.toml: {field} {name:?} ignored, the secret store is not available"
-                ));
-                None
-            }
-            Err(e) => {
-                warnings.push(format!("web.toml: {field} ignored: {e}"));
-                None
-            }
-        }
-    };
-    cfg.search.brave_key = resolve_key("brave_key", s.brave_key.as_deref(), warnings);
-    cfg.search.tavily_key = resolve_key("tavily_key", s.tavily_key.as_deref(), warnings);
+    configure_web_credentials(&mut cfg.search, s, store.is_some(), warnings);
     let h = &file.http;
     let positive = |what: &str, v: Option<u64>, warnings: &mut Vec<String>| {
         v.filter(|n| {
@@ -1767,6 +1834,40 @@ mod tests {
     use provider_catalog::ProviderConfig;
     use secret_store::MemoryStore;
 
+    #[cfg(unix)]
+    #[allow(unsafe_code)]
+    fn send_sighup_to_current_process() -> std::io::Result<()> {
+        let pid = std::process::id() as libc::pid_t;
+        let rc = unsafe { libc::kill(pid, libc::SIGHUP) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        }
+    }
+
+    #[test]
+    fn invalid_firecrawl_file_url_is_not_exposed_or_used() {
+        for raw in [
+            "https://user:password@example.com/",
+            "https://example.com/?token=secret",
+            "https://example.com/#secret",
+            "ftp://example.com/",
+        ] {
+            let mut cfg = web_tools::SearchConfig::default();
+            let section = WebSearchSection {
+                firecrawl_url: Some(raw.into()),
+                firecrawl_key: Some("web/firecrawl".into()),
+                ..Default::default()
+            };
+            let mut warnings = Vec::new();
+            configure_web_credentials(&mut cfg, &section, true, &mut warnings);
+            assert!(cfg.firecrawl_url.is_none());
+            assert!(cfg.firecrawl_key.is_none());
+            assert_eq!(warnings, vec!["web.toml: invalid firecrawl_url ignored"]);
+        }
+    }
+
     /// A SIGHUP to the daemon must not kill it. Runs in a child process: without the handler the
     /// signal terminates the process, which a test cannot survive in-process.
     #[cfg(unix)]
@@ -1782,11 +1883,7 @@ mod tests {
             rt.block_on(async {
                 ignore_hangups();
                 tokio::task::yield_now().await;
-                let hup = std::process::Command::new("kill")
-                    .args(["-HUP", &std::process::id().to_string()])
-                    .status()
-                    .unwrap();
-                assert!(hup.success());
+                send_sighup_to_current_process().expect("libc::kill(SIGHUP)");
                 tokio::time::sleep(std::time::Duration::from_millis(300)).await;
             });
             println!("survived sighup");

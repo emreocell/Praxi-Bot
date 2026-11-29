@@ -553,6 +553,74 @@ async fn searxng_backend_normalises_results() {
 }
 
 #[tokio::test]
+async fn firecrawl_search_supports_self_hosting_and_write_only_keys() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v2/search"))
+        .and(header("Authorization", "Bearer test-firecrawl-key"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"success": true, "data": {"web": [
+                {"title": "Example", "url": "https://example.com/", "description": "<b>Result</b>"},
+                {"title": "Invalid", "url": "javascript:bad"}
+            ]}}),
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let store = Arc::new(MemoryStore::new());
+    store.set("firecrawl", "test-firecrawl-key").unwrap();
+    let mut c = cfg(DefaultUrlPolicy::default());
+    c.secrets = Some(store);
+    c.search.firecrawl_url = Some(server.uri());
+    c.search.firecrawl_key = Some(SecretRef::new("firecrawl").unwrap());
+    let reg = ToolRegistry::new();
+    web_tools::register(&reg, c).unwrap();
+    let out = call(
+        &reg,
+        "web_search",
+        json!({"query": "hello", "backend": "firecrawl"}),
+    )
+    .await
+    .unwrap();
+    let result = json_part(&out);
+    assert_eq!(result["backend"], "firecrawl");
+    assert!(text(&out).starts_with("[untrusted external content"));
+    assert_eq!(result["results"].as_array().unwrap().len(), 1);
+    assert!(!text(&out).contains("test-firecrawl-key"));
+}
+
+#[tokio::test]
+async fn firecrawl_search_works_without_a_key_on_self_hosted_service() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v2/search"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"success": true, "data": {"web": [{"title": "Example", "url": "https://example.com/"}]}})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let mut c = cfg(DefaultUrlPolicy::default());
+    c.search.firecrawl_url = Some(server.uri());
+    let reg = ToolRegistry::new();
+    web_tools::register(&reg, c).unwrap();
+    call(
+        &reg,
+        "web_search",
+        json!({"query": "hello", "backend": "firecrawl"}),
+    )
+    .await
+    .unwrap();
+}
+
+#[test]
+fn firecrawl_rejects_urls_with_credentials() {
+    let mut c = cfg(DefaultUrlPolicy::default());
+    c.search.firecrawl_url = Some("http://user:password@localhost:8080".into());
+    assert!(web_tools::tools(c).is_err());
+}
+
+#[tokio::test]
 async fn brave_backend_uses_secret_ref_and_header() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
@@ -1796,6 +1864,547 @@ async fn a_rejected_key_and_a_spent_quota_are_not_reported_as_robot_checks() {
         .unwrap_err();
     assert!(err.contains("all configured search backends"), "{err}");
     assert!(!err.contains("refused this computer as a robot"), "{err}");
+}
+
+#[tokio::test]
+async fn firecrawl_scrape_checks_input_and_final_url_before_returning_content() {
+    let server = MockServer::start().await;
+    let mut c = cfg(DefaultUrlPolicy::default());
+    c.search.firecrawl_url = Some(server.uri());
+    c.search.firecrawl_scrape.enabled = true;
+    c.search.firecrawl_scrape.allow_self_hosted = true;
+    let reg = ToolRegistry::new();
+    web_tools::register(&reg, c).unwrap();
+    for target in ["http://127.0.0.1/", "https://user@203.0.113.1/"] {
+        assert!(
+            call(&reg, "web_extract", json!({"url": target}))
+                .await
+                .is_err()
+        );
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
+    Mock::given(method("POST")).and(path("/v2/scrape"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "success": true, "data": {"markdown": "secret page content", "metadata": {"sourceURL": "http://10.0.0.1/"}}
+        }))).mount(&server).await;
+    let err = call(&reg, "web_extract", json!({"url": "https://203.0.113.1/"}))
+        .await
+        .unwrap_err();
+    assert!(err.contains("disallowed final URL"));
+    assert!(!err.contains("secret page content"));
+}
+
+#[tokio::test]
+async fn firecrawl_scrape_honours_include_links_and_list_links_independently() {
+    let server = MockServer::start().await;
+    let mut c = cfg(DefaultUrlPolicy::default());
+    c.search.firecrawl_url = Some(server.uri());
+    c.search.firecrawl_scrape.enabled = true;
+    c.search.firecrawl_scrape.allow_self_hosted = true;
+    let reg = ToolRegistry::new();
+    web_tools::register(&reg, c).unwrap();
+    Mock::given(method("POST"))
+        .and(path("/v2/scrape"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "success": true,
+            "data": {
+                "markdown": "Read [example](https://203.0.113.1/link).",
+                "html": "<p>Read <a href=\"https://203.0.113.1/link\">example</a>.</p>",
+                "links": ["https://203.0.113.1/link"],
+                "metadata": {"url": "https://203.0.113.1/"}
+            }
+        })))
+        .mount(&server)
+        .await;
+    for (include_links, list_links) in [(true, false), (false, false), (false, true)] {
+        let out = call(&reg, "web_extract", json!({
+            "url": "https://203.0.113.1/", "include_links": include_links, "list_links": list_links
+        })).await.unwrap();
+        let result = text(&out);
+        assert_eq!(
+            result.contains("[example](https://203.0.113.1/link)"),
+            include_links
+        );
+        assert_eq!(
+            result.contains("## Links\n- https://203.0.113.1/link"),
+            list_links
+        );
+        assert!(result.contains("example"));
+    }
+    let requests = server.received_requests().await.unwrap();
+    for (request, formats) in requests.iter().zip([
+        json!(["markdown"]),
+        json!(["html"]),
+        json!(["html", "links"]),
+    ]) {
+        let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+        assert_eq!(body["formats"], formats);
+    }
+}
+
+#[tokio::test]
+async fn firecrawl_self_hosted_scrape_requires_explicit_opt_in() {
+    let server = MockServer::start().await;
+    let mut c = cfg(DefaultUrlPolicy::default());
+    c.search.firecrawl_url = Some(server.uri());
+    c.search.firecrawl_scrape.enabled = true;
+    let reg = ToolRegistry::new();
+    web_tools::register(&reg, c).unwrap();
+    let err = call(&reg, "web_extract", json!({"url": "https://203.0.113.1/"}))
+        .await
+        .unwrap_err();
+    assert!(err.contains("disabled"));
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn firecrawl_scrape_rejects_missing_or_owner_blocked_final_urls_and_wraps_safe_content() {
+    for (final_url, allowed) in [
+        (None, false),
+        (Some("https://203.0.113.1/secret"), false),
+        (Some("https://203.0.113.1/safe"), true),
+    ] {
+        let server = MockServer::start().await;
+        let mut c = cfg(DefaultUrlPolicy::default());
+        c.search.firecrawl_url = Some(server.uri());
+        c.search.firecrawl_scrape.enabled = true;
+        c.search.firecrawl_scrape.allow_self_hosted = true;
+        let reg = ToolRegistry::new();
+        web_tools::register(&reg, c).unwrap();
+        Mock::given(method("POST")).and(path("/v2/scrape"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "success": true, "data": {"markdown": "untrusted page", "metadata": {"url": final_url, "sourceURL": "https://203.0.113.1/safe"}}
+            }))).mount(&server).await;
+        let guard: Arc<dyn tool_registry::UrlGuard> = Arc::new(DenyPath("/secret"));
+        let result = tool_registry::with_url_guard(
+            guard,
+            call_ctx(
+                &reg,
+                "web_extract",
+                json!({"url": "https://203.0.113.1/safe"}),
+                &ToolContext::default(),
+            ),
+        )
+        .await;
+        if allowed {
+            let value = text(&result.unwrap().content);
+            assert!(value.starts_with("[untrusted external content"));
+            assert!(value.contains("untrusted page"));
+        } else {
+            assert!(result.unwrap_err().contains("disallowed final URL"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn firecrawl_scrape_checks_owner_block_before_calling_service() {
+    let server = MockServer::start().await;
+    let mut c = cfg(DefaultUrlPolicy::default());
+    c.search.firecrawl_url = Some(server.uri());
+    c.search.firecrawl_scrape.enabled = true;
+    c.search.firecrawl_scrape.allow_self_hosted = true;
+    let reg = ToolRegistry::new();
+    web_tools::register(&reg, c).unwrap();
+    let guard: Arc<dyn tool_registry::UrlGuard> = Arc::new(DenyPath("/secret"));
+    let result = tool_registry::with_url_guard(
+        guard,
+        call_ctx(
+            &reg,
+            "web_extract",
+            json!({"url": "https://203.0.113.1/secret"}),
+            &ToolContext::default(),
+        ),
+    )
+    .await;
+    assert!(result.unwrap_err().contains("blocked"));
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn firecrawl_scrape_refuses_an_unsafe_url_even_if_source_url_is_safe() {
+    let server = MockServer::start().await;
+    let mut c = cfg(DefaultUrlPolicy::default());
+    c.search.firecrawl_url = Some(server.uri());
+    c.search.firecrawl_scrape.enabled = true;
+    c.search.firecrawl_scrape.allow_self_hosted = true;
+    let reg = ToolRegistry::new();
+    web_tools::register(&reg, c).unwrap();
+    Mock::given(method("POST")).and(path("/v2/scrape"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "success": true,
+            "data": {"markdown": "private data", "metadata": {"sourceURL": "https://203.0.113.1/", "url": "http://10.0.0.1/"}}
+        }))).mount(&server).await;
+    let err = call(&reg, "web_extract", json!({"url": "https://203.0.113.1/"}))
+        .await
+        .unwrap_err();
+    assert!(err.contains("disallowed final URL"));
+    assert!(!err.contains("private data"));
+}
+
+#[tokio::test]
+async fn firecrawl_rejects_echoed_source_as_final_url_and_resolved_loopback() {
+    let server = MockServer::start().await;
+    let mut c = cfg(DefaultUrlPolicy::default());
+    c.search.firecrawl_url = Some(server.uri());
+    c.search.firecrawl_scrape.enabled = true;
+    c.search.firecrawl_scrape.allow_self_hosted = true;
+    let reg = ToolRegistry::new();
+    web_tools::register(&reg, c).unwrap();
+    Mock::given(method("POST")).and(path("/v2/scrape"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "success": true, "data": {"markdown": "private content", "metadata": {"url": null, "sourceURL": "https://203.0.113.1/"}}
+        }))).mount(&server).await;
+    let err = call(&reg, "web_extract", json!({"url": "https://203.0.113.1/"}))
+        .await
+        .unwrap_err();
+    assert!(err.contains("disallowed final URL"));
+    assert!(!err.contains("private content"));
+    let before = server.received_requests().await.unwrap().len();
+    assert!(
+        call(&reg, "web_extract", json!({"url": "http://localhost/"}))
+            .await
+            .is_err()
+    );
+    assert_eq!(server.received_requests().await.unwrap().len(), before);
+}
+
+#[tokio::test]
+async fn firecrawl_cloud_is_refused_without_a_meter_and_follows_the_meters_refusal() {
+    let store = Arc::new(MemoryStore::default());
+    store.set("firecrawl", "test-key").unwrap();
+    let mut c = cfg(DefaultUrlPolicy::default());
+    c.secrets = Some(store);
+    c.search.firecrawl_key = Some(SecretRef::new("firecrawl").unwrap());
+    c.search.firecrawl_scrape.enabled = true;
+    c.search.cooldown = std::time::Duration::ZERO;
+    let reg = ToolRegistry::new();
+    web_tools::register(&reg, c).unwrap();
+    let calls = [
+        (
+            "web_search",
+            json!({"query": "hello", "backend": "firecrawl"}),
+        ),
+        ("web_extract", json!({"url": "https://203.0.113.1/"})),
+    ];
+    // No bot run (no meter): nothing would count the spend, so nothing is called.
+    for (name, input) in calls.clone() {
+        let err = call(&reg, name, input).await.unwrap_err();
+        assert!(err.contains("count against the spending limits"), "{err}");
+    }
+    // A bot at its limit: the meter's own message reaches the bot, before any request.
+    let meter = Arc::new(FakeMeter::refusing("[bot_limit_reached] over the limit"));
+    let ctx = metered_ctx(&meter);
+    for (name, input) in calls {
+        let err = call_ctx(&reg, name, input, &ctx).await.unwrap_err();
+        assert!(err.contains("bot_limit_reached"), "{err}");
+    }
+    let seen = meter.calls.lock().unwrap().clone();
+    assert_eq!(
+        seen.iter().map(|c| c.operation).collect::<Vec<_>>(),
+        ["search", "scrape"]
+    );
+    // Hosted price list: 2 credits for 10 results, 2 reserved for a scrape, $0.005 each.
+    assert!((seen[0].estimate_usd - 0.01).abs() < 1e-12, "{seen:?}");
+    assert!((seen[1].estimate_usd - 0.01).abs() < 1e-12, "{seen:?}");
+}
+
+#[derive(Debug, Default)]
+struct FakeMeter {
+    refuse: Option<String>,
+    calls: std::sync::Mutex<Vec<tool_registry::PaidCall>>,
+    ends: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl FakeMeter {
+    fn refusing(why: &str) -> Self {
+        Self {
+            refuse: Some(why.into()),
+            ..Self::default()
+        }
+    }
+}
+
+struct FakeTicket {
+    ends: Arc<std::sync::Mutex<Vec<String>>>,
+    answered: bool,
+}
+
+impl tool_registry::PaidCallMeter for FakeMeter {
+    fn begin(
+        &self,
+        call: &tool_registry::PaidCall,
+    ) -> Result<Box<dyn tool_registry::PaidCallTicket>, String> {
+        self.calls.lock().unwrap().push(call.clone());
+        match &self.refuse {
+            Some(why) => Err(why.clone()),
+            None => Ok(Box::new(FakeTicket {
+                ends: Arc::clone(&self.ends),
+                answered: false,
+            })),
+        }
+    }
+}
+
+impl tool_registry::PaidCallTicket for FakeTicket {
+    fn settle(&mut self, usd: f64, credits: Option<u64>) {
+        self.answered = true;
+        self.ends
+            .lock()
+            .unwrap()
+            .push(format!("settle {usd:.4} {credits:?}"));
+    }
+    fn release(&mut self) {
+        self.answered = true;
+        self.ends.lock().unwrap().push("release".into());
+    }
+}
+
+impl Drop for FakeTicket {
+    fn drop(&mut self) {
+        if !self.answered {
+            self.ends.lock().unwrap().push("dropped".into());
+        }
+    }
+}
+
+fn metered_self_hosted(server: &MockServer, price: Option<f64>) -> ToolRegistry {
+    let mut c = cfg(DefaultUrlPolicy::default());
+    c.search.firecrawl_url = Some(server.uri());
+    c.search.firecrawl_scrape.enabled = true;
+    c.search.firecrawl_scrape.allow_self_hosted = true;
+    c.search.firecrawl_credit_usd = price;
+    c.search.cooldown = std::time::Duration::ZERO;
+    let reg = ToolRegistry::new();
+    web_tools::register(&reg, c).unwrap();
+    reg
+}
+
+fn metered_ctx(meter: &Arc<FakeMeter>) -> ToolContext {
+    ToolContext {
+        paid_calls: Some(meter.clone()),
+        ..ToolContext::default()
+    }
+}
+
+#[tokio::test]
+async fn firecrawl_search_settles_with_reported_credits_and_releases_on_http_errors() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v2/search"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "success": true, "creditsUsed": 2,
+            "data": {"web": [{"title": "T", "url": "https://203.0.113.5/a", "description": "d"}]}
+        })))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v2/search"))
+        .respond_with(ResponseTemplate::new(402))
+        .mount(&server)
+        .await;
+    let reg = metered_self_hosted(&server, Some(0.01));
+    let meter = Arc::new(FakeMeter::default());
+    let ctx = metered_ctx(&meter);
+    let input = json!({"query": "hello", "backend": "firecrawl", "limit": 25});
+    call_ctx(&reg, "web_search", input.clone(), &ctx)
+        .await
+        .unwrap();
+    call_ctx(&reg, "web_search", input, &ctx).await.unwrap_err();
+    let seen = meter.calls.lock().unwrap().clone();
+    // 25 results = 3 started groups of 10 = 6 credits reserved, at the owner's price.
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[0].estimate_credits, 6);
+    assert!((seen[0].estimate_usd - 0.06).abs() < 1e-12);
+    // The service said 2 credits were used; the refused call was not billed.
+    assert_eq!(
+        *meter.ends.lock().unwrap(),
+        ["settle 0.0200 Some(2)", "release"]
+    );
+}
+
+#[tokio::test]
+async fn successful_firecrawl_search_bounds_reported_credits() {
+    for (reported, expected) in [
+        (0, "settle 0.0200 Some(0)"),
+        (1, "settle 0.0200 Some(1)"),
+        (100, "settle 0.0200 Some(100)"),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v2/search"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "success": true, "creditsUsed": reported,
+                "data": {"web": [{"title": "T", "url": "https://203.0.113.5/a", "description": "d"}]}
+            })))
+            .mount(&server)
+            .await;
+        let reg = metered_self_hosted(&server, Some(0.01));
+        let meter = Arc::new(FakeMeter::default());
+        call_ctx(
+            &reg,
+            "web_search",
+            json!({"query": "hello", "backend": "firecrawl"}),
+            &metered_ctx(&meter),
+        )
+        .await
+        .unwrap();
+        assert_eq!(*meter.ends.lock().unwrap(), [expected]);
+    }
+}
+
+#[tokio::test]
+async fn successful_firecrawl_scrape_charges_at_least_one_credit() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v2/scrape"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "success": true,
+            "creditsUsed": 0,
+            "data": {"markdown": "page text", "metadata": {"url": "https://203.0.113.1/"}}
+        })))
+        .mount(&server)
+        .await;
+    let reg = metered_self_hosted(&server, Some(0.01));
+    let meter = Arc::new(FakeMeter::default());
+    call_ctx(
+        &reg,
+        "web_extract",
+        json!({"url": "https://203.0.113.1/"}),
+        &metered_ctx(&meter),
+    )
+    .await
+    .unwrap();
+    assert_eq!(*meter.ends.lock().unwrap(), ["settle 0.0100 Some(0)"]);
+}
+
+#[tokio::test]
+async fn firecrawl_scrape_keeps_its_estimate_when_no_credits_are_reported() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v2/scrape"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "success": true, "data": {"markdown": "page text", "metadata": {"url": "https://203.0.113.1/"}}
+        })))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v2/scrape"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"success": false})))
+        .mount(&server)
+        .await;
+    let reg = metered_self_hosted(&server, Some(0.005));
+    let meter = Arc::new(FakeMeter::default());
+    let ctx = metered_ctx(&meter);
+    let input = json!({"url": "https://203.0.113.1/"});
+    call_ctx(&reg, "web_extract", input.clone(), &ctx)
+        .await
+        .unwrap();
+    call_ctx(&reg, "web_extract", input, &ctx)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        *meter.ends.lock().unwrap(),
+        ["settle 0.0100 None", "release"]
+    );
+}
+
+#[tokio::test]
+async fn priced_self_hosted_firecrawl_is_refused_without_a_meter() {
+    let server = MockServer::start().await;
+    let reg = metered_self_hosted(&server, Some(0.005));
+    let err = call(
+        &reg,
+        "web_search",
+        json!({"query": "hello", "backend": "firecrawl"}),
+    )
+    .await
+    .unwrap_err();
+    assert!(err.contains("count against the spending limits"), "{err}");
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn self_hosted_firecrawl_is_free_by_default_but_still_recorded() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v2/search"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"success": true, "data": {"web": [{"title": "T", "url": "https://203.0.113.5/a", "description": "d"}]}})),
+        )
+        .mount(&server)
+        .await;
+    let reg = metered_self_hosted(&server, None);
+    let meter = Arc::new(FakeMeter::default());
+    let input = json!({"query": "hello", "backend": "firecrawl"});
+    call_ctx(&reg, "web_search", input.clone(), &metered_ctx(&meter))
+        .await
+        .unwrap();
+    // Without a meter (no bot run) a free self-hosted call still works.
+    call(&reg, "web_search", input).await.unwrap();
+    let seen = meter.calls.lock().unwrap().clone();
+    assert_eq!(seen.len(), 1);
+    assert!(seen[0].estimate_usd.abs() < f64::EPSILON);
+}
+
+#[tokio::test]
+async fn a_call_that_ends_without_an_answer_keeps_its_estimate() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v2/search"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("not json"))
+        .mount(&server)
+        .await;
+    let reg = metered_self_hosted(&server, Some(0.005));
+    let meter = Arc::new(FakeMeter::default());
+    call_ctx(
+        &reg,
+        "web_search",
+        json!({"query": "hello", "backend": "firecrawl"}),
+        &metered_ctx(&meter),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(*meter.ends.lock().unwrap(), ["dropped"]);
+}
+
+#[tokio::test]
+async fn unconfigured_firecrawl_scrape_uses_builtin_fetcher() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(html("<html><body>built in content</body></html>"))
+        .mount(&server)
+        .await;
+    let mut c = cfg(loopback_ok());
+    c.search.firecrawl_scrape.enabled = true;
+    let reg = ToolRegistry::new();
+    web_tools::register(&reg, c).unwrap();
+    let result = call(&reg, "web_extract", json!({"url": server.uri()}))
+        .await
+        .unwrap();
+    assert!(text(&result).contains("built in content"));
+}
+
+#[tokio::test]
+async fn firecrawl_key_is_not_sent_over_non_literal_loopback_http() {
+    let server = MockServer::start().await;
+    let store = Arc::new(MemoryStore::new());
+    store.set("firecrawl", "test-key").unwrap();
+    let mut c = cfg(DefaultUrlPolicy::default());
+    c.search.firecrawl_url = Some(server.uri().replace("127.0.0.1", "localhost"));
+    c.search.firecrawl_key = Some(SecretRef::new("firecrawl").unwrap());
+    c.secrets = Some(store);
+    let reg = ToolRegistry::new();
+    web_tools::register(&reg, c).unwrap();
+    let result = call(
+        &reg,
+        "web_search",
+        json!({"query": "hello", "backend": "firecrawl"}),
+    )
+    .await;
+    assert!(result.unwrap_err().contains("require HTTPS"));
+    assert!(server.received_requests().await.unwrap().is_empty());
 }
 
 fn article(topic: &str, seed: &str) -> String {

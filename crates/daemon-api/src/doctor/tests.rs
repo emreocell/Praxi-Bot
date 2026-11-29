@@ -1056,6 +1056,54 @@ fn scrub_with<'a>(secrets: &'a dyn Fn(&str) -> String, home: Option<&'a str>) ->
 }
 
 #[test]
+fn redaction_sees_through_hidden_characters_and_full_width_letters() {
+    let r = agent_core::SharedRedactor::default();
+    r.register("hunter2-correct-horse");
+    let redact = |t: &str| r.redact(t);
+    let scrub = scrub_with(&redact, None);
+    for text in [
+        "pass\u{200B}word = swordfish42",
+        "api_\u{00AD}key: swordfish42",
+        "\u{202E}token\u{202C}=swordfish42",
+        "ｐａｓｓｗｏｒｄ = swordfish42",
+    ] {
+        let out = redact_report(text, &scrub);
+        assert!(!out.contains("swordfish42"), "{text:?}: {out}");
+    }
+    // The last pass over a whole report masks known secret values the same way.
+    for text in [
+        "secret hun\u{200B}ter2-correct-horse here",
+        "x hunter2-cor\u{00AD}rect-horse y",
+        "ｓｅｃｒｅｔ ｈｕｎｔｅｒ２－ｃｏｒｒｅｃｔ－ｈｏｒｓｅ",
+    ] {
+        for out in [
+            redact_report(text, &scrub),
+            redact_report_text(text, &scrub),
+        ] {
+            assert!(
+                !out.contains("correct-horse") && !out.contains("ｈｏｒｓｅ"),
+                "{text:?}: {out}"
+            );
+        }
+    }
+    // A long opaque run split by a hidden character is still one run.
+    let split = format!("id {}\u{200B}{} end", "a1B2c3D4e5F6g7", "H8i9J0k1L2m3n4");
+    for out in [
+        redact_report(&split, &scrub),
+        redact_report_text(&split, &scrub),
+    ] {
+        assert!(
+            !out.contains("a1B2c3D4") && !out.contains("H8i9J0k1"),
+            "{out}"
+        );
+    }
+    // Plain text in other scripts, and characters that only look odd, survive.
+    for plain in ["Türkçe 中文 😀 sürüm 1.2", "wait…done", "loading… ok"] {
+        assert_eq!(redact_report(plain, &scrub), plain);
+    }
+}
+
+#[test]
 fn redaction_masks_home_secrets_emails_and_tokens() {
     let r = agent_core::SharedRedactor::default();
     r.register("hunter2-correct-horse");

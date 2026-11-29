@@ -8151,7 +8151,7 @@ async fn pre_058_paused_run_with_unknown_origin_fails_closed_after_migration() {
             DROP TRIGGER bot_skills_revision_ai;
             DROP TRIGGER bot_skills_revision_au;
             DROP TRIGGER bot_skills_revision_ad;
-            DROP TABLE storage_migrations;
+            DROP INDEX idx_audit_log_user_run_action; DROP TABLE storage_migrations;
             ALTER TABLE bots DROP COLUMN version;
             DROP TABLE bot_skill_assignment;
             DROP TABLE bot_skill_assignment_state;

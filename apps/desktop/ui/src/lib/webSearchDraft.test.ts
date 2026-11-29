@@ -9,6 +9,12 @@ const baseConfig: WebSearchConfig = {
   searxng_url: null,
   brave_key_set: false,
   tavily_key_set: false,
+  firecrawl_url: null,
+  firecrawl_key_set: false,
+  firecrawl_scrape: false,
+  firecrawl_allow_self_hosted_scrape: false,
+  firecrawl_credit_price_usd: null,
+  firecrawl_credit_price_effective_usd: 0.005,
   duckduckgo: true,
   duckduckgo_lite: true,
   bing: true

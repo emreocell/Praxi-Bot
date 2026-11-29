@@ -913,6 +913,7 @@
       "In the chat",
       "Manage missions from your phone",
       "When a bot reports back on its own",
+      "Approving a payment from your phone",
       "Language",
       "Good to know"
     ],
@@ -1018,6 +1019,7 @@
     "headings": [
       "Research reports",
       "Search backend",
+      "Firecrawl search and page reading",
       "Search on a server",
       "Install SearXNG on the server (one command)",
       "Privacy",
