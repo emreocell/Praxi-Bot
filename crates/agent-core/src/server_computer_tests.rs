@@ -68,6 +68,9 @@ struct LocalBrowser {
 
 #[async_trait]
 impl BrowserDriver for LocalBrowser {
+    async fn has_payment_form(&self) -> bool {
+        false // This fake has no payment controls.
+    }
     async fn open(&self, _: &str, _: Option<&str>) -> Result<String, String> {
         self.used.fetch_add(1, Ordering::SeqCst);
         Ok("opened HERE".into())
