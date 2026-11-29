@@ -364,9 +364,30 @@ pub(crate) fn resolve_bot(input: BotInput) -> Result<(String, Value), ApiError> 
             format!("invalid bot profile: {e}"),
         )
     })?;
+    if profile.id.is_empty()
+        || profile.id.len() > 64
+        || !profile
+            .id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return Err(ApiError::bad_request(
+            "bot id must be 1 to 64 lowercase letters, digits or hyphens",
+        ));
+    }
+    if profile.persona.chars().count() > 8_000 {
+        return Err(ApiError::bad_request("bot persona exceeds 8000 characters"));
+    }
+    if profile.name.trim().is_empty() || profile.name.chars().any(char::is_control) {
+        return Err(ApiError::bad_request(
+            "profile bot name must not be empty or contain control characters",
+        ));
+    }
     let name = input.name.unwrap_or(profile.name);
-    if name.trim().is_empty() {
-        return Err(ApiError::bad_request("bot name must not be empty"));
+    if name.trim().is_empty() || name.chars().any(char::is_control) {
+        return Err(ApiError::bad_request(
+            "bot name must not be empty or contain control characters",
+        ));
     }
     Ok((name, config))
 }

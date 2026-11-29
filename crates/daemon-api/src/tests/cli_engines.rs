@@ -523,59 +523,11 @@ async fn switching_an_engine_off_is_remembered_in_providers_toml() {
 }
 
 #[tokio::test]
-async fn auto_enabling_engines_changes_no_bot_and_respects_a_switch_off() {
-    use cli_provider::AuthState::{SignedIn, SignedOut, Unknown};
+async fn listing_engines_does_not_write_provider_configuration() {
     let t = setup();
-    let created = call(
-        &t,
-        Method::POST,
-        "/v1/bots",
-        Some(json!({"profile_toml": PROFILE})),
-    )
-    .await;
-    assert_eq!(created.status, StatusCode::CREATED);
-    let path = format!("/v1/bots/{}", created.json()["id"].as_str().unwrap());
-    let before = call(&t, Method::GET, &path, None).await.json();
-    let row = |id: &str, auth, version: Option<&str>| cli_provider::DetectedCli {
-        id: id.into(),
-        display_name: id.into(),
-        installed: true,
-        version: version.map(Into::into),
-        auth,
-        account_label: None,
-        runnable: id == "claude",
-        detail: None,
-        message: None,
-    };
-    // The owner already switched Codex off: it must stay off.
-    call(
-        &t,
-        Method::POST,
-        "/v1/providers/cli/disable",
-        Some(json!({"id": "codex"})),
-    )
-    .await;
-    let rows = [
-        row("claude", SignedIn, Some("2.1.325")),
-        row("codex", SignedIn, Some("0.169.0")),
-        row("opencode", Unknown, Some("2.3.0")),
-        row("cursor", SignedOut, Some("1.0.0")),
-    ];
-    let done = crate::cli_engines::auto_enable_new(&t.state, &rows)
-        .await
-        .unwrap();
-    assert_eq!(done, ["claude", "opencode"]);
-    let cfg = provider_catalog::ProviderConfig::load(&provider_catalog::config_path(
-        t.state.storage().data_dir(),
-    ))
-    .unwrap();
-    assert!(!cfg.get("cli:codex").unwrap().enabled);
-    // Selectable only: the bot keeps its engine, level and model.
-    assert_eq!(call(&t, Method::GET, &path, None).await.json(), before);
-    assert!(
-        before["config"]["engine"]["mode"]
-            .as_str()
-            .unwrap_or("praxi")
-            != "native_tools"
-    );
+    let path = provider_catalog::config_path(t.state.storage().data_dir());
+    let before = std::fs::read(&path).ok();
+    let response = call(&t, Method::GET, "/v1/providers/cli?refresh=1", None).await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(std::fs::read(&path).ok(), before);
 }

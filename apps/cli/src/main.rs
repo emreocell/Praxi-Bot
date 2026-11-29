@@ -119,6 +119,9 @@ struct Cli {
     /// Full daemon URL for client commands (overrides `--port`).
     #[arg(long, global = true, env = "BOT_URL", help_heading = "Global Options")]
     url: Option<String>,
+    /// Allow sending the API token over unencrypted HTTP to a non-loopback host.
+    #[arg(long, global = true, help_heading = "Global Options")]
+    allow_insecure_http: bool,
     /// Target a paired remote daemon by endpoint ID (conflicts with `--url`).
     #[arg(
         long,
@@ -1437,7 +1440,26 @@ fn run_serve(cli: &Cli, command: &Command, data_dir: &std::path::Path) -> Result
 /// [`recorded_daemon`] (recorded pid owns the loopback listener, runs as this user
 /// and runs THIS binary). An explicit `BOT_API_TOKEN` is the user's own secret and
 /// may be sent to the `--url` they chose, but never together with the owner key.
+fn validate_daemon_url(raw: &str, allow_insecure: bool) -> Result<()> {
+    let url = url::Url::parse(raw).map_err(|_| "invalid daemon URL")?;
+    let loopback = match url.host() {
+        Some(url::Host::Domain(host)) => host.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    };
+    match url.scheme() {
+        "https" => Ok(()),
+        "http" if loopback || allow_insecure => Ok(()),
+        "http" => Err("refusing to send the API token over unencrypted HTTP to a non-loopback host; use HTTPS or --allow-insecure-http".into()),
+        _ => Err("daemon URL must use HTTP or HTTPS".into()),
+    }
+}
+
 fn make_client(cli: &Cli, data_dir: &std::path::Path) -> Result<Client> {
+    if let Some(raw) = &cli.url {
+        validate_daemon_url(raw, cli.allow_insecure_http)?;
+    }
     let verified = recorded_daemon(data_dir)?;
     let env_token = std::env::var("BOT_API_TOKEN")
         .ok()
@@ -2752,3 +2774,29 @@ mod tests {
 }
 #[cfg(test)]
 mod rag_wiring_tests;
+
+#[cfg(test)]
+mod daemon_url_security_tests {
+    use super::validate_daemon_url;
+
+    #[test]
+    fn cleartext_requires_loopback_or_explicit_consent() {
+        for url in [
+            "http://127.0.0.1:42",
+            "http://[::1]:42",
+            "http://localhost:42",
+            "https://example.com",
+        ] {
+            assert!(validate_daemon_url(url, false).is_ok(), "{url}");
+        }
+        for url in [
+            "http://example.com",
+            "http://localhost.example.com",
+            "file:///tmp/a",
+            "garbage",
+        ] {
+            assert!(validate_daemon_url(url, false).is_err(), "{url}");
+        }
+        assert!(validate_daemon_url("http://example.com", true).is_ok());
+    }
+}

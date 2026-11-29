@@ -160,7 +160,10 @@ pub fn trust_entry_allowed(path: &Path, data: &Path) -> bool {
         return false;
     };
     let lower = format!("{}/", key.to_lowercase());
-    if too_broad(path) || EXTERNAL_PARTS.iter().any(|part| lower.contains(part)) {
+    if too_broad(path)
+        || too_broad(Path::new(&key))
+        || EXTERNAL_PARTS.iter().any(|part| lower.contains(part))
+    {
         return false;
     }
     if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
@@ -284,12 +287,34 @@ pub fn git_work_tree_root(path: &Path) -> Option<PathBuf> {
     None
 }
 
-/// Directories too broad to mark as a tree (a drive root or the home directory).
+/// Refuse system roots, credentials, home and folders containing Praxi credentials.
+#[must_use]
+pub fn too_broad_with_home(path: &Path, home: Option<&Path>) -> bool {
+    let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let normalized = normalize(&real);
+    let lowered = normalized.to_lowercase();
+    let system = [
+        "/etc", "/usr", "/var", "/root", "/sys", "/dev", "/boot", "/proc", "/run", "/bin", "/sbin",
+        "/lib", "/lib64",
+    ];
+    if real.parent().is_none()
+        || lowered == "/home"
+        || system.iter().any(|root| lowered == *root || lowered.starts_with(&format!("{root}/")))
+        || real.components().any(|part| matches!(part, std::path::Component::Normal(name) if [".ssh", ".gnupg", ".aws", ".config", ".codex", ".claude"].contains(&name.to_string_lossy().to_ascii_lowercase().as_str())))
+        || real.ancestors().any(|dir| dir.join("api-token").is_file() || dir.join("owner-key").is_file())
+    {
+        return true;
+    }
+    home.is_some_and(|h| {
+        let home = std::fs::canonicalize(h).unwrap_or_else(|_| h.to_path_buf());
+        let home = normalize(&home);
+        home == normalized || home.starts_with(&format!("{normalized}/"))
+    })
+}
+
 fn too_broad(path: &Path) -> bool {
-    path.parent().is_none()
-        || std::env::var_os("USERPROFILE")
-            .or_else(|| std::env::var_os("HOME"))
-            .is_some_and(|h| normalize(Path::new(&h)) == normalize(path))
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
+    too_broad_with_home(path, home.as_deref().map(Path::new))
 }
 
 /// What a shell command line fetches from outside, as `(path, whole_tree)`: `git clone` / `pull`
@@ -448,6 +473,27 @@ mod tests {
                 .lock()
                 .iter()
                 .any(|p| n == p || n.starts_with(&format!("{p}/")))
+        }
+    }
+
+    #[test]
+    fn sensitive_roots_and_other_data_are_too_broad() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        let data = temp.path().join("other-data");
+        std::fs::create_dir_all(data.join("nested")).unwrap();
+        std::fs::create_dir_all(home.join(".ssh")).unwrap();
+        std::fs::write(data.join("owner-key"), "fixture").unwrap();
+        assert!(too_broad_with_home(&home, Some(&home)));
+        assert!(too_broad_with_home(&home.join(".ssh"), Some(&home)));
+        assert!(too_broad_with_home(&data.join("nested"), Some(&home)));
+        assert!(!too_broad_with_home(
+            &temp.path().join("ordinary"),
+            Some(&home)
+        ));
+        #[cfg(unix)]
+        for path in ["/etc", "/usr", "/home", "/var"] {
+            assert!(too_broad_with_home(Path::new(path), Some(&home)), "{path}");
         }
     }
 

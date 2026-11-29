@@ -20,6 +20,7 @@ Running `bot` with no command prints a hint to run `bot setup`.
 | `--json` | | off | Machine-readable output (JSON, or NDJSON for `chat`) for `status`, `chat`, `bots`, `answer`, `approve`, `grants`, `schedules`, `email`, `mcp add`, `doctor`, `serve`, `backup`, `restore`, `providers list`, `secrets list`, `skills list`, and `channels telegram pair` / `status`. `host status`, `devices`, `revoke`, `standby`, `activate`, and `workflow` already print JSON; `--json` makes `host invite` print JSON instead of a QR. Errors always go to stderr as text |
 | `--port <PORT>` | `BOT_PORT` | `47821` | Port `serve` binds on `127.0.0.1`; clients connect to it |
 | `--url <URL>` | `BOT_URL` | | Full daemon URL for client commands (overrides `--port`) |
+| `--allow-insecure-http` | | | Allow sending the API token over unencrypted HTTP to a non-loopback daemon |
 | `--remote <ENDPOINT>` | | | Peer endpoint ID of a paired daemon (iroh). Conflicts with `--url` |
 | `--version`, `--help` | | | |
 

@@ -172,7 +172,7 @@ impl Ctx<'_> {
         } else {
             item.ready(
                 Reason::ReadyWithSecrets,
-                format!("arrives switched off; {n} secret value(s) go to the secret store"),
+                format!("arrives switched off; {n} secret value(s) can be moved to the secret store with confirmation"),
             )
         };
         let mut item = item;

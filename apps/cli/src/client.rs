@@ -181,7 +181,10 @@ impl Client {
             token,
             owner_key: None,
             guard: None,
-            http: reqwest::Client::new(),
+            http: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .expect("build daemon HTTP client"),
         }
     }
 

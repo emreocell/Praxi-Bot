@@ -1722,6 +1722,9 @@ pub fn workspace_refusal_with_home(
     if !real.is_dir() {
         return Some("the workspace must be a folder");
     }
+    if crate::provenance::too_broad_with_home(&real, home) {
+        return Some("the workspace is a sensitive or overly broad folder");
+    }
     let wide = widen_for_compare(&real);
     let parts = norm_parts(&wide);
     if !wide.components().any(|c| matches!(c, Component::Normal(_))) {

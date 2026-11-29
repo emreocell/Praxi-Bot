@@ -140,7 +140,6 @@ pub(crate) async fn list(
     } else {
         detector.detect_cached().await
     };
-    let auto_enabled = auto_enable_new(&s, &rows).await?;
     let configured =
         provider_catalog::ProviderConfig::load(&provider_catalog::config_path(&s.data_dir())).ok();
     let entry_enabled = |id: &str| {
@@ -175,7 +174,7 @@ pub(crate) async fn list(
             }
             let entry = entry_enabled(&detected.id);
             CliEngineDto {
-                enabled: entry.unwrap_or(false) || auto_enabled.contains(&detected.id),
+                enabled: entry.unwrap_or(false),
                 user_disabled: entry == Some(false),
                 executable_names: std::iter::once(spec.command)
                     .chain(spec.aliases.iter().copied())
@@ -242,58 +241,6 @@ pub(crate) async fn list(
         })
         .collect();
     Ok(Json(rows))
-}
-
-/// A detected, signed-in engine is switched on the first time it is seen. That only makes
-/// it selectable in the model picker: no bot changes engine or approval level (those live
-/// in each bot's `engine` table, written only by `PUT /v1/bots/{id}/engine`). "Seen" is
-/// the `cli:<id>` entry in `providers.toml`: the owner's switch-off writes `enabled = false`
-/// there, so it is never turned on again. Engines whose sign-in cannot be probed
-/// (no `auth_args`, for example `OpenCode`) count as signed in unless detection says signed out.
-pub(crate) async fn auto_enable_new(
-    s: &AppState,
-    rows: &[cli_provider::DetectedCli],
-) -> Result<Vec<String>, ApiError> {
-    let path = provider_catalog::config_path(&s.data_dir());
-    let Ok(cfg) = provider_catalog::ProviderConfig::load(&path) else {
-        return Ok(Vec::new());
-    };
-    let mut done = Vec::new();
-    for row in rows {
-        let Some(spec) = cli_provider::engine_spec(&row.id) else {
-            continue;
-        };
-        let signed_in = match row.auth {
-            cli_provider::AuthState::SignedIn => true,
-            cli_provider::AuthState::Unknown => spec.auth_args.is_empty(),
-            cli_provider::AuthState::SignedOut => false,
-        };
-        let eligible = spec.can_enable()
-            && row.installed
-            && row.version.is_some()
-            && signed_in
-            && spec.minimum_version.is_none_or(|min| {
-                row.version
-                    .as_deref()
-                    .and_then(numeric_version)
-                    .is_some_and(|version| version >= min)
-            })
-            && cfg.get(&format!("cli:{}", spec.id)).is_none();
-        let Some(engine) = crate::routes::cli_engine_kind(spec.id).filter(|_| eligible) else {
-            continue;
-        };
-        let st = s.clone();
-        tokio::task::spawn_blocking(move || {
-            crate::routes::persist_cli_enable(&st, spec, engine, true)
-        })
-        .await
-        .map_err(ApiError::internal)??;
-        done.push(spec.id.to_owned());
-    }
-    if !done.is_empty() && s.provider_host().is_some() {
-        let _ = crate::routes::reload_from_host(s).await?;
-    }
-    Ok(done)
 }
 
 fn numeric_version(text: &str) -> Option<(u32, u32, u32)> {

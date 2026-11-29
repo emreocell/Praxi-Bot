@@ -527,6 +527,29 @@ async fn browser_origin_must_be_the_desktop_app() {
 
 // -------------------------------------------------------------- bots
 
+#[test]
+fn rejects_invalid_bot_identity_and_oversized_persona() {
+    let input = |config| crate::dto::BotInput {
+        config: Some(config),
+        ..Default::default()
+    };
+    for id in ["", "Bad Id!", "a\nb"] {
+        assert!(
+            crate::routes::resolve_bot(input(
+                json!({"bot": {"id": id, "name": "A"}, "models": {"executor": "fake/echo"}})
+            ))
+            .is_err()
+        );
+    }
+    assert!(
+        crate::routes::resolve_bot(input(
+            json!({"bot": {"id": "ok", "name": "A\u{0000}"}, "models": {"executor": "fake/echo"}})
+        ))
+        .is_err()
+    );
+    assert!(crate::routes::resolve_bot(input(json!({"bot": {"id": "ok", "name": "A", "persona": "a".repeat(8001)}, "models": {"executor": "fake/echo"}}))).is_err());
+}
+
 #[tokio::test]
 async fn bots_crud() {
     let t = setup();
