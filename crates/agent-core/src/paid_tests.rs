@@ -263,6 +263,8 @@ fn failed_settlement_keeps_a_durable_pending_charge() {
     drop(ticket);
     nothing_held(&lp, env.bot);
     assert!((lp.spend_status(env.user).unwrap().spent_usd - 0.01).abs() < 1e-12);
+    assert_eq!(rows(&env, "bot_limit.alert").len(), 1);
+    assert_eq!(rows(&env, "spend.limit_warning").len(), 1);
     assert!(m.begin(&call(0.01)).is_err());
     // A new loop has empty in-memory reservations, but sees the same debt.
     let restarted = loop_for(&env);

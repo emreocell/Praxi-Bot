@@ -221,17 +221,14 @@ impl Drop for Ticket {
         self.detail["completion_tokens"] = json!(0);
         self.detail["latency_ms"] =
             json!(u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX));
-        let recorded = self
+        let _ = self
             .sh
-            .audit_usage_record(self.user, self.run, "usage", &self.detail)
-            .is_ok();
+            .audit_usage_record(self.user, self.run, "usage", &self.detail);
         // The durable started row counts when settlement fails. The in-flight
         // holds can be released after either the completion or pending row exists.
         release_reservation(&self.sh, self.reserved_usd);
         self.sh.spend.bot.release(self.bot_reservation);
         self.sh.spend.bot.release(self.caller_reservation);
-        if recorded {
-            paid_settlement_alerts(&self.sh, &self.ctx);
-        }
+        paid_settlement_alerts(&self.sh, &self.ctx);
     }
 }

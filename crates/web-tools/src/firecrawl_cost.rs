@@ -113,7 +113,7 @@ impl Metered {
         if let Some(t) = self.ticket.as_mut() {
             match reported_credits {
                 Some(c) => {
-                    let charged = c.clamp(self.minimum_credits, self.estimate_credits);
+                    let charged = c.max(self.minimum_credits).min(self.estimate_credits);
                     // Preserve the raw report even when the booked charge is capped.
                     t.settle(usd_of(self.price, charged), Some(c));
                 }
