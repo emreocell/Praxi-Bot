@@ -1880,18 +1880,25 @@ async fn a_cancelled_desktop_call_keeps_the_screen_from_the_owner_until_its_back
         let backend = Arc::new(crate::desktop::fake::FakeDesktop::new(false));
         let stall = Arc::new(tokio::sync::Notify::new());
         *backend.act_stall.lock() = Some(Arc::clone(&stall));
-        let key = crate::desktop::tools(
+        let tools = crate::desktop::tools(
             backend.clone(),
             None,
             dir.path(),
             crate::desktop::DesktopSettings::default(),
             None,
-        )
-        .into_iter()
-        .find(|t| t.spec().name == "desktop_key")
-        .unwrap();
+        );
+        let get = |name: &str| {
+            tools
+                .iter()
+                .find(|t| t.spec().name == name)
+                .unwrap()
+                .clone()
+        };
+        let key = get("desktop_key");
         let mut c = ctx("run-cancel-key");
         c.bot_id = Some("bot-cancel-key".into());
+        // A key press needs an observation of this run first.
+        get("desktop_get_state").call(&c, json!({})).await.unwrap();
         let mut running = Box::pin(key.call(&c, json!({"keys": "Tab"})));
         assert!(within_a_moment(&mut running).await.is_none());
         assert_eq!(backend.acts.0.load(std::sync::atomic::Ordering::SeqCst), 1);
