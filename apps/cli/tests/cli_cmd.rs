@@ -69,6 +69,7 @@ fn bot(l: &Layout, args: &[&str]) -> Output {
         .args(args)
         .env_clear()
         .env("HOME", &l.home)
+        .current_dir(&l.home)
         .env("PATH", "/usr/bin:/bin")
         .env("LC_ALL", "C")
         .output()
@@ -189,6 +190,42 @@ fn an_install_as_the_wrong_user_stops_before_installing_or_pinning() {
 /// `bot cli` starts in the home folder, so the home exception is what finds the CLIs. A home
 /// whose CLI folder others can write is a plant spot, not a service user's home: nothing in it
 /// is found (and so nothing would be run).
+/// `bot cli status` must not `chdir` to `$HOME` before detection: CLIs installed under
+/// `~/.nvm/versions/node/.../bin` are refused when cwd is the home folder.
+#[test]
+fn status_finds_nvm_installed_clis_even_when_the_shell_starts_in_home() {
+    let root = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(root.path()).unwrap();
+    let home = base.join("service-home");
+    let nvm_bin = home.join(".nvm/versions/node/v22.0.0/bin");
+    std::fs::create_dir_all(&nvm_bin).unwrap();
+    let data = base.join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    script(&nvm_bin, "codex", "echo 0.9.0");
+    let cwd = base.join("project-dir");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_bot"))
+        .arg("--data-dir")
+        .arg(&data)
+        .args(["--json", "cli", "status"])
+        .env_clear()
+        .env("HOME", &home)
+        .current_dir(&cwd)
+        .env("PATH", "/usr/bin:/bin")
+        .env("LC_ALL", "C")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let codex = report["engines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == "codex")
+        .unwrap();
+    assert_eq!(codex["installed"], true, "{report}");
+}
+
 #[test]
 fn a_cli_folder_that_others_can_write_is_not_searched() {
     let l = layout();

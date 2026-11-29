@@ -236,8 +236,8 @@ fn approval_text(a: &protocol::event::ApprovalNeeded) -> String {
                 )
             }
             None => format!(
-                "\n[approval needed: {}] this client cannot show what it would do; approve or deny it in the desktop app",
-                a.tool_name
+                "\n[approval needed: {}] {}\n  approve with: bot approve {}\n  deny with: bot approve {} --deny",
+                a.tool_name, a.summary, a.call_id, a.call_id
             ),
         },
     }
@@ -306,6 +306,74 @@ fn render(ev: &Event, out: &mut dyn Write) -> std::io::Result<()> {
         Event::RunFinished(_) => writeln!(out),
         _ => Ok(()),
     }
+}
+
+/// `bot approvals`: pending tool approvals (id, bot, tool, summary).
+///
+/// # Errors
+/// Daemon errors.
+#[allow(clippy::redundant_closure_for_method_calls)]
+pub async fn approvals_list(c: &Client, json_out: bool, out: &mut dyn Write) -> Result<()> {
+    let pending = c.request(Method::GET, "/v1/approvals", None).await?;
+    let list = pending.as_array().cloned().unwrap_or_default();
+    let runs = c.request(Method::GET, "/v1/runs", None).await?;
+    let bots = c.request(Method::GET, "/v1/bots", None).await?;
+    let bot_name = |id: &str| -> String {
+        bots.as_array()
+            .and_then(|l| {
+                l.iter()
+                    .find(|b| b["id"].as_str() == Some(id))
+                    .and_then(|b| b["name"].as_str())
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| id.to_owned())
+    };
+    let run_bot: std::collections::HashMap<String, String> = runs
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| {
+            let rid = r["id"].as_str()?;
+            let bid = r["bot_id"].as_str()?;
+            Some((rid.to_owned(), bid.to_owned()))
+        })
+        .collect();
+    let rows: Vec<_> = list
+        .iter()
+        .filter(|a| a.get("decision").is_none_or(serde_json::Value::is_null))
+        .map(|a| {
+            let call_id = a["call_id"].as_str().unwrap_or("?");
+            let tool = a["tool_name"].as_str().unwrap_or("?");
+            let summary = a["summary"].as_str().unwrap_or("");
+            let run_id = a["run_id"].as_str().unwrap_or("");
+            let bot_id = run_bot.get(run_id).map_or("?", String::as_str);
+            json!({
+                "id": call_id,
+                "bot_id": bot_id,
+                "bot": bot_name(bot_id),
+                "tool": tool,
+                "summary": summary,
+            })
+        })
+        .collect();
+    if json_out {
+        return print_json(out, &json!(rows));
+    }
+    if rows.is_empty() {
+        writeln!(out, "(no pending approvals)")?;
+        return Ok(());
+    }
+    for row in &rows {
+        writeln!(
+            out,
+            "{}  bot={}  {}  {}",
+            row["id"].as_str().unwrap_or("?"),
+            row["bot"].as_str().unwrap_or("?"),
+            row["tool"].as_str().unwrap_or("?"),
+            printable(row["summary"].as_str().unwrap_or("")),
+        )?;
+    }
+    Ok(())
 }
 
 /// `bot approve <tool-call-id> [--scope ..] [--deny]`.
@@ -671,10 +739,10 @@ mod tests {
     }
 
     #[test]
-    fn cli_refuses_to_approve_details_it_cannot_show() {
+    fn cli_shows_id_and_summary_when_details_are_not_describable() {
         let text = approval_text(&needed(Some(serde_json::json!({"kind": "mystery"}))));
-        assert!(text.contains("desktop app"));
-        assert!(!text.contains("bot approve"));
+        assert!(text.contains("bot approve"));
+        assert!(text.contains("cut at 300 bytes"));
         // Plain approvals are unchanged.
         assert!(approval_text(&needed(None)).contains("bot approve"));
     }

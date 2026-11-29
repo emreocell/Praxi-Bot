@@ -353,11 +353,12 @@ pub async fn run(
         .await?;
     let mut results: Vec<Value> = done["results"].as_array().cloned().unwrap_or_default();
     if let Some(bot) = args.bot {
+        let bot = crate::bot_ref::resolve_bot(c, bot).await?;
         for r in &mut results {
             let Some(extra) = r["text"].as_str().map(str::to_owned) else {
                 continue;
             };
-            if let Err(why) = add_to_bot(c, bot, &extra).await {
+            if let Err(why) = add_to_bot(c, &bot, &extra).await {
                 r["status"] = json!("failed");
                 r["message"] = json!(why);
             } else {
