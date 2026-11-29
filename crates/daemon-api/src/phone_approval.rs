@@ -19,7 +19,6 @@
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
 
-use agent_core::ApprovalScope;
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Extension, Path, State};
@@ -115,6 +114,13 @@ pub(crate) struct PhoneBook {
     /// Test clock offset.
     #[cfg(test)]
     pub(crate) skew_ms: i64,
+    /// Test: a decision stops right before its final check and commit, says so on the first
+    /// channel and waits for the second, so a test can change the settings in between.
+    #[cfg(test)]
+    pub(crate) pause_decision: Option<(
+        tokio::sync::oneshot::Sender<()>,
+        tokio::sync::oneshot::Receiver<()>,
+    )>,
 }
 
 impl PhoneBook {
@@ -846,15 +852,45 @@ pub(crate) async fn decide(
         Some("deny") => false,
         _ => return dead(t),
     };
-    let done = if approve {
-        s.agent()
-            .approve(link.call_id, ApprovalScope::Once, s.user_id())
-    } else {
-        s.agent().deny(
-            link.call_id,
-            s.user_id(),
-            Some("denied from the phone".into()),
-        )
+    #[cfg(test)]
+    {
+        let pause = s.phone_book().lock().pause_decision.take();
+        if let Some((reached, resume)) = pause {
+            let _ = reached.send(());
+            let _ = resume.await;
+        }
+    }
+    // The last check and the decision happen under the settings lock, the one every settings
+    // change takes to bump the generation: a new PIN or address, or turning phone approval
+    // off, either lands first (the link is dead here) or after the decision was committed
+    // under the settings the link was minted for. Never in between.
+    let done = {
+        let mut book = s.phone_book().lock();
+        let now = book.now();
+        let current = book.generation == link.generation
+            && book.config(&s).is_some()
+            && !book.locked(now)
+            && link.expires_ms > now;
+        if !current {
+            drop(book);
+            audit(
+                &s,
+                "phone_approval.refused",
+                &json!({"call_id": link.call_id.0, "why": "settings_changed"}),
+            );
+            return dead(t);
+        }
+        let done = if approve {
+            s.agent().approve_from_phone(link.call_id, s.user_id())
+        } else {
+            s.agent().deny(
+                link.call_id,
+                s.user_id(),
+                Some("denied from the phone".into()),
+            )
+        };
+        drop(book);
+        done
     };
     if done.is_err() {
         return dead(t);

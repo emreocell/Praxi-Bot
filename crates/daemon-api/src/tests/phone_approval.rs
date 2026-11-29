@@ -18,6 +18,8 @@ struct Checkout {
     /// page changed between the two reads).
     drift: AtomicBool,
     paid: AtomicUsize,
+    /// Payments that ran with the phone's narrower approval (`PaymentApproval::Remote`).
+    paid_remote: AtomicUsize,
 }
 
 impl Checkout {
@@ -52,6 +54,11 @@ impl Tool for Pay {
         match ctx.payment {
             tool_registry::PaymentApproval::Approved(t) if t == self.0.token() => {
                 self.0.paid.fetch_add(1, Ordering::SeqCst);
+                Ok(ToolOutput::text("paid"))
+            }
+            tool_registry::PaymentApproval::Remote(t) if t == self.0.token() => {
+                self.0.paid.fetch_add(1, Ordering::SeqCst);
+                self.0.paid_remote.fetch_add(1, Ordering::SeqCst);
                 Ok(ToolOutput::text("paid"))
             }
             _ => Err(ToolError::PermissionDenied(
@@ -118,6 +125,7 @@ fn setup_checkout(full: bool) -> (T, Arc<Checkout>) {
         amount: parking_lot::Mutex::new("€12.00".into()),
         drift: AtomicBool::new(false),
         paid: AtomicUsize::new(0),
+        paid_remote: AtomicUsize::new(0),
     });
     let config = LoopConfig {
         legacy_tool_surface: true,
@@ -301,6 +309,11 @@ async fn a_payment_is_approved_from_the_phone_once_with_the_pin() {
     wait_state(&t, &run, "succeeded").await;
     assert_eq!(approval_state(&t, &run, &call_id).await, "approved");
     assert_eq!(checkout.paid.load(Ordering::SeqCst), 1, "paid once");
+    assert_eq!(
+        checkout.paid_remote.load(Ordering::SeqCst),
+        1,
+        "a phone approval reaches the tool as the narrower remote approval"
+    );
 
     // Replay: the link was used up.
     let r = decide(&t, &nonce, &confirm, "approve").await;
@@ -952,6 +965,64 @@ async fn a_settings_change_kills_links_minted_before_or_during_it() {
         } else {
             assert_eq!(minted.json()["error"]["code"], "phone_approval_changed");
         }
+    }
+}
+
+/// Second review, finding 3: a settings change (turn off, new PIN, new address) that lands
+/// while a phone decision is on its way, after the link was taken out and checked, still
+/// revokes it. The decision's last check and its commit run under the settings lock, so the
+/// change is either before them (refused, the ask still waits) or after the commit.
+#[tokio::test]
+async fn a_settings_change_during_a_phone_decision_revokes_it() {
+    for change in ["off", "new_pin", "new_address"] {
+        let (t, checkout) = setup_checkout(true);
+        turn_on(&t).await;
+        let (call_id, run) = ask(&t, "pay_now").await;
+        let nonce = mint(&t, &call_id).await;
+        let confirm = confirm_of(&unlock(&t, &nonce, PIN).await);
+        let (reached_tx, reached_rx) = tokio::sync::oneshot::channel();
+        let (resume_tx, resume_rx) = tokio::sync::oneshot::channel();
+        t.state.phone_book().lock().pause_decision = Some((reached_tx, resume_rx));
+        let change_settings = async {
+            // The decision has taken its link out and checked the ask; now the settings change.
+            reached_rx.await.unwrap();
+            let r = match change {
+                "off" => call(&t, Method::DELETE, "/v1/phone-approval", None).await,
+                "new_pin" => {
+                    call(
+                        &t,
+                        Method::PUT,
+                        "/v1/phone-approval",
+                        Some(json!({"address": ADDRESS, "pin": "135791"})),
+                    )
+                    .await
+                }
+                _ => {
+                    call(
+                        &t,
+                        Method::PUT,
+                        "/v1/phone-approval",
+                        Some(json!({"address": "https://other.example.org"})),
+                    )
+                    .await
+                }
+            };
+            assert_eq!(r.status, StatusCode::OK, "{change}: {:?}", r.json());
+            resume_tx.send(()).unwrap();
+        };
+        let (r, ()) = tokio::join!(decide(&t, &nonce, &confirm, "approve"), change_settings);
+        assert_eq!(r.status, StatusCode::NOT_FOUND, "{change}: {}", text(&r));
+        let call_uuid = protocol::ToolCallId(call_id.parse().unwrap());
+        assert!(
+            t.agent.is_pending(call_uuid),
+            "{change}: the ask still waits for the app"
+        );
+        assert_eq!(checkout.paid.load(Ordering::SeqCst), 0, "{change}");
+        assert_eq!(
+            approval_state(&t, &run, &call_id).await,
+            Value::Null,
+            "{change}"
+        );
     }
 }
 
