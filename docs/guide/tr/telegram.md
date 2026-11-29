@@ -87,9 +87,19 @@ PIN'i ya da adresi asla seçemez):
    yalnızca `127.0.0.1` üzerinde dinler ve yalnızca `Host` değeri yerel bir ad olan isteklere yanıt verir:
    tüneli `Host: 127.0.0.1` gönderecek şekilde ayarla (Cloudflare Tunnel için `httpHostHeader: 127.0.0.1`).
 
-Bundan sonra, ödeme botun tarayıcısındaki bir ödeme sayfasıysa (Tam seviyedeki bir bot) ve bot tutarı
-okuyabildiyse, sohbetteki ödeme kartında düğme yerine bir bağlantı olur. Diğer ödemeler (bir ödeme programı,
-bir uygulama, okunurken değişen bir sayfa) yalnızca masaüstü uygulamasında onaylanır:
+Bundan sonra sohbetteki ödeme kartında düğme yerine bir bağlantı olur; ama yalnızca botun tam olarak senin
+onayladığın şeye bağlı kalabildiği bir ödeme için:
+
+- bot, tarayıcısındaki bir mağazanın ödeme sayfasında bir ödeme düğmesine (**Siparişi ver**, **Ödeme yap**
+  gibi) tıklamak istiyor (Tam seviyedeki bir bot);
+- sayfa, tek para biriminde, açıkça son toplam olarak yazılmış tek bir tutar gösteriyor (**Toplam**,
+  **Ödenecek tutar**, **Genel toplam**). Ara toplam, kargo, vergi ya da indirim satırı asla tutar olarak
+  alınmaz; iki farklı toplam ya da iki para birimi gösteren bir sayfa telefona gönderilmez;
+- sayfada kart numarası formu yok ve sayfa bir ödeme sağlayıcısının kendi sayfası değil (Stripe Checkout
+  gibi): orada tutarı sağlayıcı belirler, bot bunu denetleyemez.
+
+Geri kalan her şey (kart bilgisi yazmak, bir ödeme programı, bir uygulama, bir betik, tek seferde birkaç
+adım, okunurken değişen bir sayfa) yalnızca masaüstü uygulamasında onaylanır:
 
 - Bağlantı **bir kez**, **10 dakika** boyunca ve yalnızca o ödeme için çalışır. Aynı ödeme için yeni bir kart
   eski bağlantının yerini alır.
@@ -98,13 +108,17 @@ bir uygulama, okunurken değişen bir sayfa) yalnızca masaüstü uygulamasında
   gösterir. Onay yalnızca bu tek ödemeye izin verir; asla kalıcı bir izin değildir.
 - Satıcı, tutar ve ekran görüntüsü ödeme sayfasının kendi gösterdiğidir ve bir sayfa yalan söyleyebilir.
   **Site** ise botun tarayıcısının açık olduğu adrestir: onu kontrol et.
-- Onayın yalnızca gördüğün ödeme sayfası için geçerlidir. Bot ödemeden hemen önce sayfayı yeniden kontrol eder;
-  sayfa, tutar ya da satıcı değiştiyse hiçbir şey ödenmez ve yeni bir kartla sana yeniden sorulur.
+- Onayın yalnızca gördüğün ödeme sayfası ve onun ödeme düğmesine tek bir tıklama için geçerlidir. Bot sayfayı
+  kontrol etmeyi ve tıklamayı tek adımda yapar, arada sayfada hiçbir şey değişemez; sayfa, toplam ya da satıcı
+  değiştiyse hiçbir şeye tıklanmaz ve yeni bir kartla sana yeniden sorulur. Tıklamanın kendisi toplamı
+  değiştirirse bot devam etmez, sayfayı durdurur ve sana haber verir.
+- Tıklamadan sonra mağazanın kendi sunucusunun ne çektiğini bot göremez. Banka ya da kart hareketlerini her
+  zamanki gibi kontrol et.
 - Üç yanlış PIN bir bağlantıyı yakar. 15 dakika içinde beş yanlış PIN, telefondan onayı 15 dakika kilitler
   (ayarlar ne zamana kadar olduğunu gösterir); bu sınır tüm bağlantılar için ortaktır ve PIN'ler aynı anda
   denense bile aşılamaz.
 - Bağlantı kullanıldığında, süresi dolduğunda, uygulamada karar verdiğinde, PIN'i değiştirdiğinde ya da
-  telefondan onayı kapattığında çalışmaz olur.
+  telefondan onayı kapattığında çalışmaz olur; bunu telefon kararını gönderirken yapsan bile.
 - **PIN'i yazmadan önce adresi kontrol et.** Sohbeti ele geçiren biri benzer görünen bir sayfaya bağlantı
   gönderebilir. Onayı veren, gerçek sayfaya yazdığın PIN'dir.
 

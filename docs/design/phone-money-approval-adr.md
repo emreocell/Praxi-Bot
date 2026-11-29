@@ -85,6 +85,12 @@ approve a payment.**
    - **Single use.** The decision step removes the entry under the lock *before* it calls the
      agent loop, so a replayed or concurrent POST finds nothing. A failed decision does not
      put it back.
+   - **Revocation cannot race a decision.** The decision's last check (same settings
+     generation, phone approval still on, not locked, not expired) and its commit to the agent
+     loop run under the settings lock, the one every settings change takes to bump the
+     generation. A change of the PIN or the address, or turning phone approval off, lands
+     either before the check (the decision is refused, the ask keeps waiting for the app) or
+     after the commit; never in between.
    - Links live in memory: a restart drops them (pending asks do not survive a restart either).
 4. **The page.** Served by the daemon on the loopback listener, reached through the owner's
    tunnel (like [incoming webhooks](../guide/incoming-webhooks.md)): no new port, the Host
@@ -114,8 +120,8 @@ approve a payment.**
    Unknown or expired nonces get the same "this link no longer works" page as burned ones.
 6. **Checkout facts, bound to the payment.** When a money ask comes from the managed browser,
    the browser tool reads the page right before the card is built: domain (from the browser's
-   own URL), merchant (the page's `og:site_name` or title), amount (the first visible
-   total-like text) and a viewport screenshot. Text facts go into the card's details (shown in
+   own URL), merchant (the page's `og:site_name` or title), amount (the explicitly
+   labelled final total, see "The final total" below) and a viewport screenshot. Text facts go into the card's details (shown in
    the app too, capped and sanitised); the screenshot stays in memory in the agent loop next
    to the pending ask and is dropped when the ask closes. **Merchant, amount and the
    screenshot come from the page and can lie**; the page says "as the checkout page shows
@@ -133,10 +139,47 @@ approve a payment.**
      after the screenshot). The loop marks the card `checkout.bound` only when that token is
      the one the call runs with and the domain and amount are known. Then the facts and the
      screenshot the owner approves are exactly what the tool re-checks.
+   - **The final total.** The amount is read only from rows the page labels as the final
+     total (`Total`, `Order total`, `Grand total`, `Amount due`, `Toplam`, `Ödenecek tutar`,
+     ...). Rows of parts of it (`Subtotal`, `Ara toplam`, `Shipping`, `Tax`, `Discount`,
+     `Total savings`) and guesses (`Estimated total`) are never read as the total, and there
+     is no fallback to other money on the page. Every final-total row must show exactly one
+     amount with exactly one currency, and all of them the same amount (the summary and the
+     footer may repeat it). Anything else (no labelled total, two totals, two currencies, a
+     converted amount next to it, a row that also shows a subtotal) leaves the amount unread:
+     the card is not bound and is decided in the app. A total that changes while the subtotal
+     stays changes the token.
    - **Not bound, no phone.** A money ask that is not a browser checkout (a payment CLI, a
-     payment app action), a checkout below the Full level (no payment token), a page without a
-     document identity, without a readable amount, or one that changed while it was read is
-     never offered on the phone; it is decided in the app as before.
+     payment app action, a script of the model's own), a checkout below the Full level (no
+     payment token), a page without a document identity, without an unambiguous final total,
+     or one that changed while it was read is never offered on the phone; it is decided in
+     the app as before.
+   - **What the phone may approve: one guarded click (second security review).** The page can
+     change between any check and the action, and for typing, a key, a script, a batch or a
+     card form the browser has no single moment where the amount is checked and the payment
+     committed. So a phone link is minted only for a card the daemon can enforce, and the
+     card's binding is kept only then:
+     - the call is one `browser_click` (not a batch step) on an element whose label is a pay
+       button (`Place order`, `Pay now`, `Ödeme yap`, `Siparişi ver`, ...);
+     - the page is the merchant's own (not a payment provider's hosted page such as
+       `checkout.stripe.com`) and shows no card field or payment provider frame (those pay
+       through the provider's API from the page, whose amount the daemon cannot check);
+     - the final total is unambiguous (above).
+     Anything else (fill, select, press, eval, a batch, another element) is decided in the app.
+   - **How a phone approval runs.** The agent loop takes a decision from the phone page only
+     for a pending card it marked bound itself (`AgentLoop::approve_from_phone`; any other card
+     keeps waiting for the app), and hands the tool `PaymentApproval::Remote(token)`, never
+     `Approved`. The browser tool then turns the block of requests to payment APIs **on**
+     and keeps it on (an approval in the app lifts it for the approved action; one from the
+     phone never does), re-reads the page and checks the token, and clicks with
+     `Runtime.callFunctionOn` on the pay button: one page task that compares the page (address,
+     merchant and every total row) with what was read for the approval, clicks, and compares
+     again after the click handlers ran. No timer, network response or other actor of the page
+     runs inside a task, so the page cannot change between the last check and the click. If
+     the click handler itself changed the checkout or the address, the navigation it started
+     is stopped (`window.stop()`) and the tool fails ("do not retry"). Any other tool, a click
+     on another element or in a batch, a desktop payment window, or a script's call approved
+     from the phone is refused ("decide it in the app").
 7. **Audit.** Every mint, unlock failure, lock-out, approval and denial from the phone is an
    audit row (`phone_approval.*`) with the `call_id`, never the nonce or the PIN.
 8. **What stays as it is.** The owner key, its owner-route table and the paired-device rules
@@ -160,8 +203,18 @@ approve a payment.**
   can keep showing the approved amount while it charges another: the binding is to what the
   page shows, as the browser reads it, not to the payment processor's record (the daemon has
   none). That is true on the desktop card too; the domain is the reliable fact.
-- **The last moment.** The page is re-checked right before each action, not atomically with
-  it: a page that changes in the milliseconds between the check and the click is not caught.
+- **The last moment.** For an approval in the app, the page is re-checked right before each
+  action, not atomically with it: a page that changes in the milliseconds between the check
+  and the action is not caught. For a phone approval the check and the click are one page
+  task (decision 6), so this gap is closed there; what the page's own script does after the
+  click (a timer that changes the order and submits it again, a request to the merchant's
+  server with another amount) is the "lying pages" risk above: the daemon cannot see what
+  the merchant's server charges. Requests to known payment APIs stay refused after a phone
+  approval, so a page cannot tokenise a card through them afterwards.
+- **Narrow on purpose.** Card forms, payment providers' pages and multi-step checkouts are
+  not approved from the phone. A trusted payment transaction boundary (a payment API the
+  daemon drives itself, with the amount in the request) would be needed for them; until
+  then they are decided in the app.
 - **Code inside the daemon with the owner key** (an unrestricted shell on the same OS account)
   can approve anything already; this ADR does not change that standing.
 
