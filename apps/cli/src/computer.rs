@@ -599,9 +599,10 @@ mod tests {
             name: "  ".to_owned(),
             ..device.clone()
         };
+        let unnamed_label = super::peer_label(&unnamed);
         assert!(
-            super::peer_label(&unnamed).starts_with("\"<unnamed desktop>\""),
-            "{label}"
+            unnamed_label.starts_with("\"<unnamed desktop>\""),
+            "{unnamed_label}"
         );
 
         // A name chosen by the peer must not be able to inject a new log line.

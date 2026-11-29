@@ -53,6 +53,9 @@ foreach ($allUsers in @($false, $true)) {
         $hive = if ($allUsers) { 'HKLM:' } else { 'HKCU:' }
         $registryKey = "$hive\Software\Microsoft\Windows\CurrentVersion\Uninstall\Praxi-Bot"
         if (-not (Test-Path -LiteralPath $registryKey)) { throw "Missing $mode uninstall registration" }
+        if ($allUsers -and (Test-Path -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Praxi-Bot')) {
+            throw 'A per-user entry was written for an all-users install'
+        }
     } finally {
         $uninstaller = Join-Path $destination 'uninstall.exe'
         if (-not (Test-Path -LiteralPath $uninstaller)) { throw 'Uninstaller missing' }
