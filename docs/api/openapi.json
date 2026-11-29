@@ -16694,6 +16694,45 @@
         ]
       }
     },
+    "/v1/owner-notices/ack": {
+      "post": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "A bridge says it handled (showed to the owner) every notice up to `seq`: the daemon moves that\nbridge's delivery cursor there, and a restart of the bridge or the daemon resumes after it. A\nbridge sends it only after the notice was handled, so a notice that was not is sent again\nrather than skipped. Never moves a cursor back; a `seq` beyond the newest notice is clamped.",
+        "operationId": "ack_notices",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoticeAckInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The cursor is at least `seq`"
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/owner-notices/settings": {
       "get": {
         "tags": [
@@ -16780,7 +16819,7 @@
           "notifications"
         ],
         "summary": "The pushed notices as server-sent events (`event: notice`, one JSON `OwnerNotice` per event),\nfor the Telegram and Discord bridges. A `hello` event first says the newest pushed `seq`.",
-        "description": "* With `after`, the pushed notices missed since that `seq` are replayed first.\n* Without it (a bridge that just started), the notices this `bridge` was not handed yet are:\n  the daemon remembers, per bridge and across restarts, the newest notice its stream handed\n  over, and a notice that is more than 12 hours old is not replayed. A bridge the daemon has\n  not seen before gets what was pushed since the daemon started.\n\nA notice counts as handed over once the connection has taken its event, so a connection that\nbreaks first leaves it for the next one.",
+        "description": "* With `after`, the pushed notices missed since that `seq` are replayed first.\n* Without it (a bridge that just started), the notices this `bridge` has not acknowledged yet\n  are: the daemon remembers, per bridge and across restarts, the newest notice the bridge\n  acknowledged (`POST /v1/owner-notices/ack`), and a notice that is more than 12 hours old is\n  not replayed. A bridge that never acknowledged one gets every retained recent notice.\n\nWriting an event to the connection does not count as delivery (it can sit in a buffer when the\nconnection or the bridge dies): only the acknowledgement moves the cursor. A notice that was\nshown but not acknowledged is sent again, never skipped.",
         "operationId": "stream_notices",
         "parameters": [
           {
@@ -36753,6 +36792,29 @@
             "description": "The value is a secret (goes to the secret store)."
           }
         }
+      },
+      "NoticeAckInput": {
+        "type": "object",
+        "description": "`POST /v1/owner-notices/ack` body.",
+        "required": [
+          "seq"
+        ],
+        "properties": {
+          "bridge": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Which bridge (`telegram`, `discord`); the cursor is kept per bridge."
+          },
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The bridge handled every notice up to this `seq`.",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
       },
       "NoticeAnswersDto": {
         "type": "object",
