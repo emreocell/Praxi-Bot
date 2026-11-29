@@ -75,6 +75,9 @@ impl Page {
 
 #[async_trait]
 impl BrowserDriver for Page {
+    async fn has_payment_form(&self) -> bool {
+        false // This fake has no payment controls.
+    }
     async fn bot_cursor_hide(&self) {
         self.cursor_hidden
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);

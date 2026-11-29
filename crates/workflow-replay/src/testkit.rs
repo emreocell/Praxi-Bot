@@ -221,6 +221,9 @@ impl FakeBrowser {
 
 #[async_trait]
 impl BrowserDriver for FakeBrowser {
+    async fn has_payment_form(&self) -> bool {
+        false // This fake has no payment controls.
+    }
     async fn open(&self, url: &str, _profile: Option<&str>) -> Result<String, String> {
         self.rec(format!("open:{url}"))?;
         Ok(self.page.lock().clone())
