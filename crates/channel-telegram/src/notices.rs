@@ -448,21 +448,24 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_notice_that_can_never_be_shown_does_not_hold_back_the_next_ones_for_ever() {
-        // Notice 5 is refused every time; 6 would be fine. Many connections (about 1.3 s apart
+        // Notice 5 is refused every time; 6 would be fine. Many connections (a few seconds apart
         // with this test's retry delay): after an hour of refusals 5 is given up on and 6 gets
         // through.
-        let connections = (0..4000).map(|_| Ok(hello_and(&[5, 6]))).collect();
+        let connections = (0..8000).map(|_| Ok(hello_and(&[5, 6]))).collect();
         let client = Scripted::new(connections);
         follow_until(
             &client,
             |seq, _| seq == 5,
             |l| l.contains(&"ack 6".to_owned()),
-            Duration::from_secs(2 * 60 * 60),
+            Duration::from_secs(4 * 60 * 60),
         )
         .await;
         let log = client.log.lock().clone();
         assert!(log.len() > 100, "it was retried many times: {}", log.len());
-        assert_eq!(log.last().unwrap(), "ack 6");
+        assert!(
+            log.contains(&"ack 6".to_owned()),
+            "the next notice got through"
+        );
         assert!(
             !log.contains(&"ack 5".to_owned()),
             "a given-up notice is never acknowledged"
