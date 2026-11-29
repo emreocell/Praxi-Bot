@@ -1286,16 +1286,21 @@ async fn an_auto_allowed_call_is_audited_and_a_failed_audit_stops_it() {
 
 // ── The coding CLI's own tools ──
 
-fn native(tool: &str, summary: &str, input: Value) -> cli_provider::runtime::NativePermission {
+pub(crate) fn native(
+    tool: &str,
+    summary: &str,
+    input: Value,
+) -> cli_provider::runtime::NativePermission {
     cli_provider::runtime::NativePermission {
         tool: tool.into(),
         summary: summary.into(),
         input,
+        full_access: false,
     }
 }
 
 /// A host over a finished run of `start`, the way a CLI turn of that run would see it.
-async fn native_host(
+pub(crate) async fn native_host(
     start: Start,
     preset: &str,
 ) -> (
@@ -1328,7 +1333,7 @@ async fn native_host(
 
 /// What a request of the CLI becomes: `Ok(allowed)` when no card was raised, `Err(())` when one was
 /// (and it was denied here).
-async fn native_outcome(
+pub(crate) async fn native_outcome(
     lp: &crate::AgentLoop,
     env: &crate::tests::Env,
     host: &crate::cli::Host,
@@ -1350,10 +1355,10 @@ async fn native_outcome(
     };
     tokio::pin!(ask);
     tokio::select! {
-        allowed = &mut ask => Ok(allowed),
+        verdict = &mut ask => Ok(verdict.allow),
         raised = watch => {
             assert!(raised.is_some());
-            assert!(!ask.await, "a denied card must not allow the request");
+            assert!(!ask.await.allow, "a denied card must not allow the request");
             Err(())
         }
     }

@@ -8,7 +8,10 @@
 #[allow(clippy::wildcard_imports)]
 // A child module of `runtime`: it shares the bridge and frame helpers.
 use super::*;
-use crate::levels::{ApprovalLevel, Driver, LevelPlan, Transport, acp_args, level_plan};
+use crate::levels::{
+    ApprovalLevel, CLAUDE_READ_ONLY_DENY, Driver, LevelPlan, Transport, acp_args, level_plan,
+    read_only_plan,
+};
 use std::path::PathBuf;
 
 /// One native-tools turn.
@@ -16,6 +19,9 @@ pub struct NativeTurn {
     pub turn: Turn,
     pub driver: Driver,
     pub level: ApprovalLevel,
+    /// The bot's own policy denies file changes or commands: the CLI is launched so it cannot
+    /// change anything itself ([`read_only_plan`]), whatever `level` says, or not at all.
+    pub read_only: bool,
     /// Existing folder chosen by the owner; the CLI's working directory.
     pub workspace: PathBuf,
 }
@@ -23,6 +29,17 @@ pub struct NativeTurn {
 /// Size limits for a CLI that is not trusted (same scale as the provider limits).
 const MAX_LINE: usize = 1024 * 1024;
 const MAX_TOTAL: usize = 32 * 1024 * 1024;
+
+/// What the model is told when a request of the CLI's own tool is refused.
+pub(super) fn deny_message(reason: Option<&str>) -> String {
+    match reason.map(str::trim).filter(|r| !r.is_empty()) {
+        Some(reason) => format!(
+            "The owner did not allow this action. Reason: {}",
+            reason.chars().take(500).collect::<String>()
+        ),
+        None => "The owner did not allow this action.".into(),
+    }
+}
 
 /// One-line description of a permission request for the approval card.
 pub(super) fn describe(tool: &str, input: &Value) -> String {
@@ -48,7 +65,16 @@ pub async fn run_native_turn(
 ) -> Result<TurnUsage, CliError> {
     use crate::adapter::EngineAdapter;
     nt.driver
-        .run_turn(command, env, nt.turn, nt.workspace, nt.level, host, cancel)
+        .run_turn(
+            command,
+            env,
+            nt.turn,
+            nt.workspace,
+            nt.level,
+            nt.read_only,
+            host,
+            cancel,
+        )
         .await
 }
 
@@ -134,6 +160,10 @@ fn claude_native_args(
             "mcp__praxi__approve".into(),
         ]);
     }
+    if plan.read_only {
+        // A deny rule wins over the user's own allow rules: no shell, no file edits.
+        args.extend(["--disallowedTools".into(), CLAUDE_READ_ONLY_DENY.into()]);
+    }
     if let Some(model) = &turn.model {
         args.extend(["--model".into(), model.clone()]);
     }
@@ -194,7 +224,12 @@ async fn session(
     let (resolved, executable_lock) = crate::detect::lock_executable(resolved)?;
     #[cfg(windows)]
     let job = crate::detect::SharedJob::new();
-    let plan = level_plan(driver, nt.level);
+    let plan = if nt.read_only {
+        // A CLI with no read-only mode Praxi has checked never runs a read-only bot.
+        read_only_plan(driver).ok_or(CliError::NativeToolsOpen)?
+    } else {
+        level_plan(driver, nt.level)
+    };
     let bridge = Bridge {
         capability: format!("Bearer {}{}", uuid::Uuid::new_v4(), uuid::Uuid::new_v4()),
         tools: Arc::new(nt.turn.tools.clone()),
@@ -226,7 +261,9 @@ async fn session(
             .await
             .ok_or(CliError::NativeToolsOpen)?;
         claude_mode_arg = claude_mode(&plan, &help)?;
-        if plan.applied != ApprovalLevel::Full && !help.contains("--permission-prompt-tool") {
+        if (plan.applied != ApprovalLevel::Full && !help.contains("--permission-prompt-tool"))
+            || (plan.read_only && !help.contains("--disallowedTools"))
+        {
             return Err(CliError::NativeToolsOpen);
         }
     }
@@ -398,10 +435,17 @@ impl Frames {
 }
 
 impl Run<'_> {
-    /// A request the CLI forwarded for one of its own tools. Full access
-    /// answers without a card; every other level asks the owner.
-    async fn allowed(&self, request: NativePermission) -> bool {
-        self.plan.applied == ApprovalLevel::Full || self.host.permission(request).await
+    /// A request the CLI forwarded for one of its own tools. Every request reaches the host,
+    /// at every level: Full access waives the card there, never the bot's own deny or a floor.
+    async fn allowed(&self, tool: &str, summary: String, input: Value) -> NativeVerdict {
+        self.host
+            .permission(NativePermission {
+                tool: tool.into(),
+                summary,
+                input,
+                full_access: self.plan.applied == ApprovalLevel::Full && !self.plan.read_only,
+            })
+            .await
     }
 
     async fn protocol(
@@ -602,14 +646,12 @@ impl Run<'_> {
                     } else {
                         "shell"
                     };
+                    // Codex's decision has no field for a reason: a refusal reads as "declined".
                     let allow = match codex_card(tool, legacy, p, &file_changes) {
                         Some(input) => {
-                            self.allowed(NativePermission {
-                                tool: tool.into(),
-                                summary: describe(tool, &input),
-                                input,
-                            })
-                            .await
+                            self.allowed(tool, describe(tool, &input), input)
+                                .await
+                                .allow
                         }
                         None => false,
                     };
@@ -707,13 +749,11 @@ impl Run<'_> {
                         } else {
                             tc["rawInput"].clone()
                         };
+                        // An ACP outcome is an option id: a refusal carries no reason.
                         let allow = self
-                            .allowed(NativePermission {
-                                tool: kind.into(),
-                                summary: describe(title, &input),
-                                input,
-                            })
-                            .await;
+                            .allowed(kind, describe(title, &input), input)
+                            .await
+                            .allow;
                         let outcome = acp_outcome(
                             &v["params"]["options"],
                             allow,
@@ -799,8 +839,9 @@ impl Run<'_> {
                         Driver::Agy | Driver::Kimi | Driver::Qoder => {
                             agy_setup(id, self.plan.acp_mode, model)
                         }
-                        // Only the mode: a Vibe model other than `default` is refused at launch.
-                        Driver::Vibe => agy_setup(id, self.plan.acp_mode, None),
+                        // Only the mode. Cursor takes its model as a flag and has a mode only in a
+                        // read-only launch; a Vibe model other than `default` is refused at launch.
+                        Driver::Cursor | Driver::Vibe => agy_setup(id, self.plan.acp_mode, None),
                         Driver::Kiro => kiro_setup(id, model),
                         // A data-driven engine: the mode, then the model the way its entry says.
                         Driver::Data(data) => match data.engine().model {

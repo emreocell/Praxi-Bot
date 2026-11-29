@@ -114,6 +114,9 @@ fn level_of_mode(mode: AutonomyMode) -> AutonomyLevel {
 
 /// Audit reason of every call the Full level let through without a card.
 pub(crate) const FULL_POLICY_REASON: &str = "mode.full.policy";
+/// Audit reason when a coding CLI's own tool ran without a card because the owner set the bot's
+/// engine to Full access (see [`Shared::engine_full_waives`]).
+pub(crate) const ENGINE_FULL_REASON: &str = "engine.full.native";
 static FULL_POLICY: OnceLock<Policy> = OnceLock::new();
 
 /// Stable audit code for the existing Full browser and public web waiver.
@@ -672,6 +675,58 @@ impl Shared {
         !(Self::mints_authority(name)
             && (ctx.taint.lock().exposure.untrusted
                 || ctx.initiator == InitiatorKind::ExternalSchedule))
+    }
+
+    /// A request of a coding CLI's own tool on a bot whose ENGINE runs at Full access (the owner's
+    /// consent that the CLI does not ask before acting): the card the bot's level would raise is
+    /// waived, but never the bot's own deny, a payment, the never-list or limits the daemon cannot
+    /// evaluate. Those are the floors every other call keeps; `decision` is the call's own.
+    pub(crate) fn engine_full_waives(
+        &self,
+        ctx: &RunCtx,
+        name: &str,
+        category: PermissionCategory,
+        input: &Value,
+        decision: &Decision,
+    ) -> bool {
+        if *decision == Decision::Deny
+            || category == PermissionCategory::Money
+            || decision.unsupported_limits().is_some()
+        {
+            return false;
+        }
+        // Under an allow-everything policy, only the money and never-list floors can still ask.
+        let req = Self::action_request(ctx, name, category, input);
+        self.resolver.resolve(&Policy::full(), None, None, &req) == Decision::Allow
+    }
+
+    /// The bot's own policy denies file changes or commands to this run (the read-only preset, a
+    /// `deny` the owner set for files or shell, the locked policy): a coding CLI may then run its
+    /// own tools only in a launch where it cannot change anything itself
+    /// ([`cli_provider::read_only_plan`]), whatever the engine's level says.
+    pub(crate) fn native_changes_denied(&self, ctx: &RunCtx) -> bool {
+        [PermissionCategory::Fs, PermissionCategory::Shell]
+            .into_iter()
+            .any(|category| {
+                if self.locked_deny(category) {
+                    return true;
+                }
+                let req = Self::action_request(ctx, "cli.native", category, &Value::Null);
+                let global = self.global_policy.read();
+                self.resolver
+                    .resolve(&global, ctx.bot_policy.as_ref(), None, &req)
+                    == Decision::Deny
+                    || (crate::shared::is_external_initiator(ctx.initiator)
+                        && self.resolver.resolve(
+                            &global,
+                            ctx.bot_policy.as_ref(),
+                            None,
+                            &ActionRequest {
+                                initiator: ctx.initiator,
+                                ..req
+                            },
+                        ) == Decision::Deny)
+            })
     }
 
     /// A call that keeps or types the two-factor key of the bot's own account (`account_totp_save`,
@@ -1330,7 +1385,8 @@ impl Shared {
             "mode": if reason.starts_with("mode.full.") { "full" } else { ctx.profile.permissions.mode().as_str() },
             "initiator": ctx.initiator,
         });
-        if reason.starts_with("mode.full.") {
+        // Fail closed for the two waivers of a whole level: no audit row, no run.
+        if reason.starts_with("mode.full.") || reason == ENGINE_FULL_REASON {
             self.storage
                 .append_audit(
                     ctx.user_id,

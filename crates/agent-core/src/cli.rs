@@ -7,8 +7,8 @@ use crate::{
 };
 use async_trait::async_trait;
 use cli_provider::runtime::{
-    CliEngine, CliError, Engine, NativePermission, NativeQuestion, NativeTurn, ToolReply, Turn,
-    TurnHost, run_native_turn,
+    CliEngine, CliError, Engine, NativePermission, NativeQuestion, NativeTurn, NativeVerdict,
+    ToolReply, Turn, TurnHost, run_native_turn,
 };
 use permission_engine::Decision;
 use protocol::{Event, ToolCallId, event::MessageDelta};
@@ -158,13 +158,21 @@ impl TurnHost for Host {
     }
 }
 
+/// What the model hears when the bot's own policy refuses a request of the CLI's own tool.
+const POLICY_REFUSAL: &str = "this bot's permission settings do not allow this action";
+
 impl Host {
-    /// A permission request for the CLI's own tool becomes a normal approval card.
-    /// The CLI's text is untrusted: it is shown, never executed or trusted, and
-    /// the answer is a single allow or deny for exactly this request.
-    pub(crate) async fn native_permission(&self, request: NativePermission) -> bool {
+    /// A permission request for the CLI's own tool, judged like every governed call.
+    ///
+    /// The CLI's text is untrusted: it is shown, never executed or trusted, and the answer is a
+    /// single allow or deny for exactly this request. The bot's deny (the read-only preset, a deny
+    /// the owner set) refuses it without a card, at every engine level. Otherwise the Full preset's
+    /// lane, or the engine's own Full level, waives the card, except for the floors (a payment,
+    /// the never-list); everything else is an approval card. An approved card is committed (and
+    /// audited as `approval.approved`) before the CLI hears "allow"; a refusal carries its reason.
+    pub(crate) async fn native_permission(&self, request: NativePermission) -> NativeVerdict {
         let Ok(ctx) = self.sh.ctx(&self.run) else {
-            return false;
+            return NativeVerdict::deny(None);
         };
         let name = format!("cli.native.{}", sanitize_tool_label(&request.tool));
         // The CLI's own tool is a program on this computer: it is judged like a shell call, from
@@ -182,29 +190,42 @@ impl Host {
             protocol::PermissionCategory::Shell,
             &judged,
         );
-        let (decision, reason) = self.sh.decide_with_reason(
-            &ctx,
-            &name,
-            tool_registry::Effect::Write,
-            category,
-            &judged,
-            None,
-        );
-        match decision {
-            Decision::Deny => return false,
-            // A policy-level allow carries the Full label whoever started the run; the waiver is
-            // for the runs the lane serves, so a stranger's or a helper's run keeps its card.
-            Decision::Allow
-                if read_all
-                    && reason == Some(crate::approval::FULL_POLICY_REASON)
-                    && self.sh.full_lane_run(&ctx) =>
-            {
-                return self
-                    .sh
-                    .audit_auto_allow(&ctx, &name, crate::approval::FULL_POLICY_REASON)
-                    .is_ok();
-            }
-            Decision::Allow | Decision::Ask { .. } => {}
+        let judge = || {
+            self.sh.decide_with_reason(
+                &ctx,
+                &name,
+                tool_registry::Effect::Write,
+                category,
+                &judged,
+                None,
+            )
+        };
+        let (decision, reason) = judge();
+        if decision == Decision::Deny {
+            return NativeVerdict::deny(Some(POLICY_REFUSAL.into()));
+        }
+        // A policy-level allow carries the Full label whoever started the run; the waiver is
+        // for the runs the lane serves, so a stranger's or a helper's run keeps its card.
+        let waiver = if decision == Decision::Allow
+            && reason == Some(crate::approval::FULL_POLICY_REASON)
+            && self.sh.full_lane_run(&ctx)
+        {
+            Some(crate::approval::FULL_POLICY_REASON)
+        } else if request.full_access
+            && self
+                .sh
+                .engine_full_waives(&ctx, &name, category, &judged, &decision)
+        {
+            Some(crate::approval::ENGINE_FULL_REASON)
+        } else {
+            None
+        };
+        if let Some(waiver) = waiver.filter(|_| read_all) {
+            return if self.sh.audit_auto_allow(&ctx, &name, waiver).is_ok() {
+                NativeVerdict::allow()
+            } else {
+                NativeVerdict::deny(None)
+            };
         }
         let details = json!({
             "kind": "cli_native_action",
@@ -215,7 +236,8 @@ impl Host {
         });
         // `Meta` is never denied by policy: the owner's level decides which requests reach
         // this card, and a click here is the whole decision (no grant is recorded).
-        self.sh
+        let permit = match self
+            .sh
             .request_approval(
                 &ctx,
                 ToolCallId::new(),
@@ -227,7 +249,19 @@ impl Host {
                 None,
             )
             .await
-            .is_ok()
+        {
+            Ok(permit) => permit,
+            Err(reason) => return NativeVerdict::deny(reason),
+        };
+        // The card's own recheck reads `Meta`: the bot's policy, which may have changed while the
+        // card was open, is read again before the CLI is told "allow".
+        if judge().0 == Decision::Deny {
+            return NativeVerdict::deny(Some(POLICY_REFUSAL.into()));
+        }
+        match permit.commit() {
+            Ok(()) => NativeVerdict::allow(),
+            Err(reason) => NativeVerdict::deny(reason),
+        }
     }
 }
 
@@ -380,7 +414,7 @@ impl TurnHost for RecordingHost {
     async fn approve(&self, name: &str, input: Value) -> bool {
         self.inner.approve(name, input).await
     }
-    async fn permission(&self, request: NativePermission) -> bool {
+    async fn permission(&self, request: NativePermission) -> NativeVerdict {
         self.inner.native_permission(request).await
     }
     async fn question(&self, request: NativeQuestion) -> Option<usize> {
@@ -390,9 +424,11 @@ impl TurnHost for RecordingHost {
 
 impl TurnExecutor {
     /// The settings of a native-tools bot, re-checked at every turn: consent on
-    /// record and a workspace the protected-path rules still accept.
-    fn native_turn(
+    /// record, a workspace the protected-path rules still accept, a level the CLI can be held
+    /// to, and a launch that cannot change anything when the bot's own policy denies changes.
+    pub(crate) fn native_turn(
         &self,
+        ctx: &crate::shared::RunCtx,
         engine: &crate::profile::EngineSettings,
         driver: cli_provider::Driver,
         turn: Turn,
@@ -414,10 +450,28 @@ impl TurnExecutor {
         {
             return Err(xe(format!("workspace refused: {why}")));
         }
+        // Fail closed: a CLI that could change files or run commands without asking Praxi never
+        // runs a bot whose own settings deny those changes.
+        let read_only = self.sh.native_changes_denied(ctx);
+        let name = driver.display_name();
+        if read_only && cli_provider::read_only_plan(driver).is_none() {
+            return Err(xe(format!(
+                "{name} cannot run its own tools for this bot: its permission settings do not allow file changes or commands, and Praxi cannot keep {name} from making them without asking. Switch the bot's engine to Praxi's own tools, or change its permission settings. (native_tools_read_only)"
+            )));
+        }
+        let plan = cli_provider::level_plan(driver, engine.approval_level);
+        if !read_only && !plan.enforced {
+            return Err(xe(format!(
+                "{name} cannot be held to the \"{level}\" approval level ({why}). Choose another level in the bot's engine settings, or switch to Praxi's own tools. (native_level_unenforceable)",
+                level = engine.approval_level.as_str(),
+                why = plan.native,
+            )));
+        }
         Ok(NativeTurn {
             turn,
             driver,
             level: engine.approval_level,
+            read_only,
             workspace,
         })
     }
@@ -526,6 +580,7 @@ impl TurnExecutor {
                 .ok_or_else(|| cli_invalid("this CLI has no native-tools driver"))?;
             let nt = self
                 .native_turn(
+                    &ctx,
                     &engine_settings,
                     driver,
                     Turn {

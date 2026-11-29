@@ -71,8 +71,8 @@ Varsayılan düzey **Sor**'dur. **Tam erişim** için her bot başına ayrı bir
 | CLI | Sor | Düzenlemeleri kabul et | Otomatik | Tam erişim |
 | --- | --- | --- | --- | --- |
 | Claude Code | `--permission-mode default` (yeni sürümlerde `manual`) | `acceptEdits` | `auto` | `bypassPermissions` |
-| Codex | `on-request` + `workspace-write` | Sor gibi çalışır | + `auto_review` denetçisi | `never` + `danger-full-access` |
-| Cursor (`acp`) | varsayılan | Sor gibi çalışır | `--auto-review` | `--force` |
+| Codex | `on-request` + `read-only` korumalı alan (her değişiklik sorar) | Sor gibi çalışır | `workspace-write` + `auto_review` denetçisi | `never` + `danger-full-access` |
+| Cursor (`acp`) | sunulmaz: Cursor dosya düzenlemelerini sormadan uygular | sunulmaz | `--auto-review` | `--force` |
 | OpenCode (`acp`) | her istek sorar | Sor gibi çalışır | Sor gibi çalışır | istekler otomatik onaylanır |
 | Gemini CLI (`--acp`, deneysel) | varsayılan | `--approval-mode auto_edit` | Sor gibi çalışır | `--yolo` |
 | Antigravity (`agy acp`, deneysel) | `default` kipi | `accept-edits` kipi | `auto` kipi; Tam erişim: `--dangerously-skip-permissions` |
@@ -89,6 +89,10 @@ Varsayılan düzey **Sor**'dur. **Tam erişim** için her bot başına ayrı bir
 | Grok Build (`agent stdio`, deneysel) | sunulmaz | sunulmaz | sunulmaz | istekler otomatik onaylanır |
 | Junie (`--acp true`, deneysel) | sunulmaz | sunulmaz | sunulmaz | istekler otomatik onaylanır |
 | OpenHands (`acp`, deneysel) | `always-ask` oturum kipi | Sor gibi çalışır | Sor gibi çalışır | `--always-approve` |
+
+Bir CLI'nin kendi araçları için ilettiği her istek, Praxi'nin kendi araçlarında olduğu gibi botun izin ayarlarına göre değerlendirilir. Botun ayarlarının yasakladığı şey kart açılmadan reddedilir (Tam erişim dahil her düzeyde). Bir ödeme ya da asla listesindeki bir komut her zaman kart açar. Geri kalanı için, bot ya da motoru Tam erişimde değilse kart açılır. Onaylanan her kart denetim günlüğüne yazılır (`approval.approved`). Bir kartı bir nedenle reddedersen bu neden Claude Code'a iletilir. Codex ve ACP CLI'leri yalnızca "reddedildi" bilgisini alır, çünkü protokollerinde nedene yer yok.
+
+İzin ayarları dosya değişikliğini ya da komutları yasaklayan bir bot (Salt okunur hazır ayarı ya da dosyalar veya kabuk için koyduğun bir `deny`), motor düzeyi ne olursa olsun, bir CLI'nin kendi araçlarını yalnızca CLI'nin kendi başına hiçbir şeyi değiştiremeyeceği bir başlatmayla çalıştırır: Claude Code, `Bash` ve dosya düzenleme araçları `--disallowedTools` içinde olacak şekilde; Codex `read-only` korumalı alanda; Cursor kendi `ask` kipinde. Böyle bir bot için diğer CLI'ler, bunu açıkça söyleyen bir mesajla reddedilir; botu Praxi'nin kendi araçlarına geçir. Modele botun varsayılan klasörü değil, motorun çalışma klasörü söylenir ve CLI orada çalışır.
 
 Bir CLI'nin karşılığı olmayan düzey, hiçbir zaman daha geniş bir izinle değil, Sor gibi çalışır. Bir ACP CLI kiplerini `session/new` içinde listeliyorsa ve düzeyin kipi bunların arasında yoksa, istem gönderilmeden tur reddedilir. Çünkü bir CLI bilinmeyen bir kipi sessizce kabul edebilir. Çalışma klasörü bir sürücü kökü, senin ana klasörün, Praxi'nin veri klasörü ya da bir kimlik bilgisi veya CLI ayar klasörü olamaz. CLI, izin listesiyle sınırlanmış bir ortamda çalışır (Praxi gizli bilgisi ve sağlayıcı anahtarı yok). Durdur düğmesi ya da bota özel acil durdurma anahtarı, CLI'nin tüm süreç ağacını sonlandırır.
 

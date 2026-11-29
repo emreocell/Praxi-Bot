@@ -98,6 +98,8 @@ mod mission_taint_tests;
 #[cfg(test)]
 mod mode_tests;
 #[cfg(test)]
+mod native_tools_tests;
+#[cfg(test)]
 mod notes_tests;
 #[cfg(test)]
 mod pc_scope_tests;

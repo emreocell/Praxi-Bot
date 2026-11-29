@@ -133,6 +133,37 @@ pub struct NativePermission {
     pub summary: String,
     /// The CLI's own description of the input. Untrusted CLI output.
     pub input: Value,
+    /// The bot's engine runs at Full access: the owner waived the card for the CLI's own tools.
+    /// The host still refuses what the bot's policy denies and keeps the card for the floors
+    /// (the never-list, money).
+    pub full_access: bool,
+}
+
+/// The host's answer to a [`NativePermission`].
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct NativeVerdict {
+    pub allow: bool,
+    /// Why it was refused, for the model where the CLI's protocol carries a message (Claude
+    /// Code's permission prompt). The owner's own words when they gave a reason.
+    pub reason: Option<String>,
+}
+
+impl NativeVerdict {
+    #[must_use]
+    pub const fn allow() -> Self {
+        Self {
+            allow: true,
+            reason: None,
+        }
+    }
+
+    #[must_use]
+    pub fn deny(reason: Option<String>) -> Self {
+        Self {
+            allow: false,
+            reason,
+        }
+    }
 }
 
 /// A multiple-choice question a CLI asks the person (Kimi Code's `AskUserQuestion`), which is not a
@@ -155,10 +186,10 @@ pub trait TurnHost: Send + Sync + 'static {
     fn usage_snapshot(&self, _usage: &TurnUsage) {}
     async fn call(&self, name: &str, input: Value) -> ToolReply;
     async fn approve(&self, name: &str, input: Value) -> bool;
-    /// Answer a permission request for the CLI's own tool: `true` allows it.
+    /// Answer a permission request for the CLI's own tool.
     /// The default refuses, so a host that does not support native mode never allows anything.
-    async fn permission(&self, _request: NativePermission) -> bool {
-        false
+    async fn permission(&self, _request: NativePermission) -> NativeVerdict {
+        NativeVerdict::deny(None)
     }
     /// Answer a question the CLI asks: the index of the chosen entry of
     /// [`NativeQuestion::options`], or `None` when nobody chose one (the CLI is then told the
@@ -318,18 +349,20 @@ impl Bridge {
                 let args = &req["params"]["arguments"];
                 let tool = args["tool_name"].as_str().unwrap_or("tool").to_owned();
                 let input = args["input"].clone();
-                let allow = tokio::select! {
-                    () = self.stop.cancelled() => false,
-                    allow = self.host.permission(NativePermission {
+                let verdict = tokio::select! {
+                    () = self.stop.cancelled() => NativeVerdict::deny(None),
+                    verdict = self.host.permission(NativePermission {
                         summary: native::describe(&tool, &input),
                         tool,
                         input: input.clone(),
-                    }) => allow,
+                        // Only exposed below Full (`exposes_approve`).
+                        full_access: false,
+                    }) => verdict,
                 };
-                let verdict = if allow {
+                let verdict = if verdict.allow {
                     json!({"behavior":"allow","updatedInput":input})
                 } else {
-                    json!({"behavior":"deny","message":"The owner did not allow this action."})
+                    json!({"behavior":"deny","message":native::deny_message(verdict.reason.as_deref())})
                 };
                 ToolReply {
                     text: verdict.to_string(),

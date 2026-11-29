@@ -40,6 +40,7 @@ impl EngineAdapter for BrokenAdapter {
         _: Turn,
         _: std::path::PathBuf,
         _: ApprovalLevel,
+        _: bool,
         _: Arc<dyn TurnHost>,
         _: CancellationToken,
     ) -> Result<cli_provider::runtime::TurnUsage, CliError> {
@@ -170,6 +171,7 @@ async fn codex_usage_reaches_the_host_before_an_unfinished_native_turn_fails() {
             turn(),
             workspace.path().to_owned(),
             level(driver),
+            false,
             host.clone(),
             CancellationToken::new(),
         )
@@ -188,6 +190,7 @@ async fn vibe_turn(mode: &str, level: ApprovalLevel) -> (tempfile::TempDir, Resu
             turn(),
             workspace.path().to_owned(),
             level,
+            false,
             Arc::new(Host::default()),
             CancellationToken::new(),
         )
@@ -235,6 +238,7 @@ async fn vibe_refuses_a_model_instead_of_running_its_own() {
             chosen,
             workspace.path().to_owned(),
             ApprovalLevel::Ask,
+            false,
             Arc::new(Host::default()),
             CancellationToken::new(),
         )
@@ -259,6 +263,7 @@ async fn goose_turn(
             chosen,
             workspace.path().to_owned(),
             level,
+            false,
             Arc::new(Host::default()),
             CancellationToken::new(),
         )
@@ -368,6 +373,7 @@ async fn every_adapter_spawns_streams_and_confines_launch_data() {
                 turn(),
                 workspace.path().into(),
                 level(driver),
+                false,
                 host.clone(),
                 CancellationToken::new(),
             ),
@@ -409,6 +415,7 @@ async fn every_adapter_cancels_and_cleans_up_after_a_caller_timeout() {
                 turn(),
                 workspace.path().into(),
                 level(driver),
+                false,
                 Arc::new(Host::default()),
                 cancel.clone(),
             ));
@@ -452,6 +459,7 @@ async fn every_adapter_rejects_bad_output_and_workspace_executables() {
                     turn(),
                     workspace.path().into(),
                     level(driver),
+                    false,
                     host.clone(),
                     CancellationToken::new(),
                 ),
@@ -471,6 +479,7 @@ async fn every_adapter_rejects_bad_output_and_workspace_executables() {
                 turn(),
                 bin.path().into(),
                 level(driver),
+                false,
                 Arc::new(Host::default()),
                 CancellationToken::new(),
             )

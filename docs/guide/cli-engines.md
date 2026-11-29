@@ -189,8 +189,8 @@ or another model, and nothing is switched on for an engine that cannot start.
 | CLI | Ask | Accept edits | Auto | Full access |
 | --- | --- | --- | --- | --- |
 | Claude Code | `--permission-mode default` (`manual` on newer builds) | `acceptEdits` | `auto` | `bypassPermissions` |
-| Codex | `on-request` + `workspace-write` | runs as Ask | + `auto_review` reviewer | `never` + `danger-full-access` |
-| Cursor (`acp`) | default | runs as Ask | `--auto-review` | `--force` |
+| Codex | `on-request` + `read-only` sandbox (every change asks) | runs as Ask | `workspace-write` + `auto_review` reviewer | `never` + `danger-full-access` |
+| Cursor (`acp`) | not offered: Cursor applies file edits without asking | not offered | `--auto-review` | `--force` |
 | OpenCode (`acp`) | every request asks | runs as Ask | runs as Ask | requests approved automatically |
 | Gemini CLI (`--acp`, experimental) | default | `--approval-mode auto_edit` | runs as Ask | `--yolo` |
 | Antigravity (`agy acp`, experimental) | `default` mode | `accept-edits` mode | `auto` mode; Full: `--dangerously-skip-permissions` |
@@ -207,6 +207,22 @@ or another model, and nothing is switched on for an engine that cannot start.
 | Grok Build (`agent stdio`, experimental) | not offered | not offered | not offered | requests approved automatically |
 | Junie (`--acp true`, experimental) | not offered | not offered | not offered | requests approved automatically |
 | OpenHands (`acp`, experimental) | session mode `always-ask` | runs as Ask | runs as Ask | `--always-approve` |
+
+Every request a CLI forwards for its own tools is judged against the bot's permission
+settings, like Praxi's own tools: what the bot's settings deny is refused without a card (at
+every level, Full access included), a payment or a command on the never-list always gets a
+card, and the rest gets a card unless the bot or its engine is on Full access. An approved card
+is recorded in the audit log (`approval.approved`). When you refuse a card with a reason, Claude
+Code is told the reason; Codex and the ACP CLIs only hear "declined", because their protocols
+have no place for it.
+
+A bot whose permission settings deny file changes or commands (the Read-only preset, or a
+`deny` you set for files or shell) runs a CLI's own tools only in a launch where the CLI cannot
+change anything itself, whatever the engine level says: Claude Code with `Bash` and its
+file-editing tools in `--disallowedTools`, Codex in a `read-only` sandbox, Cursor in its own
+`ask` mode. Every other CLI is refused for such a bot, with a message that says so; switch the
+bot to Praxi's own tools instead. The model is told the engine's work folder (not the bot's
+default folder), and the CLI runs there.
 
 A level a CLI has no mode for runs as Ask, never as something wider. When an ACP CLI
 lists its modes in `session/new` and the level's mode is not among them, the turn is

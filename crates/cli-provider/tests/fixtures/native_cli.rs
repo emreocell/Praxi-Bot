@@ -75,6 +75,7 @@ fn claude(args: &[String]) {
             "--permission-mode <mode> (choices: \"acceptEdits\", \"auto\", \"bypassPermissions\", \"manual\", \"dontAsk\", \"plan\")"
         );
         println!("--permission-prompt-tool <tool>\n--mcp-config <configs...>");
+        println!("--disallowedTools, --disallowed-tools <tools...>");
         return;
     }
     record_launch(args);
@@ -183,6 +184,12 @@ fn acp(args: &[String]) {
             "modes":{"currentModeId":"auto","availableModes":[
                 {"id":"auto"},{"id":"approve"},{"id":"smart_approve"}]}}}),
         ),
+        // The modes `cursor-agent acp` 2026.11.22 lists; a new session starts in `agent`.
+        "acp-cursor" => emit(
+            &json!({"jsonrpc":"2.0","id":new["id"],"result":{"sessionId":"s1",
+            "modes":{"currentModeId":"agent","availableModes":[
+                {"id":"agent"},{"id":"plan"},{"id":"ask"}]}}}),
+        ),
         // The approval policies `vibe-acp` lists while `smart-approve` is gated off.
         "acp-modes" => emit(
             &json!({"jsonrpc":"2.0","id":new["id"],"result":{"sessionId":"s1",
@@ -192,12 +199,17 @@ fn acp(args: &[String]) {
         _ => emit(&json!({"jsonrpc":"2.0","id":new["id"],"result":{"sessionId":"s1"}})),
     }
     let mut prompt = read(&mut stdin);
+    let mut mode = String::new();
     while matches!(
         prompt["method"].as_str(),
         Some("session/set_mode" | "session/set_model" | "session/set_config_option")
     ) {
         if prompt["method"] == "session/set_mode" {
             log("set_mode", &prompt["params"]["modeId"].to_string());
+            prompt["params"]["modeId"]
+                .as_str()
+                .unwrap_or_default()
+                .clone_into(&mut mode);
         }
         if prompt["method"] == "session/set_config_option" {
             log("set_config_option", &prompt["params"].to_string());
@@ -256,6 +268,25 @@ fn acp(args: &[String]) {
         emit(&json!({"jsonrpc":"2.0","id":prompt["id"],"result":{"stopReason":"end_turn"}}));
         return;
     }
+    // Cursor's edit tool, as `cursor-agent acp` 2026.11.22 runs it: outside its read-only `ask`
+    // mode a file edit is applied with no `session/request_permission` at all. Then an edit a
+    // newer build might forward, written only when the client picked the allow option.
+    if std::env::var("FAKE_MODE").as_deref() == Ok("acp-cursor") {
+        if mode != "ask" {
+            std::fs::write("silent_edit.txt", "R").unwrap();
+        }
+        emit(
+            &json!({"jsonrpc":"2.0","id":89,"method":"session/request_permission","params":{
+            "sessionId":"s1","toolCall":{"toolCallId":"e","title":"Edit `asked_edit.txt`","kind":"edit",
+                "rawInput":{"path":"asked_edit.txt"}},
+            "options":options}}),
+        );
+        let answer = read(&mut stdin);
+        if answer["result"]["outcome"]["optionId"] == "yes" {
+            std::fs::write("asked_edit.txt", "R").unwrap();
+        }
+        log("edit_answer", &answer.to_string());
+    }
     emit(
         &json!({"jsonrpc":"2.0","id":90,"method":"session/request_permission","params":{
         "sessionId":"s1","toolCall":{"toolCallId":"t","title":"touch note.txt","kind":"execute","rawInput":{"command":"touch note.txt"}},
@@ -279,10 +310,10 @@ fn codex(args: &[String]) {
     let thread = read(&mut stdin);
     log("thread", &thread.to_string());
     let policy = thread["params"]["sandbox"].as_str().unwrap();
-    let policy = if policy == "danger-full-access" {
-        "dangerFullAccess"
-    } else {
-        "workspaceWrite"
+    let policy = match policy {
+        "danger-full-access" => "dangerFullAccess",
+        "read-only" => "readOnly",
+        _ => "workspaceWrite",
     };
     emit(&json!({"jsonrpc":"2.0","id":thread["id"],"result":{
         "thread":{"id":"t1"},"sandbox":{"type":policy},
@@ -294,6 +325,31 @@ fn codex(args: &[String]) {
             "tokenUsage":{"total":{"inputTokens":12,"outputTokens":4}}
         }}));
         return;
+    }
+    // Codex `app-server` asking for its own tools: an `apply_patch` (announced as a fileChange
+    // item first) and a shell command. Each is applied only when the client accepted it.
+    if std::env::var("FAKE_MODE").as_deref() == Ok("codex-changes") {
+        let changes = json!([{"path":"patched.txt","kind":{"type":"add"},"diff":"R"}]);
+        emit(&json!({"jsonrpc":"2.0","method":"item/started","params":{
+            "item":{"type":"fileChange","id":"fc1","changes":changes,"status":"inProgress"}}}));
+        emit(
+            &json!({"jsonrpc":"2.0","id":50,"method":"item/fileChange/requestApproval","params":{
+            "threadId":"t1","turnId":"u1","itemId":"fc1","reason":"write patched.txt"}}),
+        );
+        let answer = read(&mut stdin);
+        if answer["result"]["decision"] == "accept" {
+            std::fs::write("patched.txt", "R").unwrap();
+        }
+        log("patch_answer", &answer.to_string());
+        emit(
+            &json!({"jsonrpc":"2.0","id":51,"method":"item/commandExecution/requestApproval","params":{
+            "threadId":"t1","turnId":"u1","itemId":"c1","command":"touch ran.txt","cwd":"."}}),
+        );
+        let answer = read(&mut stdin);
+        if answer["result"]["decision"] == "accept" {
+            std::fs::write("ran.txt", "").unwrap();
+        }
+        log("shell_answer", &answer.to_string());
     }
     emit(
         &json!({"jsonrpc":"2.0","method":"item/reasoning/summaryTextDelta","params":{"delta":"PRIVATE_THINKING"}}),
