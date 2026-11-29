@@ -177,7 +177,11 @@ async fn saves_a_reencoded_png_in_the_workspace_and_notes_preview() {
     assert_eq!(out.content.len(), 1);
     let saved = e.ws.join("generated/t.png");
     let prev = take_preview(&c.run_id).preview.expect("preview path");
-    assert_eq!(prev, saved);
+    // Same file (Windows may spell one of them as a verbatim `\\?\` path).
+    assert_eq!(
+        std::fs::canonicalize(&prev).unwrap(),
+        std::fs::canonicalize(&saved).unwrap()
+    );
     let img = image::load_from_memory(&std::fs::read(&saved).unwrap()).unwrap();
     assert_eq!((img.width(), img.height()), (3, 2));
 }

@@ -267,10 +267,14 @@ impl Tool for ImageGenerateTool {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let rel_dir = Path::new(&rel)
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty());
-        let rel_saved = rel_dir.map_or(shown.clone(), |d| d.join(&shown).display().to_string());
+        // The folder as the model wrote it, with the saved name (`-N` when taken); `/` on
+        // every OS so the reply reads the same everywhere.
+        let rel_saved = rel
+            .trim()
+            .rsplit_once(['/', '\\'])
+            .map_or(shown.clone(), |(dir, _)| {
+                format!("{}/{shown}", dir.replace('\\', "/"))
+            });
         let mut text = format!(
             "saved image to workspace path {rel_saved} ({bytes} bytes, model {model})",
             bytes = png.len(),
