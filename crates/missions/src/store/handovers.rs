@@ -281,7 +281,8 @@ fn count(tx: &Transaction<'_>, sql: &str, p: impl rusqlite::Params) -> Result<u3
 }
 
 /// Why `key` of mission `id` may not ask the owner again: its item, its mission or the day
-/// used up the hand-over budget. Counted from the ledger, so it holds across restarts.
+/// used up the hand-over budget. Counted from the ledger, so it holds across restarts; the day
+/// from `handover_asks`, so it also holds when a mission or a bot is deleted.
 fn used_up(tx: &Transaction<'_>, id: &str, key: &str, now: i64) -> Result<Option<String>> {
     let per_item = count(
         tx,
@@ -293,9 +294,10 @@ fn used_up(tx: &Transaction<'_>, id: &str, key: &str, now: i64) -> Result<Option
         "SELECT COUNT(*) FROM mission_handovers WHERE mission_id = ?1",
         [id],
     )?;
+    // Counted from the anonymous asks, which outlive the delete of a mission or a bot.
     let today = count(
         tx,
-        "SELECT COUNT(*) FROM mission_handovers WHERE created_at_ms > ?1",
+        "SELECT COUNT(*) FROM handover_asks WHERE created_at_ms > ?1",
         [now - DAY_MS],
     )?;
     let why = if per_item >= MAX_HANDOVERS_PER_ITEM {
@@ -405,6 +407,15 @@ impl MissionStore {
                 now,
                 new.expires_at_ms
             ],
+        )?;
+        tx.execute(
+            "INSERT INTO handover_asks (created_at_ms) VALUES (?1)",
+            [now],
+        )?;
+        // Kept well past the 24-hour window the budget counts, then forgotten.
+        tx.execute(
+            "DELETE FROM handover_asks WHERE created_at_ms <= ?1",
+            [now.saturating_sub(2 * DAY_MS)],
         )?;
         tx.commit()?;
         Ok(Park::Parked(key.clone()))

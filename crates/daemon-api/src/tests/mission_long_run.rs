@@ -380,7 +380,7 @@ impl Tool for CaptchaTool {
 
 /// The page the CAPTCHA is on. A parked CAPTCHA locks the bot's whole browser (see
 /// `HandoverHub::park`).
-struct CaptchaPage;
+pub(super) struct CaptchaPage;
 
 #[async_trait]
 impl builtin_tools::BrowserDriver for CaptchaPage {

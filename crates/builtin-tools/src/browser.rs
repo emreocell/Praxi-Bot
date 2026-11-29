@@ -4291,9 +4291,18 @@ impl BrowserTool {
         // A mission's CAPTCHA waits for the owner on this bot's page: the bot's whole browser
         // (every tab, the profile's cookies and storage) is the owner's until the hand-over is
         // settled. Every browser tool of every run of the bot stops here. The pass is held for
-        // the whole call: a hold for the owner waits for it, so no call that passed this check
-        // still runs once the page is the owner's.
-        let _pass = browser_pass(ctx).await?;
+        // the whole call, and by the backend work the call dispatched until that work ends
+        // (also when the call is cancelled): a hold for the owner waits for it, so nothing that
+        // passed this check still runs once the page is the owner's.
+        let pass = browser_pass(ctx).await?;
+        crate::control::with_pass(pass, self.call_with_pass(ctx, input)).await
+    }
+
+    async fn call_with_pass(
+        &self,
+        ctx: &ToolContext,
+        input: Value,
+    ) -> Result<ToolOutput, ToolError> {
         if self
             .shared
             .control

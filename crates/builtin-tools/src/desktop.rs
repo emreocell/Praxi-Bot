@@ -3625,11 +3625,24 @@ impl Tool for DesktopTool {
         // A page held for the owner (a mission's CAPTCHA, of THIS bot or any other) is a window
         // on this screen: the desktop is not a way around that lock, for looking (a screenshot,
         // the accessibility tree, focusing it, waiting on it) as little as for input. The pass
-        // is kept for the whole call, so a hold that starts waits for it to end.
-        let _pass = hub
+        // is kept for the whole call, and by the backend work it dispatched until that work
+        // ends (also when the call is cancelled), so a hold that starts waits for it to end.
+        let pass = hub
             .enter_desktop()
             .await
             .ok_or_else(|| exec_err(DESKTOP_HELD))?;
+        crate::control::with_pass(Some(pass), self.call_with_pass(ctx, input, drives)).await
+    }
+}
+
+impl DesktopTool {
+    async fn call_with_pass(
+        &self,
+        ctx: &ToolContext,
+        input: Value,
+        drives: bool,
+    ) -> Result<ToolOutput, ToolError> {
+        let hub = crate::handover::handover_hub();
         if drives
             && crate::browser::in_lane(ctx.lane.clone(), hub.captcha_on_screen(&ctx.run_id)).await
         {
@@ -3703,6 +3716,13 @@ pub(crate) mod fake {
         pub launched_at: Mutex<Option<tokio::time::Instant>>,
         /// Runs inside `screenshot` / `windows` (a takeover landing mid-capture).
         pub hook: Mutex<Option<FakeHook>>,
+        /// While set, `act` waits for this before it acts (an OS call still running).
+        pub act_stall: Mutex<Option<Arc<tokio::sync::Notify>>>,
+        /// Number of `act` calls that started, and that ended.
+        pub acts: (
+            std::sync::atomic::AtomicUsize,
+            std::sync::atomic::AtomicUsize,
+        ),
         /// The window and program input would reach now. `None` = this fake
         /// cannot name a program (like Linux today): no grant, no guard.
         pub input: Mutex<Option<desktop_api::InputTarget>>,
@@ -3742,6 +3762,15 @@ pub(crate) mod fake {
         pub local_screen: bool,
     }
 
+    /// Counts an `act` as ended when it returns, whichever way.
+    struct Ended<'a>(&'a std::sync::atomic::AtomicUsize);
+
+    impl Drop for Ended<'_> {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
     impl FakeDesktop {
         pub fn new(weak: bool) -> Self {
             Self {
@@ -3760,6 +3789,8 @@ pub(crate) mod fake {
                 launched_window_pid: 4242,
                 launched_at: Mutex::new(None),
                 hook: Mutex::new(None),
+                act_stall: Mutex::new(None),
+                acts: Default::default(),
                 input: Mutex::new(None),
                 guarded: Mutex::new(Vec::new()),
                 secure_edit: false,
@@ -3887,6 +3918,14 @@ pub(crate) mod fake {
             if let Some(hook) = hook {
                 hook("act");
             }
+            self.acts
+                .0
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let held_back = self.act_stall.lock().clone();
+            if let Some(release) = held_back {
+                release.notified().await;
+            }
+            let _ended = Ended(&self.acts.1);
             let current = *self.generation.lock();
             let lenient = self.lenient_gen;
             let stale = |t: &Target| match t {

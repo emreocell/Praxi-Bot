@@ -51,6 +51,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0007_handovers",
         include_str!("../migrations/0007_handovers.sql"),
     ),
+    (
+        "0008_handover_asks",
+        include_str!("../migrations/0008_handover_asks.sql"),
+    ),
 ];
 
 mod handovers;
@@ -327,13 +331,18 @@ pub struct BotMissionCounts {
     pub waiting: u64,
     /// Those with a session in flight (a leased run), whatever their state says.
     pub leased: u64,
+    /// Open hand-overs of its missions (a CAPTCHA waiting for the owner on the bot's page),
+    /// whatever the mission's state: while one is open the bot's browser stays locked, and a
+    /// deleted row could never be found settled, so its lock would never be let go.
+    pub handovers: u64,
 }
 
 impl BotMissionCounts {
-    /// Something of the bot's missions is alive or can wake on its own: a delete must wait.
+    /// Something of the bot's missions is alive, can wake on its own or still holds a page for
+    /// the owner: a delete must wait.
     #[must_use]
     pub const fn alive(&self) -> bool {
-        self.running > 0 || self.waiting > 0 || self.leased > 0
+        self.running > 0 || self.waiting > 0 || self.leased > 0 || self.handovers > 0
     }
 }
 
@@ -365,12 +374,21 @@ fn bot_counts(conn: &Connection, bot_id: &str) -> Result<BotMissionCounts> {
         [bot_id],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
     )?;
+    let handovers: i64 = conn.query_row(
+        &format!(
+            "SELECT COUNT(*) FROM mission_handovers WHERE settled_at_ms IS NULL \
+             AND mission_id IN (SELECT id FROM missions WHERE {BOT_IS})"
+        ),
+        [bot_id],
+        |r| r.get(0),
+    )?;
     let n = |v: i64| u64::try_from(v).unwrap_or(0);
     Ok(BotMissionCounts {
         total: n(total),
         running: n(running),
         waiting: n(waiting),
         leased: n(leased),
+        handovers: n(handovers),
     })
 }
 
@@ -2696,6 +2714,77 @@ mod tests {
     }
 
     #[test]
+    fn deleting_a_bot_gives_no_hand_over_of_the_day_back() {
+        const DAY: i64 = 24 * 3_600_000;
+        let s = store();
+        for i in 0..MAX_HANDOVERS_PER_DAY {
+            let m = s.create(&new_mission(&[("a.com", "A")]), 1).unwrap();
+            status(&s, &m.id, "a.com", ItemStatus::Doing, false).unwrap();
+            let p = park_at(&s, &m.id, &format!("call-{i}"), 1000, 1, 10);
+            assert!(matches!(p, Park::Parked(_)), "{i}: {p:?}");
+        }
+        // The bot is deleted with every mission and hand-over row it had.
+        assert_eq!(
+            s.delete_for_bot("b").unwrap(),
+            u64::from(MAX_HANDOVERS_PER_DAY)
+        );
+        let rows: i64 = s
+            .conn()
+            .query_row("SELECT COUNT(*) FROM mission_handovers", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 0);
+        // A new bot's mission later the same day finds the day used up all the same.
+        let mut fresh = new_mission(&[("a.com", "A")]);
+        fresh.bot_id = "c".into();
+        let ask = |call: &str, now: i64| {
+            let m = s.create(&fresh, now).unwrap();
+            status(&s, &m.id, "a.com", ItemStatus::Doing, false).unwrap();
+            park_at(&s, &m.id, call, now + 1000, 1, now)
+        };
+        let p = ask("call-again", 20);
+        assert!(
+            matches!(&p, Park::Exhausted { why, .. } if why.contains("today")),
+            "{p:?}"
+        );
+        // A day after the asks the budget is there again, and asks long past are forgotten.
+        assert!(matches!(
+            ask("call-next-day", 10 + DAY + 1),
+            Park::Parked(_)
+        ));
+        assert!(matches!(ask("call-later", 10 + 4 * DAY), Park::Parked(_)));
+        let asks: i64 = s
+            .conn()
+            .query_row("SELECT COUNT(*) FROM handover_asks", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(asks, 1, "only the ask of the last two days is kept");
+    }
+
+    #[test]
+    fn an_upgraded_ledger_counts_the_hand_overs_it_already_had_against_the_day() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("missions.db");
+        {
+            let s = MissionStore::open(&path).unwrap();
+            for i in 0..MAX_HANDOVERS_PER_DAY {
+                let m = s.create(&new_mission(&[("a.com", "A")]), 1).unwrap();
+                status(&s, &m.id, "a.com", ItemStatus::Doing, false).unwrap();
+                park_at(&s, &m.id, &format!("call-{i}"), 1000, 1, 10);
+            }
+            // As a ledger written before the asks were kept.
+            let conn = s.conn();
+            conn.execute_batch("DROP TABLE handover_asks; PRAGMA user_version = 7;")
+                .unwrap();
+        }
+        let s = MissionStore::open(&path).unwrap();
+        let m = s.create(&new_mission(&[("a.com", "A")]), 20).unwrap();
+        status(&s, &m.id, "a.com", ItemStatus::Doing, false).unwrap();
+        assert!(matches!(
+            park_at(&s, &m.id, "call-after", 1000, 1, 20),
+            Park::Exhausted { .. }
+        ));
+    }
+
+    #[test]
     fn a_handover_whose_item_the_owner_settled_or_whose_mission_ended_is_let_go() {
         let s = store();
         let m = s
@@ -2837,7 +2926,8 @@ mod tests {
                 total: 1,
                 running: 1,
                 waiting: 0,
-                leased: 0
+                leased: 0,
+                handovers: 0
             }
         );
         assert_eq!(s.delete_for_bot("b").unwrap(), 1);
@@ -2895,6 +2985,44 @@ mod tests {
             IdleDelete::Busy(c) => panic!("busy: {c:?}"),
         }
         assert!(s.get(&m.id).unwrap().is_none());
+    }
+
+    #[test]
+    fn an_open_hand_over_keeps_the_bots_missions_until_the_ledger_settled_it() {
+        let s = store();
+        let m = s.create(&new_mission(&[("a.com", "x")]), 1).unwrap();
+        status(&s, &m.id, "a.com", ItemStatus::Doing, false).unwrap();
+        assert_eq!(
+            park(&s, &m.id, "call-open", i64::MAX, 1),
+            Park::Parked("a.com".into())
+        );
+        // Paused: no session, nothing wakes it, but its CAPTCHA still waits for the owner.
+        s.set_state(&m.id, MissionState::Paused, None, 2).unwrap();
+        let mut ran = false;
+        let out = s
+            .delete_for_bot_if_idle("b", |_| {
+                ran = true;
+                Ok::<_, MissionError>(())
+            })
+            .unwrap();
+        assert!(
+            matches!(out, IdleDelete::Busy(c) if c.handovers == 1 && c.running == 0 && c.leased == 0),
+            "{out:?}"
+        );
+        assert!(!ran);
+        assert_eq!(
+            s.open_live_handovers().unwrap(),
+            vec!["call-open".to_owned()]
+        );
+        // Cancelled: still open until the ledger settles the row.
+        s.set_state(&m.id, MissionState::Cancelled, None, 3)
+            .unwrap();
+        assert!(matches!(idle_delete(&s, "b"), IdleDelete::Busy(c) if c.handovers == 1));
+        assert_eq!(s.settle_orphan_live_handovers(4).unwrap().len(), 1);
+        match idle_delete(&s, "b") {
+            IdleDelete::Done { missions, .. } => assert_eq!(missions.unwrap(), 1),
+            IdleDelete::Busy(c) => panic!("busy: {c:?}"),
+        }
     }
 
     #[test]

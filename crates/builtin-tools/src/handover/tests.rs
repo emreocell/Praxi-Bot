@@ -59,6 +59,13 @@ struct Page {
     stall: StdMutex<Option<Arc<tokio::sync::Notify>>>,
     /// Number of `snapshot` calls that started.
     snapshots: std::sync::atomic::AtomicUsize,
+    /// While set, `fill` waits for this before it ends (backend work still running).
+    fill_stall: StdMutex<Option<Arc<tokio::sync::Notify>>>,
+    /// Number of `fill` calls that started, and that ended.
+    fills: (
+        std::sync::atomic::AtomicUsize,
+        std::sync::atomic::AtomicUsize,
+    ),
 }
 
 impl Page {
@@ -74,6 +81,8 @@ impl Page {
             on_screen: std::sync::atomic::AtomicBool::new(true),
             stall: StdMutex::new(None),
             snapshots: std::sync::atomic::AtomicUsize::new(0),
+            fill_stall: StdMutex::new(None),
+            fills: Default::default(),
         })
     }
     /// The same page in a headless browser: not a window on the screen.
@@ -120,6 +129,16 @@ impl BrowserDriver for Page {
         Ok(String::new())
     }
     async fn fill(&self, _r: &str, _t: &str) -> Result<String, String> {
+        self.fills
+            .0
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let stall = self.fill_stall.lock().unwrap().clone();
+        if let Some(stall) = stall {
+            stall.notified().await;
+        }
+        self.fills
+            .1
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(String::new())
     }
     async fn fill_secret(
@@ -1809,6 +1828,97 @@ async fn desktop_tools_of_any_bot_neither_look_nor_drive_while_a_page_is_held_on
             .call(&c, json!({}))
             .await
             .unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_cancelled_browser_call_keeps_the_page_from_the_owner_until_its_backend_work_ends() {
+    let hub = own_hub();
+    on_own_hub(hub, async {
+        let page = Page::headless(LOGIN_PAGE, "https://bank.example/login");
+        let stall = Arc::new(tokio::sync::Notify::new());
+        *page.fill_stall.lock().unwrap() = Some(Arc::clone(&stall));
+        let mut c = ctx("run-cancel-fill");
+        c.bot_id = Some("bot-cancel-fill".into());
+        let fill = tool(&page, "browser_fill");
+        let mut running = Box::pin(fill.call(&c, json!({"ref": "e1", "text": "x"})));
+        assert!(within_a_moment(&mut running).await.is_none());
+        assert_eq!(page.fills.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+        // The tool call is cancelled while the backend still types.
+        drop(running);
+        arm_on(
+            hub,
+            "run-cancel-hold",
+            Page::headless(HOLD_PAGE, "https://shop.example/x"),
+        );
+        let mut parking =
+            Box::pin(hub.park("run-cancel-hold", "call-cancel-fill", "bot-cancel-fill"));
+        assert!(
+            within_a_moment(&mut parking).await.is_none(),
+            "the hold waits for the backend work the cancelled call left running"
+        );
+        assert!(!hub.browser_locked("bot-cancel-fill"));
+        stall.notify_one();
+        let held = parking.await.unwrap();
+        assert_eq!(
+            page.fills.1.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "the page is held only after the backend work ended"
+        );
+        assert!(held.commit());
+        assert!(hub.release_parked("call-cancel-fill"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_cancelled_desktop_call_keeps_the_screen_from_the_owner_until_its_backend_work_ends() {
+    let hub = own_hub();
+    on_own_hub(hub, async {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = Arc::new(crate::desktop::fake::FakeDesktop::new(false));
+        let stall = Arc::new(tokio::sync::Notify::new());
+        *backend.act_stall.lock() = Some(Arc::clone(&stall));
+        let key = crate::desktop::tools(
+            backend.clone(),
+            None,
+            dir.path(),
+            crate::desktop::DesktopSettings::default(),
+            None,
+        )
+        .into_iter()
+        .find(|t| t.spec().name == "desktop_key")
+        .unwrap();
+        let mut c = ctx("run-cancel-key");
+        c.bot_id = Some("bot-cancel-key".into());
+        let mut running = Box::pin(key.call(&c, json!({"keys": "Tab"})));
+        assert!(within_a_moment(&mut running).await.is_none());
+        assert_eq!(backend.acts.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+        // The tool call is cancelled while the key press is still being sent.
+        drop(running);
+        // A page of another bot, on this screen.
+        arm_on(
+            hub,
+            "run-cancel-screen",
+            Page::new(HOLD_PAGE, "https://shop.example/x"),
+        );
+        let mut parking =
+            Box::pin(hub.park("run-cancel-screen", "call-cancel-key", "bot-cancel-screen"));
+        assert!(
+            within_a_moment(&mut parking).await.is_none(),
+            "the hold waits for the backend work the cancelled call left running"
+        );
+        assert!(!hub.page_held_on_desktop());
+        stall.notify_one();
+        let held = parking.await.unwrap();
+        assert_eq!(
+            backend.acts.1.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "the screen is held only after the backend work ended"
+        );
+        assert!(held.commit());
+        assert!(hub.release_parked("call-cancel-key"));
     })
     .await;
 }

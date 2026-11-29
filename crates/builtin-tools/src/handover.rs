@@ -568,8 +568,12 @@ type Gate = Arc<tokio::sync::RwLock<()>>;
 /// One browser call of a bot admitted by [`HandoverHub::enter_browser`] (or one desktop call by
 /// [`HandoverHub::enter_desktop`]). While it lives no page can be held for the owner on that
 /// browser (or screen): [`HandoverHub::park`] waits for it to end. Keep it for the whole call.
+/// A clone shares the same admission: the pass ends when its last clone is dropped, so the
+/// backend work a call dispatched keeps it after the call itself was cancelled
+/// ([`crate::control::with_pass`]).
+#[derive(Clone)]
 pub struct GatePass {
-    _shared: tokio::sync::OwnedRwLockReadGuard<()>,
+    _shared: Arc<tokio::sync::OwnedRwLockReadGuard<()>>,
 }
 
 /// A page [`HandoverHub::park`] holds for the owner, not yet recorded by the mission ledger.
@@ -856,14 +860,18 @@ impl HandoverHub {
     /// cannot start in between, and a hold waits for every pass to be dropped.
     pub async fn enter_browser(&self, bot_id: &str) -> Option<GatePass> {
         let pass = self.gate(bot_id).read_owned().await;
-        (!self.browser_locked(bot_id)).then_some(GatePass { _shared: pass })
+        (!self.browser_locked(bot_id)).then(|| GatePass {
+            _shared: Arc::new(pass),
+        })
     }
 
     /// Admit one desktop call: `None` while a page held for the owner is a window on this
     /// computer's screen (whichever bot it belongs to). Like [`Self::enter_browser`].
     pub async fn enter_desktop(&self) -> Option<GatePass> {
         let pass = Arc::clone(&self.desktop_gate).read_owned().await;
-        (!self.page_held_on_desktop()).then_some(GatePass { _shared: pass })
+        (!self.page_held_on_desktop()).then(|| GatePass {
+            _shared: Arc::new(pass),
+        })
     }
 
     fn parked(&self) -> std::sync::MutexGuard<'_, HashMap<String, Parked>> {
