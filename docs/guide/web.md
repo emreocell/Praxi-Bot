@@ -85,8 +85,12 @@ calls. Before each call it reserves a conservative estimate at your **Price per
 credit** (default $0.005, the highest public rate) and refuses the call, with a
 clear message, when the bot or the monthly limit would be exceeded. A helper bot
 charges the bot that asked, like its model calls. After the call it books the
-`creditsUsed` Firecrawl reports, or keeps the estimate when it reports none. A
-call Firecrawl refused (an error status, or a page it could not read) is not
+`creditsUsed` Firecrawl reports, subject to a minimum of 2 credits per search or
+1 per page and a maximum of the reserved estimate. If no credits are reported,
+the estimate is used. The raw reported credits are retained in the ledger. The cap limits recorded spend, not Firecrawl's actual
+invoice; review the invoice if the reported amount exceeds the reservation. If
+settlement cannot be saved, the estimate stays as a pending charge across restarts.
+A call Firecrawl refused (an error status, or a page it could not read) is not
 billed. The calls appear on the Usage page as `firecrawl/search` and
 `firecrawl/scrape`. Firecrawl Cloud is only used while a bot runs, so the
 **Try this provider** button cannot test it; ask a bot to search instead. Your own

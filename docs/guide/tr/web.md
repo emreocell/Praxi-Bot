@@ -99,7 +99,12 @@ sayar. Her çağrıdan önce **Kredi başına fiyat** üzerinden (varsayılan 0,
 yüksek herkese açık tarife) temkinli bir tahmin ayırır; bot ya da aylık limit
 aşılacaksa çağrıyı açık bir mesajla reddeder. Yardımcı bot, model çağrılarında
 olduğu gibi isteyen botun hesabına yazılır. Çağrıdan sonra Firecrawl'ın bildirdiği
-`creditsUsed` değerini işler; bildirmezse tahmin kalır. Firecrawl'ın reddettiği
+`creditsUsed` değerini işler; arama için en az 2, sayfa için en az 1 kredi
+sayar ve ayrılan tahmini aşmaz. Kredi bildirilmezse tahmin kullanılır. Bildirilen
+ham kredi miktarı kayıtta tutulur.
+Bu üst sınır Firecrawl faturasını değil, kaydedilen harcamayı sınırlar; bildirilen
+miktar ayrılan tutarı aşarsa faturayı kontrol et. Son kayıt kaydedilemezse tahmin,
+yeniden başlatmadan sonra da bekleyen harcama olarak kalır. Firecrawl'ın reddettiği
 çağrı (hata kodu ya da okunamayan sayfa) ücretlendirilmez. Çağrılar Kullanım
 sayfasında `firecrawl/search` ve `firecrawl/scrape` olarak görünür. Firecrawl
 Bulut yalnızca bir bot çalışırken kullanılır; bu yüzden **Bu sağlayıcıyı dene**

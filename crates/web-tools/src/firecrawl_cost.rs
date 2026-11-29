@@ -35,13 +35,14 @@ pub fn is_cloud_host(host: Option<&str>) -> bool {
 }
 
 /// The price per credit in effect: the owner's choice, else the public price for
-/// the hosted service and zero for a self-hosted server.
+/// the hosted service and zero for a self-hosted server. Invalid persisted values
+/// use the positive default rather than allowing an unmetered call.
 #[must_use]
 pub fn price_per_credit(configured: Option<f64>, cloud: bool) -> f64 {
     match configured {
-        Some(p) if p.is_finite() && p >= 0.0 => p,
-        _ if cloud => DEFAULT_CREDIT_USD,
-        _ => 0.0,
+        Some(p) if p.is_finite() && p <= MAX_CREDIT_USD && (p > 0.0 || (!cloud && p == 0.0)) => p,
+        None if !cloud => 0.0,
+        _ => DEFAULT_CREDIT_USD,
     }
 }
 
@@ -68,12 +69,13 @@ pub(crate) struct Metered {
     ticket: Option<Box<dyn PaidCallTicket>>,
     price: f64,
     estimate_credits: u64,
+    minimum_credits: u64,
 }
 
 impl Metered {
     /// Admit one call. With a meter the call is checked against the limits and
-    /// recorded; without one (no bot run) a hosted-service call is refused, since
-    /// nothing would count it, and a self-hosted call goes ahead unrecorded.
+    /// recorded; without one (no bot run) priced calls and cloud calls are refused.
+    /// An unpriced self-hosted call may go ahead unrecorded.
     pub(crate) fn begin(
         meter: Option<&Arc<dyn PaidCallMeter>>,
         cloud: bool,
@@ -88,10 +90,9 @@ impl Metered {
                 estimate_usd: usd_of(price, credits),
                 estimate_credits: credits,
             })?),
-            None if cloud => {
+            None if cloud || price > 0.0 => {
                 return Err(
-                    "Firecrawl Cloud is paid, and its calls are only made while a bot \
-                            runs, where they count against the spending limits."
+                    "Paid Firecrawl calls are only made while a bot runs, where they count against the spending limits."
                         .into(),
                 );
             }
@@ -101,6 +102,9 @@ impl Metered {
             ticket,
             price,
             estimate_credits: credits,
+            // A successful search costs at least one group of ten; a scrape
+            // costs at least one page. The reservation includes PDF surcharge.
+            minimum_credits: if operation == "search" { 2 } else { 1 },
         })
     }
 
@@ -108,7 +112,11 @@ impl Metered {
     pub(crate) fn settle(mut self, reported_credits: Option<u64>) {
         if let Some(t) = self.ticket.as_mut() {
             match reported_credits {
-                Some(c) => t.settle(usd_of(self.price, c), Some(c)),
+                Some(c) => {
+                    let charged = c.clamp(self.minimum_credits, self.estimate_credits);
+                    // Preserve the raw report even when the booked charge is capped.
+                    t.settle(usd_of(self.price, charged), Some(c));
+                }
                 None => t.settle(usd_of(self.price, self.estimate_credits), None),
             }
         }
@@ -152,9 +160,22 @@ mod tests {
         assert!(price_per_credit(None, false).abs() < f64::EPSILON);
         assert!((price_per_credit(Some(0.002), true) - 0.002).abs() < f64::EPSILON);
         assert!((price_per_credit(Some(0.002), false) - 0.002).abs() < f64::EPSILON);
-        assert!((price_per_credit(Some(f64::NAN), true) - DEFAULT_CREDIT_USD).abs() < f64::EPSILON);
+        for invalid in [0.0, -1.0, f64::NAN, f64::INFINITY, MAX_CREDIT_USD + 1.0] {
+            assert!(
+                (price_per_credit(Some(invalid), true) - DEFAULT_CREDIT_USD).abs() < f64::EPSILON
+            );
+        }
+        assert!(
+            (price_per_credit(Some(f64::NAN), false) - DEFAULT_CREDIT_USD).abs() < f64::EPSILON
+        );
         assert!(is_cloud_host(Some("API.firecrawl.dev.")));
         assert!(!is_cloud_host(Some("fc.example.com")));
+    }
+
+    #[test]
+    fn priced_self_hosted_calls_require_a_meter() {
+        assert!(Metered::begin(None, false, 0.01, "search", 2).is_err());
+        assert!(Metered::begin(None, false, 0.0, "search", 2).is_ok());
     }
 
     #[test]

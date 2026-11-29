@@ -220,3 +220,70 @@ fn an_unreadable_ledger_fails_closed() {
     assert!(err.contains("usage ledger unavailable"), "{err}");
     nothing_held(&lp, env.bot);
 }
+
+#[test]
+fn settlement_emits_threshold_alerts_once_even_when_the_next_call_is_blocked() {
+    let env = setup();
+    let lp = loop_for(&env);
+    let mut limits = BotLimits::default();
+    limits.daily.soft_usd = Some(0.01);
+    limits.daily.hard_usd = Some(0.01);
+    env.storage
+        .set_bot_spend_limits(
+            env.user,
+            env.bot,
+            &serde_json::to_string(&limits).unwrap(),
+            &json!({}),
+        )
+        .unwrap();
+    lp.set_spend_limit(Some(0.01));
+    let m = meter(&lp, &env);
+    let mut ticket = m.begin(&call(0.01)).unwrap();
+    ticket.settle(0.01, Some(2));
+    drop(ticket);
+    let alerts = rows(&env, "bot_limit.alert");
+    assert_eq!(alerts.len(), 2);
+    assert_eq!(rows(&env, "spend.limit_warning").len(), 1);
+    assert!(m.begin(&call(0.01)).is_err());
+    assert_eq!(rows(&env, "bot_limit.alert").len(), 2);
+    assert_eq!(rows(&env, "spend.limit_warning").len(), 1);
+}
+
+#[test]
+fn failed_settlement_keeps_a_durable_pending_charge() {
+    let env = setup();
+    let lp = loop_for(&env);
+    limit_bot(&env, env.bot, 0.01);
+    lp.set_spend_limit(Some(0.01));
+    let m = meter(&lp, &env);
+    let mut ticket = m.begin(&call(0.01)).unwrap();
+    let conn = rusqlite::Connection::open(env.dir.path().join("bot.db")).unwrap();
+    conn.execute_batch("CREATE TRIGGER fail_paid_settlement BEFORE INSERT ON audit_log WHEN NEW.action = 'usage' BEGIN SELECT RAISE(FAIL, 'unavailable'); END;").unwrap();
+    ticket.settle(0.01, Some(2));
+    drop(ticket);
+    nothing_held(&lp, env.bot);
+    assert!((lp.spend_status(env.user).unwrap().spent_usd - 0.01).abs() < 1e-12);
+    assert!(m.begin(&call(0.01)).is_err());
+    // A new loop has empty in-memory reservations, but sees the same debt.
+    let restarted = loop_for(&env);
+    restarted.set_spend_limit(Some(0.01));
+    assert!(meter(&restarted, &env).begin(&call(0.01)).is_err());
+}
+
+#[test]
+fn overlapping_settlements_cannot_exceed_their_reservations() {
+    let env = setup();
+    let lp = loop_for(&env);
+    limit_bot(&env, env.bot, 0.04);
+    lp.set_spend_limit(Some(0.04));
+    let m = meter(&lp, &env);
+    let mut first = m.begin(&call(0.01)).unwrap();
+    let mut second = m.begin(&call(0.01)).unwrap();
+    // Pending charges and in-flight holds are both counted conservatively.
+    assert!(m.begin(&call(0.01)).is_err());
+    first.settle(0.5, Some(100));
+    second.settle(0.5, Some(100));
+    drop(first);
+    drop(second);
+    assert!((lp.spend_status(env.user).unwrap().spent_usd - 0.02).abs() < 1e-12);
+}

@@ -2224,6 +2224,61 @@ async fn firecrawl_search_settles_with_reported_credits_and_releases_on_http_err
 }
 
 #[tokio::test]
+async fn successful_firecrawl_search_bounds_reported_credits() {
+    for (reported, expected) in [
+        (0, "settle 0.0200 Some(0)"),
+        (1, "settle 0.0200 Some(1)"),
+        (100, "settle 0.0200 Some(100)"),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v2/search"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "success": true, "creditsUsed": reported,
+                "data": {"web": [{"title": "T", "url": "https://203.0.113.5/a", "description": "d"}]}
+            })))
+            .mount(&server)
+            .await;
+        let reg = metered_self_hosted(&server, Some(0.01));
+        let meter = Arc::new(FakeMeter::default());
+        call_ctx(
+            &reg,
+            "web_search",
+            json!({"query": "hello", "backend": "firecrawl"}),
+            &metered_ctx(&meter),
+        )
+        .await
+        .unwrap();
+        assert_eq!(*meter.ends.lock().unwrap(), [expected]);
+    }
+}
+
+#[tokio::test]
+async fn successful_firecrawl_scrape_charges_at_least_one_credit() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v2/scrape"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "success": true,
+            "creditsUsed": 0,
+            "data": {"markdown": "page text", "metadata": {"url": "https://203.0.113.1/"}}
+        })))
+        .mount(&server)
+        .await;
+    let reg = metered_self_hosted(&server, Some(0.01));
+    let meter = Arc::new(FakeMeter::default());
+    call_ctx(
+        &reg,
+        "web_extract",
+        json!({"url": "https://203.0.113.1/"}),
+        &metered_ctx(&meter),
+    )
+    .await
+    .unwrap();
+    assert_eq!(*meter.ends.lock().unwrap(), ["settle 0.0100 Some(0)"]);
+}
+
+#[tokio::test]
 async fn firecrawl_scrape_keeps_its_estimate_when_no_credits_are_reported() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
@@ -2253,6 +2308,21 @@ async fn firecrawl_scrape_keeps_its_estimate_when_no_credits_are_reported() {
         *meter.ends.lock().unwrap(),
         ["settle 0.0100 None", "release"]
     );
+}
+
+#[tokio::test]
+async fn priced_self_hosted_firecrawl_is_refused_without_a_meter() {
+    let server = MockServer::start().await;
+    let reg = metered_self_hosted(&server, Some(0.005));
+    let err = call(
+        &reg,
+        "web_search",
+        json!({"query": "hello", "backend": "firecrawl"}),
+    )
+    .await
+    .unwrap_err();
+    assert!(err.contains("count against the spending limits"), "{err}");
+    assert!(server.received_requests().await.unwrap().is_empty());
 }
 
 #[tokio::test]

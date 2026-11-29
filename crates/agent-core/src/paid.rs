@@ -20,7 +20,9 @@ use uuid::Uuid;
 
 use crate::bot_limits::{BOT_LIMIT_REACHED, Reservation, load_limits};
 use crate::shared::{RunCtx, STEP_TOOLS, Shared};
-use crate::usage::{CallPurpose, admit_bot, admit_spend, release_reservation};
+use crate::usage::{
+    CallPurpose, admit_bot, admit_spend, paid_settlement_alerts, release_reservation,
+};
 
 /// What a refused paid call tells the bot.
 const SKIPPED: &str = "The paid web call was not made.";
@@ -64,6 +66,7 @@ impl RunMeter {
             SKIPPED,
         )
         .map(Some)
+        .inspect_err(|_| paid_settlement_alerts(&self.sh, &self.ctx))
     }
 }
 
@@ -123,11 +126,17 @@ impl PaidCallMeter for RunMeter {
                     Err(e) => {
                         sh.spend.bot.release(bot_reservation);
                         sh.spend.bot.release(caller_reservation);
+                        paid_settlement_alerts(sh, ctx);
                         return Err(e);
                     }
                 }
             }
         }
+        // The started row is also a durable conservative charge. Ledger totals
+        // count it until the matching completed usage row is written.
+        detail["paid_pending"] = json!(true);
+        detail["cost_usd"] = json!(estimate);
+        detail["tokens"] = json!({"prompt_tokens": 0, "completion_tokens": 0});
         if sh
             .audit_usage_record(ctx.user_id, ctx.run_id, "llm.call_started", &detail)
             .is_err()
@@ -137,8 +146,10 @@ impl PaidCallMeter for RunMeter {
             sh.spend.bot.release(caller_reservation);
             return Err("usage ledger unavailable".to_owned());
         }
+        detail["paid_pending"] = json!(false);
         Ok(Box::new(Ticket {
             sh: Arc::clone(sh),
+            ctx: Arc::clone(&self.ctx),
             run: ctx.run_id,
             user: ctx.user_id,
             detail,
@@ -155,6 +166,7 @@ impl PaidCallMeter for RunMeter {
 
 struct Ticket {
     sh: Arc<Shared>,
+    ctx: Arc<RunCtx>,
     run: RunId,
     user: UserId,
     detail: Value,
@@ -170,7 +182,11 @@ struct Ticket {
 
 impl PaidCallTicket for Ticket {
     fn settle(&mut self, usd: f64, credits: Option<u64>) {
-        self.billed = Some(if usd.is_finite() { usd.max(0.0) } else { 0.0 });
+        self.billed = Some(if usd.is_finite() {
+            usd.clamp(0.0, self.estimate)
+        } else {
+            self.estimate
+        });
         self.credits = credits;
         self.detail["cost_source"] = json!(if credits.is_some() {
             "service_reported"
@@ -205,12 +221,17 @@ impl Drop for Ticket {
         self.detail["completion_tokens"] = json!(0);
         self.detail["latency_ms"] =
             json!(u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX));
-        let _ = self
+        let recorded = self
             .sh
-            .audit_usage_record(self.user, self.run, "usage", &self.detail);
-        // Released after the row is written, so the cost is never missing from both.
+            .audit_usage_record(self.user, self.run, "usage", &self.detail)
+            .is_ok();
+        // The durable started row counts when settlement fails. The in-flight
+        // holds can be released after either the completion or pending row exists.
         release_reservation(&self.sh, self.reserved_usd);
         self.sh.spend.bot.release(self.bot_reservation);
         self.sh.spend.bot.release(self.caller_reservation);
+        if recorded {
+            paid_settlement_alerts(&self.sh, &self.ctx);
+        }
     }
 }

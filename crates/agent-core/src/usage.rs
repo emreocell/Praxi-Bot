@@ -351,7 +351,7 @@ pub(crate) fn admit_spend(
     subject: (&str, &str),
     words: (&str, &str),
 ) -> Result<f64, String> {
-    use crate::spend::{SPEND_LIMIT_REACHED, month_bounds_ms, spend_status};
+    use crate::spend::{SPEND_LIMIT_REACHED, spend_status};
     // Held across check and reservation so parallel calls cannot all pass.
     let mut reserved = sh.spend.reserved.lock();
     // Fail closed: with a limit set, an unreadable ledger must not allow spending.
@@ -383,20 +383,26 @@ pub(crate) fn admit_spend(
     }
     reserved.add(estimate);
     drop(reserved);
-    if status.spent_usd >= 0.8 * limit {
+    monthly_warning(sh, ctx, limit, status.spent_usd, words.1);
+    Ok(estimate)
+}
+
+/// Emit the existing monthly warning after paid-call settlement as well as admission.
+fn monthly_warning(sh: &Arc<Shared>, ctx: &RunCtx, limit: f64, spent_usd: f64, words: &str) {
+    use crate::spend::month_bounds_ms;
+    if spent_usd >= 0.8 * limit {
         let month = month_bounds_ms(storage::now_ms()).0;
         let first = warn_is_new(sh, ctx, month, limit);
         if first {
             let message = format!(
-                "Monthly spending limit: 80% used (${:.2} of ${limit:.2}). New {} stop at the \
-                 limit; raise it on the Usage page.",
-                status.spent_usd, words.1
+                "Monthly spending limit: 80% used (${spent_usd:.2} of ${limit:.2}). New {words} stop at the \
+                 limit; raise it on the Usage page."
             );
             let _ = sh.audit_usage_record(
                 ctx.user_id,
                 ctx.run_id,
                 "spend.limit_warning",
-                &json!({ "limit_usd": limit, "spent_usd": status.spent_usd }),
+                &json!({ "limit_usd": limit, "spent_usd": spent_usd }),
             );
             sh.emit(
                 ctx,
@@ -408,7 +414,29 @@ pub(crate) fn admit_spend(
             );
         }
     }
-    Ok(estimate)
+}
+
+/// Recheck paid-call thresholds after the completed usage row is visible.
+pub(crate) fn paid_settlement_alerts(sh: &Arc<Shared>, ctx: &RunCtx) {
+    use crate::bot_limits::{Period, PeriodLimit, crossed_alerts, load_limits, period_usage};
+    if let Ok(limits) = load_limits(&sh.storage, ctx.bot_id) {
+        let now = storage::now_ms();
+        let usage: Result<Vec<_>, _> = Period::ALL
+            .into_iter()
+            .filter(|p| *limits.period(*p) != PeriodLimit::default())
+            .map(|p| period_usage(&sh.storage, ctx.user_id, ctx.bot_id, p, now).map(|u| (p, u)))
+            .collect();
+        if let Ok(usage) = usage {
+            for alert in crossed_alerts(&limits, &usage) {
+                bot_alert(sh, ctx, &alert);
+            }
+        }
+    }
+    if let Some(limit) = *sh.spend.limit.read()
+        && let Ok(status) = crate::spend::spend_status(&sh.storage, ctx.user_id, storage::now_ms())
+    {
+        monthly_warning(sh, ctx, limit, status.spent_usd, "paid web calls");
+    }
 }
 
 /// Whether the 80% warning for this month and limit has not been issued yet.
