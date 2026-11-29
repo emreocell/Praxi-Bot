@@ -2,6 +2,7 @@
 
 mod backup_cmd;
 mod backup_crypto;
+mod bot_ref;
 mod browser_cmd;
 mod calendar_host;
 mod catalog_cmd;
@@ -12,6 +13,7 @@ mod channels_tests;
 mod chats_cmd;
 mod cli_artifacts;
 mod cli_cmd;
+mod cli_detect;
 mod client;
 mod commands;
 mod components_host;
@@ -258,7 +260,7 @@ enum Command {
     Proxy,
     /// Send a message to a bot and stream the answer.
     Chat {
-        /// Bot ID (see `bot bots list`).
+        /// Bot id or exact name (see `bot bots list`).
         bot_id: String,
         /// Message text to send.
         message: String,
@@ -328,6 +330,8 @@ enum Command {
         #[command(subcommand)]
         action: ChannelsCmd,
     },
+    /// List pending tool approvals (`id`, bot, tool, summary).
+    Approvals,
     /// Approve or deny a pending tool call.
     Approve {
         /// Tool call ID shown in the chat stream or `approval_needed` event.
@@ -373,12 +377,12 @@ enum McpCmd {
 enum GrantsCmd {
     /// List persisted grants for a bot.
     List {
-        /// Bot ID (see `bot bots list`).
+        /// Bot id or exact name (see `bot bots list`).
         bot_id: String,
     },
     /// Revoke one persisted grant so future calls ask again.
     Revoke {
-        /// Bot ID (see `bot bots list`).
+        /// Bot id or exact name (see `bot bots list`).
         bot_id: String,
         /// Revoke the grant for this tool name.
         #[arg(long, group = "target")]
@@ -397,7 +401,7 @@ enum SchedulesCmd {
     ///
     /// Example: `bot schedules add <bot-id> "every weekday at 9" "summarize my inbox"`.
     Add {
-        /// Bot ID (see `bot bots list`).
+        /// Bot id or exact name (see `bot bots list`).
         bot_id: String,
         /// Schedule phrase such as "every 15 minutes", "in 2 hours", or "her gün 09:00".
         when: String,
@@ -903,6 +907,7 @@ fn run() -> Result<()> {
                 | Command::Chat { .. }
                 | Command::Bots { .. }
                 | Command::Profile { .. }
+                | Command::Approvals
                 | Command::Approve { .. }
                 | Command::Answer { .. }
                 | Command::Schedules { .. }
@@ -920,7 +925,7 @@ fn run() -> Result<()> {
         )
     {
         return Err(
-            "`--remote` is not supported for this local command; supported remote commands are `status`, `proxy`, `bots`, `chat`, `approve`, `answer`, `grants`, `schedules`, `workflow`, `email`, `channels telegram pair`, `channels discord pair`, and `host status|devices|invite|revoke|standby|activate`".into(),
+            "`--remote` is not supported for this local command; supported remote commands are `status`, `proxy`, `bots`, `chat`, `approvals`, `approve`, `answer`, `grants`, `schedules`, `workflow`, `email`, `channels telegram pair`, `channels discord pair`, and `host status|devices|invite|revoke|standby|activate`".into(),
         );
     }
 
@@ -1000,6 +1005,7 @@ fn run() -> Result<()> {
         | Command::Bots { .. }
         | Command::Profile { .. }
         | Command::Import { .. }
+        | Command::Approvals
         | Command::Approve { .. }
         | Command::Answer { .. }
         | Command::Schedules { .. }
@@ -1149,6 +1155,7 @@ fn run() -> Result<()> {
         | Command::Bots { .. }
         | Command::Profile { .. }
         | Command::Import { .. }
+        | Command::Approvals
         | Command::Approve { .. }
         | Command::Answer { .. }
         | Command::Schedules { .. }
@@ -1204,16 +1211,10 @@ fn run() -> Result<()> {
 }
 
 /// Coding CLIs on this machine, for `bot doctor` (one probe, at most 10 s).
-fn detect_cli_accounts() -> Option<Vec<cli_provider::DetectedCli>> {
+fn detect_cli_accounts(data_dir: &std::path::Path) -> Option<Vec<cli_provider::DetectedCli>> {
     let rt = current_thread_runtime().ok()?;
-    rt.block_on(async {
-        tokio::time::timeout(
-            std::time::Duration::from_secs(10),
-            cli_provider::Detector::new().detect(true),
-        )
-        .await
+    rt.block_on(crate::cli_detect::detect_coding_clis(data_dir))
         .ok()
-    })
 }
 
 /// `bot doctor`: never prompts, opens the secret store read-only.
@@ -1238,7 +1239,7 @@ fn run_doctor(cli: &Cli, c: &DoctorCmd, data_dir: &std::path::Path) -> Result<()
             browser_cdp::Error::BrowserNotFound => None,
             other => Some(other.to_string()),
         }),
-        detected: detect_cli_accounts(),
+        detected: detect_cli_accounts(data_dir),
         desktop: serve::local_desktop(&mut |_| {}).map(|d| d.capabilities()),
         time_url: c.time_url.as_deref(),
         headless: serve::is_headless(),
@@ -1708,21 +1709,26 @@ fn run_client(cli: &Cli, command: &Command, data_dir: &std::path::Path) -> Resul
                 chat,
                 mode,
             } => {
+                let bot_id = bot_ref::resolve_bot(&c, bot_id).await?;
                 let opts = remote::ChatOpts {
-                    bot_id,
+                    bot_id: &bot_id,
                     message,
                     chat_id: chat.as_deref(),
                     mode,
                 };
                 remote::chat(&c, &opts, json, &mut out).await
             }
+            Command::Approvals => remote::approvals_list(&c, json, &mut out).await,
             Command::Chats { action } => chats_cmd::run(&c, action, json, &mut out).await,
             Command::Answer { call_id, text } => {
                 remote::answer(&c, call_id, text, json, &mut out).await
             }
             Command::Grants {
                 action: GrantsCmd::List { bot_id },
-            } => remote::grants_list(&c, bot_id, json, &mut out).await,
+            } => {
+                let bot_id = bot_ref::resolve_bot(&c, bot_id).await?;
+                remote::grants_list(&c, &bot_id, json, &mut out).await
+            }
             Command::Grants {
                 action:
                     GrantsCmd::Revoke {
@@ -1731,8 +1737,9 @@ fn run_client(cli: &Cli, command: &Command, data_dir: &std::path::Path) -> Resul
                         category,
                     },
             } => {
+                let bot_id = bot_ref::resolve_bot(&c, bot_id).await?;
                 let target = remote::grant_target_body(tool.as_deref(), category.as_deref())?;
-                remote::grants_revoke(&c, bot_id, target, json, &mut out).await
+                remote::grants_revoke(&c, &bot_id, target, json, &mut out).await
             }
             Command::Schedules { action } => run_schedules(&c, action, json, &mut out).await,
             Command::Workflow { action } => workflow::run(&c, action, &mut out).await,
@@ -1951,8 +1958,9 @@ async fn run_schedules(
             tz,
             chat,
         } => {
+            let bot_id = bot_ref::resolve_bot(c, bot_id).await?;
             let opts = remote::ScheduleAdd {
-                bot_id,
+                bot_id: &bot_id,
                 when,
                 prompt,
                 name: name.as_deref(),

@@ -50,7 +50,7 @@ impl Level {
 pub enum ProfileCmd {
     /// Export a bot's shareable profile (never secrets, memory, chats, folders or devices).
     Export {
-        /// Bot id (see `bot bots list`).
+        /// Bot id or exact name (see `bot bots list`).
         bot_id: String,
         /// File to write (default: `<name>.praxi-bot.json` in the current directory).
         #[arg(long, short = 'o')]
@@ -125,6 +125,7 @@ async fn export(
     json_out: bool,
     out: &mut dyn Write,
 ) -> Result<()> {
+    let bot_id = crate::bot_ref::resolve_bot(c, bot_id).await?;
     let r = c
         .request(
             Method::POST,
