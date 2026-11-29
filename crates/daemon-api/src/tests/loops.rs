@@ -207,3 +207,27 @@ async fn a_loop_that_keeps_crashing_is_degraded_everywhere() {
     assert_eq!(r.json()["ok"], false);
     t.state.stop_components().await;
 }
+
+/// The systemd probe reads the real `GET /v1/health` of this daemon: a daemon that is up beats,
+/// and one whose loops were given up on stops, however well it answers.
+#[tokio::test]
+async fn the_watchdog_probe_stops_beating_when_the_loops_are_degraded() {
+    let t = setup();
+    t.state.start_scheduler().unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let app = t.app.clone();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let limit = Duration::from_secs(5);
+    let started = std::sync::atomic::AtomicBool::new(false);
+    assert!(crate::watchdog::probe(addr, limit, &started).await);
+    let guard = t.state.loop_guard();
+    for _ in 0..5 {
+        guard.record_crash(scheduler::LOOP_NAME, liveness::Cause::Panicked);
+    }
+    assert!(guard.is_degraded());
+    assert!(!crate::watchdog::probe(addr, limit, &started).await);
+    t.state.stop_components().await;
+}

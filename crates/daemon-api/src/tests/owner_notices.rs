@@ -1360,3 +1360,22 @@ async fn a_failed_standing_order_is_reported_like_any_failed_run() {
     let list = wait_for_notices(&t, 1).await;
     assert_eq!(list[0]["kind"], "failed");
 }
+
+#[tokio::test]
+async fn an_ack_for_an_unknown_bridge_name_is_a_400() {
+    let t = setup();
+    publish_run_notice(&t, "one");
+    for bad in ["", "Tele gram", "../etc", "a-name-way-too-long"] {
+        assert_eq!(ack(&t, bad, 1).await, StatusCode::BAD_REQUEST, "{bad:?}");
+    }
+    assert_eq!(ack(&t, "telegram", 1).await, StatusCode::NO_CONTENT);
+    // No name at all is still the shared default.
+    let r = call(
+        &t,
+        Method::POST,
+        "/v1/owner-notices/ack",
+        Some(json!({"seq": 1})),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
+}

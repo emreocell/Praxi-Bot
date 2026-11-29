@@ -16715,6 +16715,16 @@
           "204": {
             "description": "The cursor is at least `seq`"
           },
+          "400": {
+            "description": "Not a bridge name the daemon keeps a cursor for",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "403": {
             "description": "",
             "content": {
@@ -36805,7 +36815,7 @@
               "string",
               "null"
             ],
-            "description": "Which bridge (`telegram`, `discord`); the cursor is kept per bridge."
+            "description": "Which bridge (`telegram`, `discord`): a short lowercase name, at most 16 characters.\nThe cursor is kept per bridge; omitted means the shared default. Another name is a 400."
           },
           "seq": {
             "type": "integer",

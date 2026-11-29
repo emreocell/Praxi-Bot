@@ -100,8 +100,9 @@ Three things keep a host running without you:
   bring it back.
 - **A start is "up" when the daemon answers, and a hung daemon is restarted by systemd.** The
   unit is `Type=notify`: the daemon tells systemd it is ready (`READY=1`) only after its own
-  `GET /v1/health` answered over the loopback, so `systemctl start praxi` (and the installer)
-  return when the daemon really serves. Everything before that, a long database migration
+  `GET /v1/health` answered over the loopback and reported that startup is over (`startup` is
+  not `starting`; `degraded` counts as over, the daemon serves), so `systemctl start praxi` (and
+  the installer) return when the daemon really serves. Everything before that, a long database migration
   included, runs under `TimeoutStartSec=600` and not under the watchdog, which systemd starts
   only after `READY=1`. A migration that needs longer is not killed: from the first moment of
   `bot serve`, before the database is opened, a thread of the daemon asks systemd for 90 more
@@ -111,7 +112,7 @@ Three things keep a host running without you:
   last extension (support log `startup_stalled` / `startup_too_long`; the unit status says why).
   `systemctl start praxi` and an update wait for it the same way. From then on the daemon sends a heartbeat every 45 seconds
   (a quarter of `WatchdogSec=180`), each one only after another `GET /v1/health` answered within
-  10 seconds. A probe that fails is retried after 5 seconds, not after a whole interval, so a
+  10 seconds with `background.status` not `degraded` (see the loops above). A probe that fails is retried after 5 seconds, not after a whole interval, so a
   short hiccup costs nothing; a daemon that stays stuck for the 180 seconds is killed and
   restarted (`Restart=on-failure`). Outside systemd (no `NOTIFY_SOCKET`) none of this runs.
 - **Notices survive a restart.** The notices behind the app's notification panel and the
@@ -131,8 +132,11 @@ without a token. Which loop crashed and how often is in the app's Settings > Doc
 the journal) as `loop_panicked`, `loop_ended` or `loop_gave_up` with the loop's name and the
 count, never the panic message.
 
-A degraded loop does not stop the heartbeat on purpose: restarting the daemon over and over
-would not fix a bug that comes back at every start, and chat keeps working meanwhile.
+A degraded loop stops the heartbeat: the loops stay down until the daemon restarts, so after the
+180 seconds of `WatchdogSec=` systemd restarts the daemon, which brings the loops back, and the
+owner got a notice when the loop was given up on. A bug that comes back at every start therefore
+means a restart about every few minutes rather than a daemon that looks healthy and does no
+scheduled work; `StartLimitBurst=10` per 600 seconds still ends a faster loop of restarts.
 
 The installer writes `Type=notify` only when the installed `bot` binary sends the readiness
 message. An older release picked with `install-linux.sh --version` gets the plain unit
@@ -140,6 +144,14 @@ message. An older release picked with `install-linux.sh --version` gets the plai
 `TimeoutStartSec` at every start. The same goes for putting an older `bot` back by hand
 (`<prefix>.backup-*`): run that release's own `install-linux.sh --update` so the unit matches the
 program.
+
+The in-app **Update server** button does not rewrite `praxi.service`: the root updater runs
+with `/etc` read-only (`ProtectSystem=full`), so it only switches the program files and restarts
+the unit that is there. A host installed before `Type=notify` therefore keeps its `Type=simple`
+unit (no readiness handshake, no watchdog) after an in-app update; the new daemon works with it,
+it just does not get the watchdog. Run `install-linux.sh --update` once on the server (the SSH
+upgrade the app shows) to get the new unit; it checks that the installed `bot` sends the readiness
+message before it writes `Type=notify`.
 
 ## Upgrade and repair
 

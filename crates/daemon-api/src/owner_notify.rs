@@ -447,19 +447,33 @@ impl Drop for Writer {
     }
 }
 
-/// The name a bridge's delivery cursor is kept under: what it sends as `bridge`, if that is a
-/// short lowercase word, else the shared default. The table is bounded.
+/// Whether `b` is a short lowercase word, the only shape a bridge name has.
+fn is_bridge_name(b: &str) -> bool {
+    !b.is_empty()
+        && b.len() <= 16
+        && b.bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-' || c == b'_')
+}
+
+/// The name a bridge's delivery cursor is *read* under: what it sends as `bridge`, if that is a
+/// short lowercase word, else the shared default. A stream with a name that has no cursor yet
+/// (or a bad one) is only a reader and never creates one.
 fn bridge_key(known: &BTreeMap<String, u64>, raw: Option<&str>) -> String {
-    let valid = raw.filter(|b| {
-        !b.is_empty()
-            && b.len() <= 16
-            && b.bytes()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-' || c == b'_')
-    });
-    match valid {
+    match raw.filter(|b| is_bridge_name(b)) {
         Some(b) if known.contains_key(b) || known.len() < BRIDGES_MAX => b.to_owned(),
         _ => DEFAULT_BRIDGE.to_owned(),
     }
+}
+
+/// The name a bridge's cursor is *written* under: the default when it sends none, its own name
+/// when that is a short lowercase word and the bounded table has (or has room for) it. A bad
+/// name or a full table is `None`: an acknowledgement is never aliased onto another cursor.
+fn ack_key(known: &BTreeMap<String, u64>, raw: Option<&str>) -> Option<String> {
+    let Some(b) = raw else {
+        return Some(DEFAULT_BRIDGE.to_owned());
+    };
+    (is_bridge_name(b) && (known.contains_key(b) || known.len() < BRIDGES_MAX))
+        .then(|| b.to_owned())
 }
 
 /// A notice before it has an id and a place in the log.
@@ -562,19 +576,23 @@ impl Hub {
 
     /// `bridge` acknowledged that it handled every notice up to `seq`. The cursor only moves
     /// forward and never past the newest notice there is (an acknowledgement for a notice that
-    /// does not exist would skip the next ones).
-    pub(crate) fn mark_delivered(&self, bridge: Option<&str>, seq: u64) {
+    /// does not exist would skip the next ones). `false` when the bridge name is not one the
+    /// table can keep a cursor for (see [`ack_key`]); nothing moved then.
+    pub(crate) fn mark_delivered(&self, bridge: Option<&str>, seq: u64) -> bool {
         {
             let mut st = self.state.lock();
             let seq = seq.min(st.seq);
-            let key = bridge_key(&st.delivered, bridge);
+            let Some(key) = ack_key(&st.delivered, bridge) else {
+                return false;
+            };
             let at = st.delivered.entry(key).or_insert(0);
             if seq <= *at {
-                return;
+                return true;
             }
             *at = seq;
         }
         self.persist();
+        true
     }
 
     #[cfg(test)]
@@ -1558,7 +1576,8 @@ struct Feed {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NoticeAckInput {
-    /// Which bridge (`telegram`, `discord`); the cursor is kept per bridge.
+    /// Which bridge (`telegram`, `discord`): a short lowercase name, at most 16 characters.
+    /// The cursor is kept per bridge; omitted means the shared default. Another name is a 400.
     #[serde(default)]
     pub bridge: Option<String>,
     /// The bridge handled every notice up to this `seq`.
@@ -1573,6 +1592,7 @@ pub struct NoticeAckInput {
     security(("bearer" = [])),
     request_body = NoticeAckInput,
     responses((status = 204, description = "The cursor is at least `seq`"),
+              (status = 400, body = ErrorBody, description = "Not a bridge name the daemon keeps a cursor for"),
               (status = 403, body = ErrorBody)))]
 pub(crate) async fn ack_notices(
     State(s): State<AppState>,
@@ -1580,8 +1600,14 @@ pub(crate) async fn ack_notices(
     ApiJson(input): ApiJson<NoticeAckInput>,
 ) -> Result<StatusCode, ApiError> {
     s.require_owner(&headers)?;
-    s.owner_notify()
-        .mark_delivered(input.bridge.as_deref(), input.seq);
+    if !s
+        .owner_notify()
+        .mark_delivered(input.bridge.as_deref(), input.seq)
+    {
+        return Err(ApiError::bad_request(
+            "bridge must be a short lowercase name (letters, digits, - or _), and at most 8 bridges are tracked",
+        ));
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

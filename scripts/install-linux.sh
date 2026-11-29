@@ -98,7 +98,7 @@ readonly NODE_SHA256_ARM64="8bd3dc69eee8f3f226315a80d7d1d4faccf217a4c8fae500168a
 # daemon itself extends the timeout (EXTEND_TIMEOUT_USEC=, from the first moment of `bot serve`, up to
 # an hour in all) and stops extending when nothing advances, so a long migration is not killed and a
 # stuck start still is. A started daemon must prove it is alive every WATCHDOG_SECS (it beats every
-# quarter of that, only while its own /v1/health answers).
+# quarter of that, only while its own /v1/health answers with its background loops ok).
 readonly START_TIMEOUT_SECS=600
 readonly WATCHDOG_SECS=180
 SERVICE_PATH="/usr/local/bin:/usr/bin:/bin:${NODE_DIR}/bin:${DATA_DIR}/.local/bin:${NPM_PREFIX}/bin:${DATA_DIR}/runtimes/npm-global/bin"
@@ -1551,9 +1551,9 @@ SERVE_ARGS="serve"
 [[ "${HOST_MODE}" -eq 0 ]] || SERVE_ARGS="serve --host"
 
 # Type=notify: `systemctl start` returns once the daemon answers on its port (it sends READY=1 only
-# after its own GET /v1/health did; migrations before that run under TimeoutStartSec, which the daemon
+# after its own GET /v1/health did and said startup is over; migrations before that run under TimeoutStartSec, which the daemon
 # extends while they advance, and not under the watchdog, which systemd starts after READY=1), and a
-# hung daemon is restarted by WatchdogSec.
+# hung daemon, or one whose background loops were given up on, is restarted by WatchdogSec.
 # Only for a daemon that speaks the protocol: an older release picked with --version never sends
 # READY=1, and under Type=notify it would be killed after TimeoutStartSec at every start. Those get
 # the plain unit (no watchdog), as before.

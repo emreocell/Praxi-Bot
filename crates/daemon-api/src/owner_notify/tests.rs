@@ -239,6 +239,32 @@ fn a_bridge_is_not_resent_what_it_acknowledged() {
 }
 
 #[test]
+fn an_acknowledgement_is_never_aliased_onto_another_cursor() {
+    let hub = Hub::in_memory();
+    let now = storage::now_ms();
+    for i in 0..3 {
+        hub.publish(draft(NoticeKind::Finished), now + i).unwrap();
+    }
+    for bad in ["", "Tele gram", "../etc", &"a".repeat(17)] {
+        assert!(!hub.mark_delivered(Some(bad), 3), "{bad:?}");
+    }
+    // Nothing moved: the shared default cursor is untouched.
+    assert_eq!(seqs(&sub(&hub, "other", None).0), vec![1, 2, 3]);
+    for i in 0..BRIDGES_MAX {
+        assert!(hub.mark_delivered(Some(&format!("b{i}")), 1));
+    }
+    assert!(
+        !hub.mark_delivered(Some("newcomer"), 3),
+        "the table is full"
+    );
+    assert!(
+        hub.mark_delivered(Some("b3"), 2),
+        "a known bridge still acks"
+    );
+    assert!(hub.mark_delivered(None, 1), "no name is the default cursor");
+}
+
+#[test]
 fn a_second_connection_without_a_cursor_does_not_replay_the_whole_run() {
     let hub = Hub::in_memory();
     let now = storage::now_ms();
