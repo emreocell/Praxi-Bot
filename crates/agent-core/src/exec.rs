@@ -952,6 +952,13 @@ impl TurnExecutor {
             if !self.sh.cfg.legacy_tool_surface {
                 crate::discovery::bound_legacy(&mut specs);
             }
+            // A native-tools CLI is offered only part of Praxi's tools (see
+            // `cli::native_offered`); the prompt blocks below are built from what it gets.
+            if primary.starts_with("cli:")
+                && ctx.profile.engine.mode == cli_provider::EngineMode::NativeTools
+            {
+                specs.retain(crate::cli::native_offered);
+            }
             specs
         };
         // Descriptions and schemas of external tools are in this request.

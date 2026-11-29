@@ -203,6 +203,8 @@ async fn session(
         expose_approve: exposes_approve(driver, &plan),
         #[cfg(not(windows))]
         child_pid: Arc::new(AtomicU32::new(0)),
+        #[cfg(not(windows))]
+        hidden_peer_ok: false,
         #[cfg(windows)]
         job: job.clone(),
         listen: Arc::new(OnceLock::new()),
@@ -419,6 +421,40 @@ impl Run<'_> {
             Transport::CodexAppServer => self.codex(stdin, frames).await,
             Transport::Acp => self.acp(stdin, frames).await,
         }
+    }
+
+    /// A call of one of this turn's Praxi tools, from the structured input an ACP agent
+    /// reports for an MCP call (Cursor: `{"providerIdentifier":"praxi","toolName":..,"args":..}`).
+    /// Only that structure counts: a title or a command line is text the model can choose.
+    fn praxi_call(&self, raw: &Value) -> Option<(String, Value)> {
+        if raw["providerIdentifier"] != "praxi" {
+            return None;
+        }
+        let name = self.bridge.resolve(raw["toolName"].as_str()?)?;
+        let args = match &raw["args"] {
+            Value::Null => json!({}),
+            args => args.clone(),
+        };
+        Some((name.to_owned(), args))
+    }
+
+    /// The Praxi tool call a `session/request_permission` is about, if it is one: its own
+    /// structured input, or the one announced earlier under the same tool call id. A request
+    /// the agent marks as one of its own kinds (`execute`, `edit`, ...) never is.
+    fn praxi_permission(
+        &self,
+        tc: &Value,
+        announced: &std::collections::HashMap<String, (String, Value)>,
+    ) -> Option<(String, Value)> {
+        if !matches!(tc["kind"].as_str(), None | Some("other")) {
+            return None;
+        }
+        self.praxi_call(&tc["rawInput"]).or_else(|| {
+            tc["toolCallId"]
+                .as_str()
+                .and_then(|id| announced.get(id))
+                .cloned()
+        })
     }
 
     fn prompt_text(&self) -> String {
@@ -664,6 +700,8 @@ impl Run<'_> {
         .await?;
         let mut session: Option<String> = None;
         let mut setup: Vec<i64> = Vec::new();
+        // Calls of Praxi's own tools the agent announced, by tool call id.
+        let mut praxi_calls = std::collections::HashMap::<String, (String, Value)>::new();
         loop {
             let v = frames.next().await?;
             if let Some(method) = v["method"].as_str() {
@@ -671,6 +709,15 @@ impl Run<'_> {
                 match method {
                     "session/update" => {
                         let u = &v["params"]["update"];
+                        if matches!(
+                            u["sessionUpdate"].as_str(),
+                            Some("tool_call" | "tool_call_update")
+                        ) && let Some(call_id) = u["toolCallId"].as_str()
+                            && let Some(call) = self.praxi_call(&u["rawInput"])
+                            && (praxi_calls.len() < 256 || praxi_calls.contains_key(call_id))
+                        {
+                            praxi_calls.insert(call_id.to_owned(), call);
+                        }
                         if u["sessionUpdate"] == "agent_message_chunk"
                             && u["content"]["type"] == "text"
                             && let Some(t) = u["content"]["text"].as_str()
@@ -700,6 +747,18 @@ impl Run<'_> {
                             continue;
                         }
                         let tc = &v["params"]["toolCall"];
+                        // Praxi's own tool: Praxi's permission engine decides (as for Codex),
+                        // and the call itself is checked again when it reaches the bridge.
+                        if let Some((name, args)) = self.praxi_permission(tc, &praxi_calls) {
+                            let allow = self.host.approve(&name, args).await;
+                            let outcome = acp_outcome(&v["params"]["options"], allow, false);
+                            send(
+                                stdin,
+                                json!({"jsonrpc":"2.0","id":id,"result":{"outcome":outcome}}),
+                            )
+                            .await?;
+                            continue;
+                        }
                         let title = tc["title"].as_str().unwrap_or("tool");
                         let kind = tc["kind"].as_str().unwrap_or(title);
                         let input = if tc["rawInput"].is_null() {
