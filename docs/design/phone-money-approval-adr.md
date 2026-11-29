@@ -36,14 +36,19 @@ approve a payment.**
 | The bot / a web page it reads | can write text into the card (merchant, amount) | mint links, choose the PIN, reach the page's decision with a forged form |
 | A token-only API caller (CLI engine, MCP client) | the general API token | mint links, read or change the PIN |
 | A paired device (desktop peer, phone, node, host) | its peer role | anything under `/v1/phone-approval` (refused like incoming webhooks) |
-| An administrator desktop of a host | the host's administration role | mint a link or open the page (it may turn phone approval on or off for the host, as it administers the host's other settings) |
+| An administrator desktop of a host | the host's administration role | set or change the PIN or the tunnel address, mint a link or open the page (it may read the settings and turn phone approval off: that only takes the phone path away) |
+| A checkout page | the DOM, page script | get a phone approval of one amount or merchant spent on another (the approval is bound to what the page showed, re-checked right before paying) |
 
 ## Decision
 
 1. **Second factor: a PIN, mandatory.** The owner turns phone approval on in the app (Settings
-   > Notifications) with a 6 to 12 digit PIN and the public address of a tunnel they choose. The
-   PIN is stored only as an Argon2id hash (random salt) in `phone-approval.json` in the data
-   dir. Without a PIN the feature is off and money stays on the desktop exactly as before.
+   > Notifications) with a 6 to 12 digit PIN and the public address of a tunnel they choose.
+   **Only the person at the host's own app sets or changes the PIN and the address**: the
+   route is an owner route, and both the peer guard (`admin_desktop_never`) and the handler
+   (`Actor::local`) refuse every paired device, the host's administrator desktop included. A
+   desktop that could choose them could set its own PIN, reach a link through the owner's
+   tunnel and approve with it. The PIN is stored only as an Argon2id hash (random salt) in
+   `phone-approval.json` in the data dir. Without a PIN the feature is off and money stays on the desktop exactly as before.
    The PIN never travels through Telegram: the owner types it on the page. Passkeys are a
    follow-up (they need an https origin and a registration ceremony); a code shown in the app
    was rejected because the owner it helps is away from the app.
@@ -63,7 +68,14 @@ approve a payment.**
 3. **The link is a one-time nonce, bound to the exact ask, 10-minute TTL.**
    - Only the owner key can mint (`POST /v1/phone-approval/links`, owner route; the Telegram
      bridge holds the owner key). A link is minted only for a pending approval whose card is
-     a money ask (`money_movement`), never for any other card.
+     a money ask (`money_movement`) **bound to its checkout** (`checkout.bound`, decision 6),
+     never for any other card (`422 phone_approval_unbound`; the card says "decide in the app").
+   - **Settings generation.** Every change of the settings (on, new PIN or address, off) bumps
+     a generation and drops every link. Minting reads the settings and their generation, and
+     stores the link only if, under the same lock, the generation is unchanged and phone
+     approval is still on (`409 phone_approval_changed` otherwise). Every link carries its
+     generation and is dead in any other one, so a link minted across a change, or before a
+     turn-off and turn-on, never works.
    - The nonce is 32 random bytes (base64url). The daemon keeps only its SHA-256, the
      `call_id`, a SHA-256 digest of the ask (`call_id`, tool, summary, input, details), the
      expiry (mint time + 10 minutes) and the attempt count. Minting again for the same ask
@@ -94,22 +106,44 @@ approve a payment.**
 5. **Brute force.** A wrong PIN costs the link one of 3 attempts (then it is burned) and counts
    towards a daemon-wide limit: 5 wrong PINs within 15 minutes lock phone approval for 15
    minutes (the app shows the lock). With a 6-digit PIN that is at most 480 guesses a day.
+   Both budgets are taken **before** the PIN is checked, under one lock: the link's attempt
+   and one slot of the daemon-wide budget (wrong PINs in the window plus checks still running
+   never exceed 5). A guess with no slot left is not checked (`429`, "try again in a moment")
+   and does not cost the link an attempt; a check whose request is dropped gives its slot back.
+   So guesses sent at once through many links get at most 5 PINs checked before the lock.
    Unknown or expired nonces get the same "this link no longer works" page as burned ones.
-6. **Checkout facts.** When a money ask comes from the managed browser, the browser tool reads
-   the page right before the card is built: domain (from the browser's own URL), merchant (the
-   page's `og:site_name` or title), amount (the first visible total-like text) and a viewport
-   screenshot. Text facts go into the card's details (shown in the app too, capped and
-   sanitised); the screenshot stays in memory in the agent loop next to the pending ask and is
-   dropped when the ask closes. **Merchant, amount and the screenshot come from the page and
-   can lie**; the page says "as the checkout page shows it". The domain is the browser's.
-   Money asks that are not a browser page (a payment CLI, a payment app action) show the
-   card summary instead.
+6. **Checkout facts, bound to the payment.** When a money ask comes from the managed browser,
+   the browser tool reads the page right before the card is built: domain (from the browser's
+   own URL), merchant (the page's `og:site_name` or title), amount (the first visible
+   total-like text) and a viewport screenshot. Text facts go into the card's details (shown in
+   the app too, capped and sanitised); the screenshot stays in memory in the agent loop next
+   to the pending ask and is dropped when the ask closes. **Merchant, amount and the
+   screenshot come from the page and can lie**; the page says "as the checkout page shows
+   it". The domain is the browser's.
+   - **The binding.** On a Full bot every payment action in the managed browser carries a
+     payment token, and the tool runs only if the page still has that token right before it
+     acts (`PaymentApproval::Approved`, checked before every step of a batch). The token is
+     the document (capture epoch and URL, which carries a hosted checkout's session: the
+     transaction) **and the merchant and amount the page shows**. So once approved, a change
+     of the page, of its amount or of its merchant on the same document withholds the payment
+     ("not the one the owner approved"): nothing is paid, and the model has to ask again,
+     which builds a new card from the page as it is now.
+   - The card's facts carry the token they were read for (`CheckoutFacts::binding`), set only
+     if the page held still while they were read (same document, URL and claims before and
+     after the screenshot). The loop marks the card `checkout.bound` only when that token is
+     the one the call runs with and the domain and amount are known. Then the facts and the
+     screenshot the owner approves are exactly what the tool re-checks.
+   - **Not bound, no phone.** A money ask that is not a browser checkout (a payment CLI, a
+     payment app action), a checkout below the Full level (no payment token), a page without a
+     document identity, without a readable amount, or one that changed while it was read is
+     never offered on the phone; it is decided in the app as before.
 7. **Audit.** Every mint, unlock failure, lock-out, approval and denial from the phone is an
    audit row (`phone_approval.*`) with the `call_id`, never the nonce or the PIN.
 8. **What stays as it is.** The owner key, its owner-route table and the paired-device rules
    are unchanged; the new owner routes are added to the table. Ordinary peers are refused the
-   whole `/v1/phone-approval` tree; an administrator desktop may read and change the settings
-   but is refused minting a link and the page (`admin_desktop_never`). Low-risk Telegram
+   whole `/v1/phone-approval` tree; an administrator desktop may read the settings and turn
+   phone approval off, but is refused setting or changing the PIN or the address, minting a
+   link and the page (`admin_desktop_never`, and the settings handler itself). Low-risk Telegram
    buttons, the desktop card and the 10-minute Telegram card TTL do not change.
 
 ## Residual risks
@@ -122,8 +156,12 @@ approve a payment.**
 - **The tunnel.** The tunnel provider sees the nonce in the path and the PIN in the POST
   body unless the tunnel is end-to-end TLS to a host the owner controls. The nonce alone is
   useless; the PIN is the owner's to protect. Use an https tunnel.
-- **Lying pages.** A checkout page can show a different amount than it charges. That is true on
-  the desktop card too; the domain is the reliable fact.
+- **Lying pages.** A checkout page can show a different amount than it charges, and page script
+  can keep showing the approved amount while it charges another: the binding is to what the
+  page shows, as the browser reads it, not to the payment processor's record (the daemon has
+  none). That is true on the desktop card too; the domain is the reliable fact.
+- **The last moment.** The page is re-checked right before each action, not atomically with
+  it: a page that changes in the milliseconds between the check and the click is not caught.
 - **Code inside the daemon with the owner key** (an unrestricted shell on the same OS account)
   can approve anything already; this ADR does not change that standing.
 

@@ -126,7 +126,9 @@ the chat never has a button: **the chat alone can never approve money**, not eve
 from your own paired account. If you are away from the desktop, you can still
 decide on your phone, with a second factor that never goes through Telegram.
 
-Turn it on in **Settings > Notifications > Approve payments from your phone**:
+Turn it on in **Settings > Notifications > Approve payments from your phone**, in the
+app on the computer the daemon runs on (a paired desktop, even the host's administrator
+desktop, can turn phone approval off but never choose the PIN or the address):
 
 1. Choose a **PIN** of 6 to 12 digits (not your phone's unlock code). The daemon
    keeps only a hash of it.
@@ -136,7 +138,10 @@ Turn it on in **Settings > Notifications > Approve payments from your phone**:
    answers requests whose `Host` is a local name: set the tunnel to send
    `Host: 127.0.0.1` (for Cloudflare Tunnel, `httpHostHeader: 127.0.0.1`).
 
-From then on, a payment card in the chat carries a link instead of a button:
+From then on, a payment card in the chat carries a link instead of a button, when the
+payment is a checkout in the bot's browser (a bot at the Full level) whose amount the
+bot could read. Other payments (a payment program, an app, a page that changed while it
+was read) are decided in the desktop app only:
 
 - The link works **once**, for **10 minutes**, and only for that one payment. A new
   card for the same payment replaces the old link.
@@ -146,8 +151,12 @@ From then on, a payment card in the chat carries a link instead of a button:
   buttons. Approving allows this one payment; it is never a standing permission.
 - Merchant, amount and the screenshot are what the checkout page itself shows, and a
   page can lie. The **site** is the address the bot's browser is on: check it.
+- Your approval holds only for the checkout you saw. Right before it pays, the bot
+  checks the page again; if the page, its amount or its merchant changed, nothing is
+  paid and you are asked again with a new card.
 - Three wrong PINs burn a link. Five wrong PINs within 15 minutes lock phone
-  approval for 15 minutes (the settings show until when).
+  approval for 15 minutes (the settings show until when), across all links, even
+  when they are tried at the same time.
 - A link stops working when it is used, when it expires, when you decide in the
   app, and when you change the PIN or turn phone approval off.
 - **Check the address before you type the PIN.** Someone who controls the chat could

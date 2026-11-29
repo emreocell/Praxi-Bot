@@ -77,7 +77,9 @@ Nasıl güvende tutulur:
 **para tek başına sohbetten asla onaylanamaz**, kendi eşleştirdiğin hesaptan bile. Masaüstünden uzaktaysan
 yine de telefonundan karar verebilirsin; bunun için Telegram'dan hiç geçmeyen ikinci bir doğrulama gerekir.
 
-Bunu **Ayarlar > Bildirimler > Ödemeleri telefondan onayla** bölümünden aç:
+Bunu daemon'un çalıştığı bilgisayardaki uygulamada **Ayarlar > Bildirimler > Ödemeleri telefondan onayla**
+bölümünden aç (eşleştirilmiş bir masaüstü, sunucunun yönetici masaüstü bile, telefondan onayı kapatabilir ama
+PIN'i ya da adresi asla seçemez):
 
 1. 6 ile 12 rakamlık bir **PIN** seç (telefonunun kilit kodu olmasın). Daemon yalnızca özetini saklar.
 2. Bu bilgisayardaki daemon'a giden bir **tünelin herkese açık https adresini** gir;
@@ -85,7 +87,9 @@ Bunu **Ayarlar > Bildirimler > Ödemeleri telefondan onayla** bölümünden aç:
    yalnızca `127.0.0.1` üzerinde dinler ve yalnızca `Host` değeri yerel bir ad olan isteklere yanıt verir:
    tüneli `Host: 127.0.0.1` gönderecek şekilde ayarla (Cloudflare Tunnel için `httpHostHeader: 127.0.0.1`).
 
-Bundan sonra sohbetteki ödeme kartında düğme yerine bir bağlantı olur:
+Bundan sonra, ödeme botun tarayıcısındaki bir ödeme sayfasıysa (Tam seviyedeki bir bot) ve bot tutarı
+okuyabildiyse, sohbetteki ödeme kartında düğme yerine bir bağlantı olur. Diğer ödemeler (bir ödeme programı,
+bir uygulama, okunurken değişen bir sayfa) yalnızca masaüstü uygulamasında onaylanır:
 
 - Bağlantı **bir kez**, **10 dakika** boyunca ve yalnızca o ödeme için çalışır. Aynı ödeme için yeni bir kart
   eski bağlantının yerini alır.
@@ -94,8 +98,11 @@ Bundan sonra sohbetteki ödeme kartında düğme yerine bir bağlantı olur:
   gösterir. Onay yalnızca bu tek ödemeye izin verir; asla kalıcı bir izin değildir.
 - Satıcı, tutar ve ekran görüntüsü ödeme sayfasının kendi gösterdiğidir ve bir sayfa yalan söyleyebilir.
   **Site** ise botun tarayıcısının açık olduğu adrestir: onu kontrol et.
+- Onayın yalnızca gördüğün ödeme sayfası için geçerlidir. Bot ödemeden hemen önce sayfayı yeniden kontrol eder;
+  sayfa, tutar ya da satıcı değiştiyse hiçbir şey ödenmez ve yeni bir kartla sana yeniden sorulur.
 - Üç yanlış PIN bir bağlantıyı yakar. 15 dakika içinde beş yanlış PIN, telefondan onayı 15 dakika kilitler
-  (ayarlar ne zamana kadar olduğunu gösterir).
+  (ayarlar ne zamana kadar olduğunu gösterir); bu sınır tüm bağlantılar için ortaktır ve PIN'ler aynı anda
+  denense bile aşılamaz.
 - Bağlantı kullanıldığında, süresi dolduğunda, uygulamada karar verdiğinde, PIN'i değiştirdiğinde ya da
   telefondan onayı kapattığında çalışmaz olur.
 - **PIN'i yazmadan önce adresi kontrol et.** Sohbeti ele geçiren biri benzer görünen bir sayfaya bağlantı
