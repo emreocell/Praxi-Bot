@@ -44,13 +44,17 @@ run_timed() {
   local rc=0
   command -v timeout >/dev/null 2>&1 || fail "timeout command is required for test-packaging.sh"
   (
-    local cur_u cur_cnt target_u
+    local cur_u cur_cnt target_u nproc_headroom=128
     cur_u="$(ulimit -u 2>/dev/null || echo unlimited)"
-    cur_cnt="$({ ps -u "${REAL_UID}" --no-headers 2>/dev/null || true; } | wc -l)"
+    cur_cnt="$(ps -U "${REAL_UID}" -o pid= 2>/dev/null | awk '{print $1}' | sort -u | wc -l)"
     cur_cnt="${cur_cnt//[^0-9]/}"
-    target_u=$(( ${cur_cnt:-0} + 128 ))
+    target_u=$(( ${cur_cnt:-0} + nproc_headroom ))
     if [[ "${cur_u}" == "unlimited" ]] || { [[ "${cur_u}" =~ ^[0-9]+$ ]] && (( cur_u > target_u )); }; then
-      ulimit -u "${target_u}" 2>/dev/null || true
+      if ! ulimit -u "${target_u}" 2>/dev/null; then
+        echo "SKIP: could not apply ulimit -u ${target_u} (max=${cur_u}, processes≈${cur_cnt}); relying on shim guards" >&2
+      fi
+    else
+      echo "SKIP: ulimit -u guard not applied (max=${cur_u}, processes≈${cur_cnt}, target=${target_u}); relying on shim guards" >&2
     fi
     exec timeout -k 5s 30s "$@"
   ) || rc=$?
