@@ -57,12 +57,15 @@ fn use_service_home() {
 }
 
 /// `bot cli status` keeps the caller's cwd (so NVM installs under home stay visible), but
-/// falls back to `$HOME` when the cwd was removed or is unreadable (`sudo -u` from a locked-down dir).
+/// falls back to `$HOME` when the cwd was removed, is unreadable, or cannot be canonicalized
+/// (`sudo -u` from a locked-down dir).
 fn use_service_home_if_cwd_unreadable() {
-    if std::env::current_dir().is_ok() {
-        return;
+    if std::env::current_dir()
+        .and_then(|cwd| std::fs::canonicalize(cwd).map(|_| ()))
+        .is_err()
+    {
+        use_service_home();
     }
-    use_service_home();
 }
 
 /// What to say when this command runs as someone other than the service user.
