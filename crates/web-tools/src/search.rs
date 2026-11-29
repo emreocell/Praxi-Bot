@@ -23,6 +23,7 @@ use tokio::time::Instant;
 use url::Url;
 
 use crate::error::WebError;
+use crate::firecrawl_cost::{Metered, is_cloud_host, price_per_credit, search_credits};
 use crate::http::{Fetched, GetOptions, HTML_TYPES, HttpConfig, HttpFetcher, JSON_TYPES};
 use crate::policy::{TrustedHostPolicy, UrlPolicy};
 
@@ -96,6 +97,9 @@ pub struct SearchQuery {
     pub limit: usize,
     /// Preferred result language (BCP 47 such as `en` or `tr`), if any.
     pub language: Option<String>,
+    /// The run's meter for paid backends (Firecrawl Cloud). `None` outside a bot run:
+    /// a paid backend then refuses, since nothing would count the call.
+    pub meter: Option<Arc<dyn tool_registry::PaidCallMeter>>,
 }
 
 impl SearchQuery {
@@ -106,6 +110,7 @@ impl SearchQuery {
             query: query.into(),
             limit: 10,
             language: None,
+            meter: None,
         }
     }
 
@@ -595,12 +600,19 @@ pub struct FirecrawlBackend {
     fetcher: HttpFetcher,
     secrets: Option<Arc<dyn SecretStore>>,
     key: Option<SecretRef>,
+    /// The endpoint is Firecrawl's hosted (paid) service.
+    cloud: bool,
+    /// Price of one credit in USD (0 = free).
+    credit_usd: f64,
 }
 
 #[derive(Deserialize)]
 struct FirecrawlResponse {
     success: bool,
     data: Option<FirecrawlData>,
+    /// Credits the service billed for this search.
+    #[serde(default, rename = "creditsUsed")]
+    credits_used: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -626,14 +638,6 @@ impl SearchBackend for FirecrawlBackend {
     }
 
     async fn search(&self, query: &SearchQuery) -> Result<Vec<SearchResult>, WebError> {
-        if self.endpoint.host_str().is_some_and(|host| {
-            host.trim_end_matches('.')
-                .eq_ignore_ascii_case("api.firecrawl.dev")
-        }) {
-            return Err(WebError::Search(
-                "Firecrawl Cloud is unavailable until usage accounting is enabled".into(),
-            ));
-        }
         let (q, limit) = query.validated()?;
         let payload = serde_json::to_vec(&serde_json::json!({"query": q, "limit": limit}))
             .map_err(|_| WebError::Search("firecrawl: invalid request".into()))?;
@@ -653,17 +657,37 @@ impl SearchBackend for FirecrawlBackend {
             opts.headers
                 .push(("Authorization".into(), format!("Bearer {}", token.expose())));
         }
-        let page = self
+        let metered = Metered::begin(
+            query.meter.as_ref(),
+            self.cloud,
+            self.credit_usd,
+            "search",
+            search_credits(limit),
+        )
+        .map_err(WebError::Search)?;
+        let page = match self
             .fetcher
             .post_json(self.endpoint.as_str(), &payload, &opts)
             .await
-            .map_err(|e| match e {
-                WebError::Status(401 | 403) => {
-                    WebError::Search("firecrawl rejected the API key".into())
+        {
+            Ok(page) => page,
+            Err(e) => {
+                // An error status means the service refused before doing work; a
+                // timeout or transport failure may still have been billed.
+                if matches!(e, WebError::Status(_)) {
+                    metered.release();
                 }
-                WebError::Status(429) => WebError::Search("firecrawl rate limit reached".into()),
-                other => other,
-            })?;
+                return Err(match e {
+                    WebError::Status(401 | 403) => {
+                        WebError::Search("firecrawl rejected the API key".into())
+                    }
+                    WebError::Status(429) => {
+                        WebError::Search("firecrawl rate limit reached".into())
+                    }
+                    other => other,
+                });
+            }
+        };
         if page.truncated {
             return Err(WebError::Search("firecrawl response too large".into()));
         }
@@ -672,6 +696,7 @@ impl SearchBackend for FirecrawlBackend {
         if !parsed.success {
             return Err(WebError::Search("firecrawl search failed".into()));
         }
+        metered.settle(parsed.credits_used);
         let hits = parsed
             .data
             .map(|d| d.web)
@@ -1342,6 +1367,9 @@ pub struct SearchConfig {
     pub firecrawl_key: Option<SecretRef>,
     /// Firecrawl extraction settings.
     pub firecrawl_scrape: FirecrawlScrapeConfig,
+    /// Owner-set price of one Firecrawl credit in USD, used to count its calls against the
+    /// spending limits. Absent: the public price for the hosted service, free for self-hosted.
+    pub firecrawl_credit_usd: Option<f64>,
     /// Enable the `DuckDuckGo` HTML fallback (default `true`).
     pub duckduckgo: bool,
     /// Override of the `DuckDuckGo` endpoint (tests).
@@ -1374,6 +1402,7 @@ impl Default for SearchConfig {
             firecrawl_url: None,
             firecrawl_key: None,
             firecrawl_scrape: FirecrawlScrapeConfig::default(),
+            firecrawl_credit_usd: None,
             duckduckgo: true,
             duckduckgo_endpoint: None,
             duckduckgo_lite: true,
@@ -1502,6 +1531,7 @@ impl SearchConfig {
             if !base.path().ends_with('/') {
                 base.set_path(&format!("{}/", base.path()));
             }
+            let cloud = is_cloud_host(Some(&host));
             let endpoint = base
                 .join("v2/search")
                 .map_err(|_| WebError::Config("invalid firecrawl URL".into()))?;
@@ -1530,6 +1560,8 @@ impl SearchConfig {
                     fetcher,
                     secrets: secrets.clone(),
                     key: self.firecrawl_key.clone(),
+                    cloud,
+                    credit_usd: price_per_credit(self.firecrawl_credit_usd, cloud),
                 }),
             );
         }

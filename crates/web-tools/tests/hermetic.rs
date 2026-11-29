@@ -2069,25 +2069,234 @@ async fn firecrawl_rejects_echoed_source_as_final_url_and_resolved_loopback() {
 }
 
 #[tokio::test]
-async fn firecrawl_cloud_is_blocked_until_its_usage_is_accounted() {
+async fn firecrawl_cloud_is_refused_without_a_meter_and_follows_the_meters_refusal() {
     let store = Arc::new(MemoryStore::default());
     store.set("firecrawl", "test-key").unwrap();
     let mut c = cfg(DefaultUrlPolicy::default());
     c.secrets = Some(store);
     c.search.firecrawl_key = Some(SecretRef::new("firecrawl").unwrap());
     c.search.firecrawl_scrape.enabled = true;
+    c.search.cooldown = std::time::Duration::ZERO;
     let reg = ToolRegistry::new();
     web_tools::register(&reg, c).unwrap();
-    for (name, input) in [
+    let calls = [
         (
             "web_search",
             json!({"query": "hello", "backend": "firecrawl"}),
         ),
         ("web_extract", json!({"url": "https://203.0.113.1/"})),
-    ] {
+    ];
+    // No bot run (no meter): nothing would count the spend, so nothing is called.
+    for (name, input) in calls.clone() {
         let err = call(&reg, name, input).await.unwrap_err();
-        assert!(err.contains("usage accounting"), "{err}");
+        assert!(err.contains("count against the spending limits"), "{err}");
     }
+    // A bot at its limit: the meter's own message reaches the bot, before any request.
+    let meter = Arc::new(FakeMeter::refusing("[bot_limit_reached] over the limit"));
+    let ctx = metered_ctx(&meter);
+    for (name, input) in calls {
+        let err = call_ctx(&reg, name, input, &ctx).await.unwrap_err();
+        assert!(err.contains("bot_limit_reached"), "{err}");
+    }
+    let seen = meter.calls.lock().unwrap().clone();
+    assert_eq!(
+        seen.iter().map(|c| c.operation).collect::<Vec<_>>(),
+        ["search", "scrape"]
+    );
+    // Hosted price list: 2 credits for 10 results, 2 reserved for a scrape, $0.005 each.
+    assert!((seen[0].estimate_usd - 0.01).abs() < 1e-12, "{seen:?}");
+    assert!((seen[1].estimate_usd - 0.01).abs() < 1e-12, "{seen:?}");
+}
+
+#[derive(Debug, Default)]
+struct FakeMeter {
+    refuse: Option<String>,
+    calls: std::sync::Mutex<Vec<tool_registry::PaidCall>>,
+    ends: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl FakeMeter {
+    fn refusing(why: &str) -> Self {
+        Self {
+            refuse: Some(why.into()),
+            ..Self::default()
+        }
+    }
+}
+
+struct FakeTicket {
+    ends: Arc<std::sync::Mutex<Vec<String>>>,
+    answered: bool,
+}
+
+impl tool_registry::PaidCallMeter for FakeMeter {
+    fn begin(
+        &self,
+        call: &tool_registry::PaidCall,
+    ) -> Result<Box<dyn tool_registry::PaidCallTicket>, String> {
+        self.calls.lock().unwrap().push(call.clone());
+        match &self.refuse {
+            Some(why) => Err(why.clone()),
+            None => Ok(Box::new(FakeTicket {
+                ends: Arc::clone(&self.ends),
+                answered: false,
+            })),
+        }
+    }
+}
+
+impl tool_registry::PaidCallTicket for FakeTicket {
+    fn settle(&mut self, usd: f64, credits: Option<u64>) {
+        self.answered = true;
+        self.ends
+            .lock()
+            .unwrap()
+            .push(format!("settle {usd:.4} {credits:?}"));
+    }
+    fn release(&mut self) {
+        self.answered = true;
+        self.ends.lock().unwrap().push("release".into());
+    }
+}
+
+impl Drop for FakeTicket {
+    fn drop(&mut self) {
+        if !self.answered {
+            self.ends.lock().unwrap().push("dropped".into());
+        }
+    }
+}
+
+fn metered_self_hosted(server: &MockServer, price: Option<f64>) -> ToolRegistry {
+    let mut c = cfg(DefaultUrlPolicy::default());
+    c.search.firecrawl_url = Some(server.uri());
+    c.search.firecrawl_scrape.enabled = true;
+    c.search.firecrawl_scrape.allow_self_hosted = true;
+    c.search.firecrawl_credit_usd = price;
+    c.search.cooldown = std::time::Duration::ZERO;
+    let reg = ToolRegistry::new();
+    web_tools::register(&reg, c).unwrap();
+    reg
+}
+
+fn metered_ctx(meter: &Arc<FakeMeter>) -> ToolContext {
+    ToolContext {
+        paid_calls: Some(meter.clone()),
+        ..ToolContext::default()
+    }
+}
+
+#[tokio::test]
+async fn firecrawl_search_settles_with_reported_credits_and_releases_on_http_errors() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v2/search"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "success": true, "creditsUsed": 2,
+            "data": {"web": [{"title": "T", "url": "https://203.0.113.5/a", "description": "d"}]}
+        })))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v2/search"))
+        .respond_with(ResponseTemplate::new(402))
+        .mount(&server)
+        .await;
+    let reg = metered_self_hosted(&server, Some(0.01));
+    let meter = Arc::new(FakeMeter::default());
+    let ctx = metered_ctx(&meter);
+    let input = json!({"query": "hello", "backend": "firecrawl", "limit": 25});
+    call_ctx(&reg, "web_search", input.clone(), &ctx)
+        .await
+        .unwrap();
+    call_ctx(&reg, "web_search", input, &ctx).await.unwrap_err();
+    let seen = meter.calls.lock().unwrap().clone();
+    // 25 results = 3 started groups of 10 = 6 credits reserved, at the owner's price.
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[0].estimate_credits, 6);
+    assert!((seen[0].estimate_usd - 0.06).abs() < 1e-12);
+    // The service said 2 credits were used; the refused call was not billed.
+    assert_eq!(
+        *meter.ends.lock().unwrap(),
+        ["settle 0.0200 Some(2)", "release"]
+    );
+}
+
+#[tokio::test]
+async fn firecrawl_scrape_keeps_its_estimate_when_no_credits_are_reported() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v2/scrape"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "success": true, "data": {"markdown": "page text", "metadata": {"url": "https://203.0.113.1/"}}
+        })))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v2/scrape"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"success": false})))
+        .mount(&server)
+        .await;
+    let reg = metered_self_hosted(&server, Some(0.005));
+    let meter = Arc::new(FakeMeter::default());
+    let ctx = metered_ctx(&meter);
+    let input = json!({"url": "https://203.0.113.1/"});
+    call_ctx(&reg, "web_extract", input.clone(), &ctx)
+        .await
+        .unwrap();
+    call_ctx(&reg, "web_extract", input, &ctx)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        *meter.ends.lock().unwrap(),
+        ["settle 0.0100 None", "release"]
+    );
+}
+
+#[tokio::test]
+async fn self_hosted_firecrawl_is_free_by_default_but_still_recorded() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v2/search"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"success": true, "data": {"web": [{"title": "T", "url": "https://203.0.113.5/a", "description": "d"}]}})),
+        )
+        .mount(&server)
+        .await;
+    let reg = metered_self_hosted(&server, None);
+    let meter = Arc::new(FakeMeter::default());
+    let input = json!({"query": "hello", "backend": "firecrawl"});
+    call_ctx(&reg, "web_search", input.clone(), &metered_ctx(&meter))
+        .await
+        .unwrap();
+    // Without a meter (no bot run) a free self-hosted call still works.
+    call(&reg, "web_search", input).await.unwrap();
+    let seen = meter.calls.lock().unwrap().clone();
+    assert_eq!(seen.len(), 1);
+    assert!(seen[0].estimate_usd.abs() < f64::EPSILON);
+}
+
+#[tokio::test]
+async fn a_call_that_ends_without_an_answer_keeps_its_estimate() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v2/search"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("not json"))
+        .mount(&server)
+        .await;
+    let reg = metered_self_hosted(&server, Some(0.005));
+    let meter = Arc::new(FakeMeter::default());
+    call_ctx(
+        &reg,
+        "web_search",
+        json!({"query": "hello", "backend": "firecrawl"}),
+        &metered_ctx(&meter),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(*meter.ends.lock().unwrap(), ["dropped"]);
 }
 
 #[tokio::test]

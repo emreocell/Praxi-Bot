@@ -13754,6 +13754,18 @@ export interface components {
             duckduckgo_lite: boolean;
             /** @description Whether self-hosted extraction has been explicitly enabled. */
             firecrawl_allow_self_hosted_scrape: boolean;
+            /**
+             * Format: double
+             * @description The price per credit in effect, USD: the owner's value, else Firecrawl's public price
+             *     for the hosted service and `0` for a self-hosted server. Paid calls are reserved at
+             *     this price and count against the bot and monthly spending limits.
+             */
+            firecrawl_credit_price_effective_usd?: number;
+            /**
+             * Format: double
+             * @description Owner-set price of one Firecrawl credit in USD (`null`: not set, the default applies).
+             */
+            firecrawl_credit_price_usd?: number | null;
             /** @description Whether a Firecrawl key is stored. */
             firecrawl_key_set: boolean;
             /** @description Whether Firecrawl is selected for extraction. */
@@ -13790,6 +13802,8 @@ export interface components {
             brave_key?: string | null;
             /** @description Remove the stored Brave Search API key. */
             clear_brave_key?: boolean | null;
+            /** @description Forget the owner-set credit price and use the default again. */
+            clear_firecrawl_credit_price?: boolean | null;
             /** @description Remove the stored Firecrawl key. */
             clear_firecrawl_key?: boolean | null;
             /** @description Remove the stored Tavily Search API key. */
@@ -13800,6 +13814,11 @@ export interface components {
             duckduckgo_lite?: boolean | null;
             /** @description Allow extraction through the self-hosted server. */
             firecrawl_allow_self_hosted_scrape?: boolean | null;
+            /**
+             * Format: double
+             * @description Price of one Firecrawl credit in USD (`0..=1`).
+             */
+            firecrawl_credit_price_usd?: number | null;
             /** @description Firecrawl API key, write-only. */
             firecrawl_key?: string | null;
             /** @description Select Firecrawl for extraction. */

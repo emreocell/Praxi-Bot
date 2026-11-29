@@ -11,7 +11,7 @@ use utoipa::ToSchema;
 
 /// Current web search configuration (`GET /v1/web/search`): non-secret fields
 /// only.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct WebSearchConfigDto {
     /// Priority order of backend ids (`searxng`, `brave`, `tavily`,
@@ -34,6 +34,14 @@ pub struct WebSearchConfigDto {
     pub firecrawl_scrape: bool,
     /// Whether self-hosted extraction has been explicitly enabled.
     pub firecrawl_allow_self_hosted_scrape: bool,
+    /// Owner-set price of one Firecrawl credit in USD (`null`: not set, the default applies).
+    #[serde(default)]
+    pub firecrawl_credit_price_usd: Option<f64>,
+    /// The price per credit in effect, USD: the owner's value, else Firecrawl's public price
+    /// for the hosted service and `0` for a self-hosted server. Paid calls are reserved at
+    /// this price and count against the bot and monthly spending limits.
+    #[serde(default)]
+    pub firecrawl_credit_price_effective_usd: f64,
     /// Whether the `DuckDuckGo` HTML fallback is enabled.
     pub duckduckgo: bool,
     /// Whether the `DuckDuckGo` Lite fallback is enabled.
@@ -90,6 +98,12 @@ pub struct WebSearchConfigInput {
     /// Allow extraction through the self-hosted server.
     #[serde(default)]
     pub firecrawl_allow_self_hosted_scrape: Option<bool>,
+    /// Price of one Firecrawl credit in USD (`0..=1`).
+    #[serde(default)]
+    pub firecrawl_credit_price_usd: Option<f64>,
+    /// Forget the owner-set credit price and use the default again.
+    #[serde(default)]
+    pub clear_firecrawl_credit_price: Option<bool>,
     /// Enable or disable the `DuckDuckGo` HTML fallback.
     #[serde(default)]
     pub duckduckgo: Option<bool>,
@@ -123,6 +137,14 @@ impl std::fmt::Debug for WebSearchConfigInput {
             .field(
                 "firecrawl_allow_self_hosted_scrape",
                 &self.firecrawl_allow_self_hosted_scrape,
+            )
+            .field(
+                "firecrawl_credit_price_usd",
+                &self.firecrawl_credit_price_usd,
+            )
+            .field(
+                "clear_firecrawl_credit_price",
+                &self.clear_firecrawl_credit_price,
             )
             .field("duckduckgo", &self.duckduckgo)
             .field("duckduckgo_lite", &self.duckduckgo_lite)

@@ -92,11 +92,26 @@ Praxi, istenen ve son adresi URL politikası ve botun site kurallarıyla kontrol
 eder; son adres yoksa veya engelliyse içeriği atar. Yönlendirmeleri Firecrawl
 izlediği için ara adresler kontrol edilemez.
 
+**Maliyet ve limitler.** Firecrawl Bulut kredi karşılığı ücretlendirir: arama 10
+sonuç için 2 kredi, sayfa okuma 1 kredi tutar (Praxi, PDF ek ücreti ihtimaline karşı
+sayfa için 2 kredi ayırır). Praxi her çağrıyı model çağrılarıyla aynı limitlere
+sayar. Her çağrıdan önce **Kredi başına fiyat** üzerinden (varsayılan 0,005 $, en
+yüksek herkese açık tarife) temkinli bir tahmin ayırır; bot ya da aylık limit
+aşılacaksa çağrıyı açık bir mesajla reddeder. Yardımcı bot, model çağrılarında
+olduğu gibi isteyen botun hesabına yazılır. Çağrıdan sonra Firecrawl'ın bildirdiği
+`creditsUsed` değerini işler; bildirmezse tahmin kalır. Firecrawl'ın reddettiği
+çağrı (hata kodu ya da okunamayan sayfa) ücretlendirilmez. Çağrılar Kullanım
+sayfasında `firecrawl/search` ve `firecrawl/scrape` olarak görünür. Firecrawl
+Bulut yalnızca bir bot çalışırken kullanılır; bu yüzden **Bu sağlayıcıyı dene**
+düğmesi onu sınayamaz, bunun yerine bir bota arama yaptır. Kendi sunucun varsayılan
+olarak para harcatmaz: çağrılar kaydedilir ama ücretsizdir; kredi başına fiyat
+girersen limitlere sayılır.
+
 `<data_dir>/web.toml` içindeki `[search]` bölümünde de `firecrawl_key` ile
 gizli bilgi adını, gerekiyorsa `firecrawl_url` ile kendi HTTP(S) sunucunun
 adresini belirtebilirsin. Sayfa okumak için `firecrawl_scrape = true`, kendi
 sunucundaki yönlendirme riskini kabul etmek için ayrıca
-`firecrawl_allow_self_hosted_scrape = true` yaz. Dosyayı değiştirdikten sonra
+`firecrawl_allow_self_hosted_scrape = true` yaz. Kredi başına fiyatı `firecrawl_credit_price_usd` ile değiştirebilirsin. Dosyayı değiştirdikten sonra
 Praxi'yi yeniden başlat. Adreste kullanıcı adı veya parola bulunmamalıdır.
 
 Bozuk bir `web.toml` (bir yazım hatası, geçersiz bir değer) daemonu asla durdurmaz. Bir uyarı

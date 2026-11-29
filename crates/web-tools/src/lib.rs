@@ -20,6 +20,7 @@
 
 pub mod error;
 pub mod extract;
+pub mod firecrawl_cost;
 pub mod http;
 pub mod metadata;
 pub mod policy;

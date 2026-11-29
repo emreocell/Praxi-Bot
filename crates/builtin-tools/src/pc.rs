@@ -307,6 +307,7 @@ impl ToolWrapper for Renamed {
             payment: ctx.payment.clone(),
             control_guard: None,
             lane: ctx.lane.clone(),
+            paid_calls: None,
         };
         self.inner.call(&ctx, input).await
     }

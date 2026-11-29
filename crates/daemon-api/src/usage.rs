@@ -211,13 +211,17 @@ impl Accumulator {
         raw_model: &str,
         purpose: &str,
         tokens: Option<Usage>,
+        // The service price of a paid web call (not derived from tokens).
+        fixed_cost: Option<f64>,
         ts_ms: i64,
     ) {
         let bot_id = run.bot_id.0;
         let model = normalize_model(raw_model, ctx.redact);
-        let cost = tokens.and_then(|u| {
-            (ctx.price_for)(raw_model)
-                .map(|p| p.cost(u.prompt_tokens, u.completion_tokens, u.cached_tokens))
+        let cost = fixed_cost.or_else(|| {
+            tokens.and_then(|u| {
+                (ctx.price_for)(raw_model)
+                    .map(|p| p.cost(u.prompt_tokens, u.completion_tokens, u.cached_tokens))
+            })
         });
         let day = local_day(ts_ms, tz);
         let day_str = day.format("%Y-%m-%d").to_string();
@@ -304,6 +308,9 @@ impl Accumulator {
                     &rec.call.model,
                     rec.call.purpose.as_str(),
                     rec.call.tokens,
+                    (rec.call.purpose == agent_core::CallPurpose::WebService)
+                        .then_some(rec.call.cost_usd)
+                        .flatten(),
                     ts_ms,
                 );
             }
@@ -346,7 +353,17 @@ impl Accumulator {
                 .finished_at_ms
                 .filter(|&t| t > 0)
                 .unwrap_or(fallback_ts);
-            self.record(ctx, tz, run, &bot_label, raw_model, purpose, Some(u), ts_ms);
+            self.record(
+                ctx,
+                tz,
+                run,
+                &bot_label,
+                raw_model,
+                purpose,
+                Some(u),
+                None,
+                ts_ms,
+            );
         }
         Ok(())
     }

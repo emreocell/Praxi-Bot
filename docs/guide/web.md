@@ -78,11 +78,26 @@ requested and reported final addresses against its URL policy and your bot's
 site rules; it discards page content when the final address is missing or blocked.
 Firecrawl follows redirects itself, so intermediate addresses cannot be checked.
 
+**Cost and limits.** Firecrawl Cloud charges credits: a search costs 2 credits
+per 10 results and reading a page 1 credit (Praxi reserves 2 for a page, in case
+of a PDF surcharge). Praxi counts every call against the same limits as model
+calls. Before each call it reserves a conservative estimate at your **Price per
+credit** (default $0.005, the highest public rate) and refuses the call, with a
+clear message, when the bot or the monthly limit would be exceeded. A helper bot
+charges the bot that asked, like its model calls. After the call it books the
+`creditsUsed` Firecrawl reports, or keeps the estimate when it reports none. A
+call Firecrawl refused (an error status, or a page it could not read) is not
+billed. The calls appear on the Usage page as `firecrawl/search` and
+`firecrawl/scrape`. Firecrawl Cloud is only used while a bot runs, so the
+**Try this provider** button cannot test it; ask a bot to search instead. Your own
+server costs no money by default: its calls are recorded but free, unless you
+enter a price per credit.
+
 You can also configure `[search]` in `<data_dir>/web.toml`: set
 `firecrawl_key` to a secret name, `firecrawl_url` to the self-hosted HTTP(S)
 URL if applicable, `firecrawl_scrape = true` to select page reading, and
 `firecrawl_allow_self_hosted_scrape = true` to accept the self-hosted redirect
-risk. Restart after editing the file. The URL must not contain credentials.
+risk. Set `firecrawl_credit_price_usd` to change the price per credit. Restart after editing the file. The URL must not contain credentials.
 
 A broken `web.toml` (a typo, a bad value) never stops the daemon: it logs a
 warning and uses the defaults. Unknown keys count as a typo, so mistakes are

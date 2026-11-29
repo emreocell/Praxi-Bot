@@ -676,6 +676,7 @@ mod tests {
             payment: tool_registry::PaymentApproval::Unchecked,
             control_guard: None,
             lane: None,
+            paid_calls: None,
         };
         let out = t
             .call(

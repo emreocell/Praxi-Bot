@@ -731,7 +731,7 @@ pub fn daemon_protected_sockets(daemon_port: u16) -> Vec<SocketAddr> {
 /// max_bytes = 5242880
 /// max_redirects = 5
 /// ```
-#[derive(Debug, Clone, Default, serde::Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, serde::Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct WebConfigFile {
     #[serde(default)]
@@ -741,7 +741,7 @@ pub struct WebConfigFile {
 }
 
 /// `[search]` of [`WebConfigFile`].
-#[derive(Debug, Clone, Default, serde::Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, serde::Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct WebSearchSection {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -764,6 +764,10 @@ pub struct WebSearchSection {
     /// Explicitly accept redirect risks on a self-hosted Firecrawl server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub firecrawl_allow_self_hosted_scrape: Option<bool>,
+    /// Owner-set price of one Firecrawl credit in USD; counts its calls against the spending
+    /// limits. Absent: the public price for Firecrawl Cloud, free for a self-hosted server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub firecrawl_credit_price_usd: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duckduckgo: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -872,6 +876,13 @@ fn configure_web_credentials(
     }
     cfg.firecrawl_scrape.enabled = s.firecrawl_scrape.unwrap_or(false);
     cfg.firecrawl_scrape.allow_self_hosted = s.firecrawl_allow_self_hosted_scrape.unwrap_or(false);
+    cfg.firecrawl_credit_usd = s.firecrawl_credit_price_usd.filter(|p| {
+        let ok = p.is_finite() && (0.0..=web_tools::firecrawl_cost::MAX_CREDIT_USD).contains(p);
+        if !ok {
+            warnings.push("web.toml: invalid firecrawl_credit_price_usd ignored".into());
+        }
+        ok
+    });
 }
 
 /// Build the [`web_tools::WebToolsConfig`] for `file`. Invalid single values are

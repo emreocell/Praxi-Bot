@@ -153,6 +153,11 @@ impl WebHost {
             firecrawl_key_set: self.secret_present(file.search.firecrawl_key.as_deref()),
             firecrawl_scrape: cfg.search.firecrawl_scrape.enabled,
             firecrawl_allow_self_hosted_scrape: cfg.search.firecrawl_scrape.allow_self_hosted,
+            firecrawl_credit_price_usd: cfg.search.firecrawl_credit_usd,
+            firecrawl_credit_price_effective_usd: web_tools::firecrawl_cost::price_per_credit(
+                cfg.search.firecrawl_credit_usd,
+                cfg.search.firecrawl_url.is_none(),
+            ),
             duckduckgo,
             duckduckgo_lite,
             bing,
@@ -284,6 +289,32 @@ fn validate_provider_url(raw: &str, field: &str) -> Result<Option<String>, WebCo
     Ok(Some(trimmed.to_owned()))
 }
 
+/// Apply the owner's Firecrawl price per credit: a value in range sets it, `clear` forgets it.
+fn update_credit_price(
+    file: &mut WebConfigFile,
+    price: Option<f64>,
+    clear: bool,
+) -> Result<(), WebControlError> {
+    if clear {
+        if price.is_some() {
+            return Err(WebControlError::Invalid(
+                "cannot both set and clear the Firecrawl credit price in the same request".into(),
+            ));
+        }
+        file.search.firecrawl_credit_price_usd = None;
+    }
+    if let Some(p) = price {
+        if !(p.is_finite() && (0.0..=web_tools::firecrawl_cost::MAX_CREDIT_USD).contains(&p)) {
+            return Err(WebControlError::Invalid(format!(
+                "firecrawl_credit_price_usd must be between 0 and {}",
+                web_tools::firecrawl_cost::MAX_CREDIT_USD
+            )));
+        }
+        file.search.firecrawl_credit_price_usd = Some(p);
+    }
+    Ok(())
+}
+
 fn update_firecrawl_url(
     file: &mut WebConfigFile,
     raw: Option<&str>,
@@ -346,6 +377,11 @@ impl WebControl for WebHost {
         if let Some(v) = input.firecrawl_allow_self_hosted_scrape {
             file.search.firecrawl_allow_self_hosted_scrape = Some(v);
         }
+        update_credit_price(
+            &mut file,
+            input.firecrawl_credit_price_usd,
+            input.clear_firecrawl_credit_price == Some(true),
+        )?;
         if let Some(v) = input.duckduckgo {
             file.search.duckduckgo = Some(v);
         }
@@ -713,6 +749,68 @@ mod tests {
         assert!(!changed.firecrawl_allow_self_hosted_scrape);
         assert!(!changed.firecrawl_key_set);
         assert!(!changed.firecrawl_scrape);
+    }
+
+    #[tokio::test]
+    async fn firecrawl_credit_price_is_validated_saved_and_reset() {
+        let dir = tempfile::tempdir().unwrap();
+        let (host, _, _) = host_with_store(dir.path());
+        // Cloud (no server URL): the public price applies until the owner sets one.
+        let start = host.get();
+        assert_eq!(start.firecrawl_credit_price_usd, None);
+        assert!((start.firecrawl_credit_price_effective_usd - 0.005).abs() < 1e-12);
+        for bad in [-0.1, 1.5, f64::NAN] {
+            let err = host
+                .update(WebSearchConfigInput {
+                    firecrawl_credit_price_usd: Some(bad),
+                    ..Default::default()
+                })
+                .await
+                .unwrap_err();
+            assert!(matches!(err, WebControlError::Invalid(_)), "{bad}");
+        }
+        let set = host
+            .update(WebSearchConfigInput {
+                firecrawl_credit_price_usd: Some(0.002),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(set.firecrawl_credit_price_usd, Some(0.002));
+        assert!((set.firecrawl_credit_price_effective_usd - 0.002).abs() < 1e-12);
+        assert!(
+            std::fs::read_to_string(dir.path().join(WEB_FILE))
+                .unwrap()
+                .contains("firecrawl_credit_price_usd = 0.002")
+        );
+        // Setting and clearing at once is a mistake, not a guess.
+        assert!(
+            host.update(WebSearchConfigInput {
+                firecrawl_credit_price_usd: Some(0.003),
+                clear_firecrawl_credit_price: Some(true),
+                ..Default::default()
+            })
+            .await
+            .is_err()
+        );
+        let reset = host
+            .update(WebSearchConfigInput {
+                clear_firecrawl_credit_price: Some(true),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(reset.firecrawl_credit_price_usd, None);
+        assert!((reset.firecrawl_credit_price_effective_usd - 0.005).abs() < 1e-12);
+        // A server of the owner's own is free until a price is set.
+        let own = host
+            .update(WebSearchConfigInput {
+                firecrawl_url: Some("http://localhost:3002".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert!(own.firecrawl_credit_price_effective_usd.abs() < f64::EPSILON);
     }
 
     #[tokio::test]

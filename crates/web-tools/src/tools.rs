@@ -26,6 +26,9 @@ use tool_registry::{
 
 use crate::error::WebError;
 use crate::extract::{ExtractOptions, html_to_markdown};
+use crate::firecrawl_cost::{
+    Metered, is_cloud_host, price_per_credit, reported_credits, scrape_credits,
+};
 use crate::http::{GetOptions, HTML_TYPES, HttpConfig, HttpFetcher, JSON_TYPES, XML_TYPES};
 use crate::metadata::extract_metadata;
 use crate::policy::{DefaultUrlPolicy, TrustedHostPolicy, UrlPolicy};
@@ -112,6 +115,10 @@ struct FirecrawlScrape {
     secrets: Option<Arc<dyn SecretStore>>,
     key: Option<secret_store::SecretRef>,
     allowed: bool,
+    /// The endpoint is Firecrawl's hosted (paid) service.
+    cloud: bool,
+    /// Price of one credit in USD (0 = free).
+    credit_usd: f64,
 }
 
 struct WebTool {
@@ -175,6 +182,7 @@ pub fn tools(cfg: WebToolsConfig) -> Result<Vec<Arc<dyn Tool>>, WebError> {
         };
         let service = HttpFetcher::new(policy, cfg.http.clone())?;
         service.check(endpoint.as_str())?;
+        let cloud = is_cloud_host(Some(&host));
         Some(FirecrawlScrape {
             endpoint,
             fetcher: service,
@@ -183,6 +191,8 @@ pub fn tools(cfg: WebToolsConfig) -> Result<Vec<Arc<dyn Tool>>, WebError> {
             key: cfg.search.firecrawl_key.clone(),
             allowed: cfg.search.firecrawl_url.is_none()
                 || cfg.search.firecrawl_scrape.allow_self_hosted,
+            cloud,
+            credit_usd: price_per_credit(cfg.search.firecrawl_credit_usd, cloud),
         })
     } else {
         None
@@ -521,14 +531,6 @@ impl FirecrawlScrape {
         if !self.allowed {
             return Err(ToolError::Execution("Scraping through a self-hosted Firecrawl server is disabled; the owner must enable it in Settings > Web.".into()));
         }
-        if self.endpoint.host_str().is_some_and(|host| {
-            host.trim_end_matches('.')
-                .eq_ignore_ascii_case("api.firecrawl.dev")
-        }) {
-            return Err(ToolError::Execution(
-                "Firecrawl Cloud is unavailable until usage accounting is enabled".into(),
-            ));
-        }
         let wanted = url::Url::parse(input.url.trim())
             .map_err(|_| ToolError::InvalidInput("invalid URL".into()))?;
         crate::policy::check_resolved_url(self.public.as_ref(), &wanted)
@@ -566,7 +568,15 @@ impl FirecrawlScrape {
             vec![format]
         };
         let request = json!({"url": wanted.as_str(), "formats": formats, "onlyMainContent": !input.full_page.unwrap_or(false)});
-        let page = self
+        let metered = Metered::begin(
+            ctx.paid_calls.as_ref(),
+            self.cloud,
+            self.credit_usd,
+            "scrape",
+            scrape_credits(),
+        )
+        .map_err(ToolError::Execution)?;
+        let page = match self
             .fetcher
             .post_json(
                 self.endpoint.as_str(),
@@ -574,17 +584,31 @@ impl FirecrawlScrape {
                 &options,
             )
             .await
-            .map_err(tool_err)?;
+        {
+            Ok(page) => page,
+            Err(e) => {
+                // An error status means the service refused before doing work; a
+                // timeout or transport failure may still have been billed.
+                if matches!(e, WebError::Status(_)) {
+                    metered.release();
+                }
+                return Err(tool_err(e));
+            }
+        };
         if page.truncated {
             return Err(ToolError::Execution("Firecrawl response too large".into()));
         }
         let reply: Value = serde_json::from_slice(&page.body)
             .map_err(|_| ToolError::Execution("Firecrawl returned invalid JSON".into()))?;
         if reply.get("success").and_then(Value::as_bool) != Some(true) {
+            // Firecrawl does not bill a scrape that returns no document.
+            metered.release();
             return Err(ToolError::Execution(
                 "Firecrawl could not read the page".into(),
             ));
         }
+        // The service did the work: it is billed whatever is done with the content.
+        metered.settle(reported_credits(&reply));
         let data = &reply["data"];
         // Firecrawl versions can report both the requested source and the final URL.
         // Validate every reported address, preferring `url` when both are present.
@@ -669,12 +693,13 @@ impl FirecrawlScrape {
 }
 
 impl WebTool {
-    async fn search(&self, input: Value) -> Result<ToolOutput, ToolError> {
+    async fn search(&self, ctx: &ToolContext, input: Value) -> Result<ToolOutput, ToolError> {
         let i: SearchIn = parse(input)?;
         check_len("query", &i.query, MAX_QUERY_CHARS)?;
         let q = SearchQuery {
             limit: i.limit.unwrap_or(10),
             language: i.language,
+            meter: ctx.paid_calls.clone(),
             ..SearchQuery::new(i.query.clone())
         };
         let out = self
@@ -876,7 +901,7 @@ impl Tool for WebTool {
 
     async fn call(&self, ctx: &ToolContext, input: Value) -> Result<ToolOutput, ToolError> {
         match self.kind {
-            Kind::Search => self.search(input).await,
+            Kind::Search => self.search(ctx, input).await,
             Kind::Extract => self.extract(ctx, input).await,
             Kind::Feed => self.feed(ctx, input).await,
             Kind::Sitemap => self.sitemap(ctx, input).await,

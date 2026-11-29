@@ -1218,6 +1218,8 @@ export class MockApiClient extends ApiClient {
     firecrawl_key_set: false,
     firecrawl_scrape: false,
     firecrawl_allow_self_hosted_scrape: false,
+    firecrawl_credit_price_usd: null,
+    firecrawl_credit_price_effective_usd: 0.005,
     duckduckgo: true,
     duckduckgo_lite: true,
     bing: true,
@@ -3769,6 +3771,8 @@ export class MockApiClient extends ApiClient {
       const firecrawl_key_set = input.clear_firecrawl_key ? false : cur.firecrawl_key_set || Boolean(input.firecrawl_key);
       const firecrawl_scrape = input.firecrawl_scrape ?? cur.firecrawl_scrape;
       const firecrawl_allow_self_hosted_scrape = input.firecrawl_allow_self_hosted_scrape ?? (firecrawl_url === cur.firecrawl_url && cur.firecrawl_allow_self_hosted_scrape);
+      const firecrawl_credit_price_usd = input.clear_firecrawl_credit_price ? null : input.firecrawl_credit_price_usd ?? cur.firecrawl_credit_price_usd ?? null;
+      const firecrawl_credit_price_effective_usd = firecrawl_credit_price_usd ?? (firecrawl_url ? 0 : 0.005);
       const duckduckgo = input.duckduckgo ?? cur.duckduckgo;
       const duckduckgo_lite = input.duckduckgo_lite ?? cur.duckduckgo_lite;
       const bing = input.bing ?? cur.bing;
@@ -3792,6 +3796,8 @@ export class MockApiClient extends ApiClient {
         firecrawl_key_set,
         firecrawl_scrape,
         firecrawl_allow_self_hosted_scrape,
+        firecrawl_credit_price_usd,
+        firecrawl_credit_price_effective_usd,
         duckduckgo,
         duckduckgo_lite,
         bing,

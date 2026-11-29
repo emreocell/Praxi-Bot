@@ -197,6 +197,9 @@ pub struct ToolContext {
     /// as the browser, keeps this run apart from the parent and its siblings.
     /// `None` for a top-level run, which uses the shared state.
     pub lane: Option<String>,
+    /// Meter for paid calls to an outside service (set by the agent loop). `None` outside a
+    /// bot run: a tool whose service costs money must then refuse to call it.
+    pub paid_calls: Option<std::sync::Arc<dyn crate::paid::PaidCallMeter>>,
 }
 
 impl Default for ToolContext {
@@ -215,6 +218,7 @@ impl Default for ToolContext {
             payment: PaymentApproval::Unchecked,
             control_guard: None,
             lane: None,
+            paid_calls: None,
         }
     }
 }
