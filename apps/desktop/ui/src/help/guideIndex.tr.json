@@ -450,6 +450,7 @@
       "Neden Google istemcisini kendin oluşturuyorsun",
       "Kurulum (yaklaşık beş dakika, bir kez)",
       "Önce yalnızca okuma",
+      "Botun e-posta göndermesine ya da etkinlik oluşturmasına izin verme",
       "Praxi bir sunucuda",
       "Neler ters gidebilir",
       "Çıkış ve kaldırma",
@@ -676,6 +677,15 @@
     "summary": "Başka dilde: English · Deutsch."
   },
   {
+    "doc": "tr/missions.md",
+    "title": "Görevler: tek büyük iş, ara onay olmadan",
+    "headings": [
+      "Bir postayı, zamanlayıcıyı veya webhook'u beklemek",
+      "Bu sürümün sınırları"
+    ],
+    "summary": "Uzun süren görevler oturumlar halinde ilerler; bekleme kayıtları yeniden başlatmadan sonra da durur."
+  },
+  {
     "doc": "tr/model-catalog.md",
     "title": "Model seçici bilgileri",
     "headings": [
@@ -889,7 +899,9 @@
   {
     "doc": "tr/triggers.md",
     "title": "Bir şey olduğunda",
-    "headings": [],
+    "headings": [
+      "Akışlar, web sayfaları, takvim etkinlikleri ve Home Assistant"
+    ],
     "summary": "Bot panelinde Otomasyon → Bir şey olduğunda bölümünü açın. Yeni e-posta,"
   },
   {

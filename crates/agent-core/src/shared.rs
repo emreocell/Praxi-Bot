@@ -1191,6 +1191,8 @@ pub(crate) struct Shared {
     /// The mission ledger, set by the daemon. Mission sessions park a CAPTCHA / 2FA
     /// item in it instead of waiting for the owner, and ask the owner once.
     pub mission_store: RwLock<Option<Arc<missions::MissionStore>>>,
+    /// When a child run of a mission session finishes, wakes any matching wait.
+    pub mission_child_wake: RwLock<Option<Arc<dyn missions::ChildWakeSink>>>,
     /// Paired servers a bot may use as ITS computer while it runs here.
     pub server_links: RwLock<Option<Arc<dyn builtin_tools::pc::ServerLinks>>>,
     /// Static desktop backend passed to [`AgentLoop::with_builtin_tools`] (fallback when
@@ -1546,7 +1548,7 @@ pub(crate) fn is_occurrence_kind(kind: &str) -> bool {
         .is_some_and(|rest| rest.split(':').count() == 3)
 }
 
-/// The schedule behind a run kind written by [`kind_for_schedule`] or [`occurrence_kind`].
+/// The schedule behind a run kind written by `kind_for_schedule` or `occurrence_kind`.
 pub fn schedule_id_of(kind: &str) -> Option<TaskId> {
     kind.strip_prefix("turn:schedule:")
         .or_else(|| kind.strip_prefix("turn:external_schedule:"))?

@@ -715,6 +715,7 @@
       "signIn": "Oturum aç",
       "signOut": "Oturumu kapat",
       "signedInToast": "{{name}}: oturum açıldı",
+      "signedOutRemoteRevokeFailed": "{{name}}: burada oturum kapandı, ancak sağlayıcıya iptal bildirilemedi — gerekirse erişimi sağlayıcıdan kaldır",
       "signedOutToast": "{{name}}: oturum kapatıldı",
       "waiting": "Tarayıcıda oturum açılması bekleniyor…"
     },
@@ -1431,7 +1432,11 @@
       "noHooks": "Bu botun henüz imzalı adresi yok. Aşağıdaki “İmzalı adresler”den bir tane oluştur, sonra burada seç.",
       "shouldPlaceholder": "Örneğin: özetle, yalnızca bugün yanıtlamam gerekiyorsa haber ver.",
       "title": {
+        "calendar": "Bir takvim etkinliğinden önce",
+        "feed": "Bir akışta yeni öğe çıktığında",
+        "home_assistant": "Bir ev cihazı değiştiğinde",
         "mail": "Bir e-posta geldiğinde",
+        "page": "Bir web sayfası değiştiğinde",
         "time": "Belirli bir saatte",
         "webhook": "Bir uygulama haber verdiğinde"
       }
@@ -1449,14 +1454,30 @@
     },
     "empty": "Henüz kendiliğinden çalışan bir şey yok. Yukarıya ne zaman ve ne yapacağını yaz; örneğin “Her pazartesi 8:00'de haftamı planla”.",
     "events": {
+      "calendar": {
+        "line": "Bir takvim etkinliği başlamak üzeredir; bot sizi hazırlayabilir.",
+        "title": "Bir takvim etkinliğinden önce"
+      },
+      "feed": {
+        "line": "Bir blog, haber ya da sürüm akışına (RSS veya Atom) yeni öğe eklenir.",
+        "title": "Bir akışta yeni öğe çıktığında"
+      },
       "file": {
         "line": "Bir klasöre dosya eklenince ya da dosya değişince. Sohbette iste (“İndirilenler'e yeni fatura gelince klasörüne taşı”); bot önce klasör iznini sorar.",
         "title": "Bir dosya geldiğinde"
+      },
+      "home_assistant": {
+        "line": "Bir Home Assistant sensörü, anahtarı ya da kilidi durum değiştirir.",
+        "title": "Bir ev cihazı değiştiğinde"
       },
       "intro": "Belirli bir saat yerine bir şey olunca başlasın:",
       "mail": {
         "line": "Bir kişiden, bir alan adından ya da bir konuyla gelen posta. Bot yalnızca başlıkları okur, gövdeyi okumaz.",
         "title": "Bir e-posta geldiğinde"
+      },
+      "page": {
+        "line": "Sayfada seçtiğiniz metin, örneğin bir fiyat ya da durum, değişir.",
+        "title": "Bir web sayfası değiştiğinde"
       },
       "title": "Bir şey olduğunda",
       "webhook": {
@@ -1531,10 +1552,14 @@
     "toggle": "{{name}} açılsın ya da kapansın",
     "what": {
       "anyone": "herkes",
+      "calendar": "Takvim etkinliğinden {{minutes}} dk önce",
+      "feed": "{{host}} adresinde yeni öğe",
       "file": "{{path}} içinde bir dosya değişince",
       "fileShort": "Bir dosya değişince",
+      "home_assistant": "{{entity}} değişir",
       "mail": "E-posta · gönderen: {{from}}",
       "mailShort": "Bir e-posta gelince",
+      "page": "{{host}} sayfasında metin değişir",
       "webhook": "Bir uygulama imzalı adresini çağırınca"
     }
   },
@@ -2062,8 +2087,11 @@
     "triggers": {
       "account": "Posta kutusu",
       "add": "Kural ekle",
+      "anyCalendar": "Varsayılan takvim",
       "approvalHint": "Bu botun izinleri geçerlidir. Onayınız gereken işlemler bekler ve size bildirilir.",
       "attachment": "Eki varsa",
+      "calendar": "Takvim",
+      "calendarHint": "Botu her etkinlik için bir kez, birkaç dakikaya kadar gecikmeyle başlatır. Bunu açtığınızda zaten bu aralığa girmiş etkinlikler ve tüm gün süren etkinlikler botu başlatmaz. Bu botun okuyabildiği bağlı bir takvim gerekir.",
       "chooseAccount": "Posta kutusu seçin",
       "chooseHook": "Webhook seçin",
       "close": "Düzenleyiciyi kapat",
@@ -2076,12 +2104,15 @@
       "duringQuiet": "Sessiz saatlerde",
       "edit": "Kuralı düzenle",
       "end": "Bitiş",
+      "entity": "Varlık",
       "equals": "Adresi şu olan",
       "exampleDraft": "İncelemem için bir yanıt taslağı hazırla.",
       "exampleNotify": "Yalnızca işlem gerekiyorsa bana haber ver.",
       "exampleSummary": "İlgilenmem gerekenleri özetle.",
       "existingHint": "Önceden ayarlanmış. Sessiz saat ve sınır eklemek için açın; kaydedince kapalı başlar.",
+      "feedHint": "Bir RSS ya da Atom adresi. İlk kontrol yalnızca mevcut öğeleri not eder; sonradan çıkan yeni öğeler botu başlığı, bağlantısı ve kısa özetiyle başlatır.",
       "folder": "Klasör / etiket",
+      "haHint": "Home Assistant’ın bağlı olması ve bu bota izin verilmesi gerekir. Yaklaşık dakikada bir kontrol edilir; çok hızlı gidip gelen değişiklikler kaçabilir.",
       "hook": "İmzalı webhook",
       "hookHint": "Aşağıda imzalı bir adres oluşturup buraya bağlayın. Bağlanan çağrılar önceki talimat yerine bu kurala uyar.",
       "limitSummary": "{{hour}} / saat · {{day}} / gün",
@@ -2090,29 +2121,34 @@
       "mail": "Bir e-posta geldiğinde",
       "mailHint": "Yalnızca IMAP posta kutuları. Gövdeyi değil, başlıkları okur. İlk kontrol yeni postaları izlemeyi başlatır.",
       "manageHooks": "İmzalı adresler",
+      "minutesBefore": "Başlamadan kaç dakika önce",
       "name": "Ad",
       "off": "Kapalı",
+      "pageHint": "Sayfa nazikçe, en sık 15 dakikada bir getirilir ve bu bilgisayarın kendi ağından asla getirilmez. İlk kontrol yalnızca o anki metni not eder.",
       "per_day": "Günlük çalıştırma",
       "per_hour": "Saatlik çalıştırma",
       "poll": "Kontrol aralığı (saniye)",
+      "pollMinutes": "Kontrol aralığı (dakika, en az 15)",
       "preview": "Botun alacağı metni göster",
       "previewHint": "Boyutu sınırlanmış, tam talimat ve korumalı olay metni. Çalıştırma başlamaz, araç kullanılmaz.",
       "queueError": "Çok fazla olay bekliyor. Filtreleri daraltıp bu kuralı yeniden açın.",
       "quietHours": "Sessiz saatler",
       "remove": "Kuralı kaldır",
       "runError": "Son çalıştırma tamamlanmadı veya kuyruk dolu. Etkinliği ve filtreleri kontrol edip yeniden açın.",
-      "sample": "Örnek konu veya çağrı metni",
+      "sample": "Örnek konu, çağrı veya olay metni",
       "sampleMatches": "Bu örnek filtrelere uyuyor.",
       "sampleMisses": "Bu örnek filtrelere uymuyor.",
       "save": "Değişiklikleri kaydet",
       "saveOff": "Kaydet · kapalı başlar",
       "schedule": "Zamanlama",
       "scheduleHint": "Örnek: 0 9 * * * Europe/Istanbul (her gün 09.00). En az beş dakika arayla.",
+      "selector": "Sayfada izlenecek bölüm (CSS seçici)",
+      "selectorHint": "Örneğin #price, h1.title ya da .stock. Yalnızca seçtiği bölümün metni karşılaştırılır. Seçici hiçbir şey bulamaz olursa kural, değişiklik bildirmek yerine duraklar.",
       "sender": "Gönderen",
       "senderError": "Gönderen filtresi bir adres ya da alan adı değil; bu yüzden kural kapalı ve hiçbir postayla eşleşmiyor. Tam bir adres (ann@example.com) ya da alan adı (example.com) girip yeniden açın.",
       "senderMatch": "Gönderen kuralı",
       "should": "Bot şunu yapsın",
-      "sourceError": "Posta kutusu kontrolleri art arda başarısız oldu. Bağlantıyı ve izinleri kontrol edip yeniden açın.",
+      "sourceError": "Kaynak kontrolleri art arda başarısız oldu. Bağlantıyı, adresi ve izinleri kontrol edip yeniden açın.",
       "start": "Başlangıç",
       "subject": "Konu şunu içeriyorsa (isteğe bağlı)",
       "test": "Örnekle dene",
@@ -2121,9 +2157,16 @@
       "time": "Belirli bir zamanda",
       "timezone": "Saat dilimi",
       "title": "Bir şey olduğunda",
+      "toState": "Yalnızca şu duruma geçince (isteğe bağlı)",
+      "toStateHint": "Örneğin on, off, home ya da unlocked. Boş bırakırsanız her değişiklik sayılır.",
+      "url": "Web adresi",
       "useQuiet": "Bu bot geceleri sessiz kalsın",
       "webhook": "Bir webhook çağrıldığında",
-      "when": "Ne zaman"
+      "when": "Ne zaman",
+      "when_calendar": "Bir takvim etkinliği başlamak üzereyken",
+      "when_feed": "Bir akışta yeni öğe çıktığında",
+      "when_home_assistant": "Bir Home Assistant cihazı değiştiğinde",
+      "when_page": "Bir web sayfasındaki metin değiştiğinde"
     },
     "untitled": "Yeni sohbet",
     "upcoming": {
@@ -6831,7 +6874,12 @@
       },
       "invalid": {
         "bot": "Bir bot seç.",
+        "checklist": "Kontrol listesini yaz.",
         "cron": "Bir cron ifadesi gir.",
+        "hoursEnd": "Bitiş saatini gir (ör. 22:00; başlangıçla aynı olmasın).",
+        "hoursStart": "Başlangıç saatini gir (ör. 08:00).",
+        "hoursTz": "Etkin saatler için bilinen bir saat dilimi seç.",
+        "maxRuns": "Günlük çalışma sayısı 1 ile 288 arasında olmalı.",
         "name": "Zamanlamaya bir ad ver.",
         "prompt": "Botun ne yapacağını yaz.",
         "text": "Ne zaman çalışacağını yaz."
@@ -6862,7 +6910,7 @@
         "problems": "Sadece bir sorun olursa"
       },
       "payloadKept": "Bu zamanlama bir iş akışı ya da araç çalıştırır; o kısım değişmez.",
-      "payloadKeptStanding": "Bu zamanlama bir kalıcı talimat: sana bir şey gerekmedikçe sessiz kalır. Kontrol listesi, etkin saatler ve günlük sınır burada değişmez.",
+      "payloadKeptStanding": "Bu kalıcı talimatı bir bot, onayından sonra oluşturdu. Kontrol listesini burada değiştiremezsin.",
       "preview": "Önizle",
       "prompt": "İstem",
       "promptHint": "Bottan her seferinde yapması istenen şey.",
@@ -6871,6 +6919,23 @@
         "date": "Çalışacağı günü seçin.",
         "past": "Bu zaman geçti. Daha ileri bir zaman seçin.",
         "time": "09:00 gibi bir saat seçin."
+      },
+      "standing": {
+        "activeHours": "Yalnızca belirli saatlerde",
+        "checklist": "Kontrol listesi",
+        "checklistHint": "Bot her çalışmada bunu kontrol eder. Yalnızca bir şey gerekince haber verir.",
+        "from": "Başlangıç",
+        "hoursHint": "Gece yarısını geçebilir (bitiş hariçtir). Bu pencere dışında zamanlanmış tetiklemeler atlanır. Şimdi çalıştır yine de çalışır.",
+        "hoursZone": "Etkin saat dilimi",
+        "maxRuns": "Günde kaç kez",
+        "maxRunsHint": "Varsayılan 24, en fazla 288 (beş dakikada bir).",
+        "to": "Bitiş"
+      },
+      "taskKind": {
+        "label": "Ne tür bir görev?",
+        "prompt": "Her seferinde bota sor",
+        "standing": "Kalıcı talimat (yalnızca bir şey gerekince haber verir)",
+        "standingHint": "Her çalışma OK (bildirim yok) ya da NEEDS_OWNER (haber alırsın) ile biter."
       },
       "text": "Zamanlama cümlesi",
       "textHint": "Türkçe ya da İngilizce. Saatler {{tz}} diliminde.",
@@ -6944,6 +7009,14 @@
         "seconds_one": "Her saniye"
       },
       "unknown": "Özel zamanlama"
+    },
+    "standing": {
+      "runsToday": "Bugün {{runs}} / {{cap}} çalışma",
+      "verdict": {
+        "needs_owner": "Son: senden bir şey istiyor",
+        "ok": "Son: sorun yok",
+        "unclear": "Son: net yanıt yok"
+      }
     },
     "subtitle": "Botlarının zamanlayıcıyla yaptığı işler: her sabah, her saat ya da bir kez.",
     "title": "Zamanlanmış görevler",
@@ -8048,6 +8121,10 @@
       }
     },
     "mailGuard": {
+      "budget": "Posta kutusu başına günde en fazla e-posta (0 = sınır yok)",
+      "budgetHelp": "Bu sınırı aşan gönderim, sayı düşene kadar reddedilir. Varsayılan 20.",
+      "budgetHint": "Yukarıdaki uyarıların aksine bu sınır engeller. Botlarınızın siz başında değilken arka planda gönderdiği e-postalar ile görevler için geçerlidir. Sohbette sizin istediğiniz bir e-posta bu sınıra takılmaz. Son 24 saat üzerinden sayılır.",
+      "budgetTitle": "Toplu gönderim bütçesi",
       "colBot": "Bot",
       "colNote": "Not",
       "colSubject": "Konu",
@@ -8079,6 +8156,8 @@
       "optOutPlaceholder": "ayse@ornek.com ya da ornek.com",
       "optOutRemove": "{{value}} kaydını kaldır",
       "optOutTitle": "Yazmayacağım kişiler",
+      "reasonHardBounce": "kalıcı olarak geri döndü",
+      "reasonStopReply": "durdurmayı istedi",
       "retry": "Tekrar dene",
       "save": "Kaydet",
       "saved": "Kaydedildi",
@@ -8092,7 +8171,9 @@
       "verifyDomains": "Doğrulama e-postasının bağlantı verebileceği ek siteler",
       "verifyDomainsHint": "Bir sitede kayıt olan bot, doğrulama e-postasından yalnızca o sitenin bağlantılarını alır. Bir site e-postalarını başka bir hizmet üzerinden gönderiyorsa (örneğin bir izleme alan adı), o alan adını buraya satır başına bir tane ekleyin (example.com). Emin değilseniz boş bırakın: bot o zaman size sorar.",
       "verifyDomainsPlaceholder": "posta.ornek.com",
-      "verifyDomainsShort": "Doğrulama bağlantıları başka bir sunucudaysa satır başına bir alan adı."
+      "verifyDomainsShort": "Doğrulama bağlantıları başka bir sunucudaysa satır başına bir alan adı.",
+      "warmup": "Yeni bir posta kutusunun bu sayıya ulaşması için gün (0 = kademeli artış yok)",
+      "warmupHelp": "Hiç gönderim geçmişi olmayan bir posta kutusu günde 5 e-postayla başlar ve bu günler boyunca sınıra çıkar. Daha önce gönderim yapmış bir posta kutusu doğrudan tam sınırla başlar."
     },
     "mode": {
       "moreHint": "Nadiren gerekir. Ayarları bir dahaki açışında yine kapalı gelir.",
@@ -9096,7 +9177,7 @@
       "listLabel": "Kasa öğesine göre kalıcı izinler",
       "open": "Kalıcı izinler",
       "revoke": "İptal et",
-      "revokeAria": "{{name}} için {{origin}} üzerindeki kalıcı izni iptal et",
+      "revokeAria": "{{action}}: {{name}} için {{origin}} üzerindeki kalıcı izin",
       "revoked": "Kalıcı izin iptal edildi",
       "seeGrants": "Kalıcı izinleri gör",
       "since": "{{date}} tarihinden beri",

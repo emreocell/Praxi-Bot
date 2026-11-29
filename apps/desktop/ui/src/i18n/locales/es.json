@@ -715,6 +715,7 @@
       "signIn": "Iniciar sesión",
       "signOut": "Cerrar sesión",
       "signedInToast": "{{name}}: sesión iniciada",
+      "signedOutRemoteRevokeFailed": "{{name}}: signed out here, but the provider could not be told to revoke it — revoke access at the provider if needed",
       "signedOutToast": "{{name}}: sesión cerrada",
       "waiting": "Esperando el inicio de sesión en el navegador…"
     },
@@ -7228,6 +7229,10 @@
       }
     },
     "mailGuard": {
+      "budget": "Máximo de correos por día y buzón (0 = sin límite)",
+      "budgetHelp": "Un envío por encima del límite se rechaza hasta que el recuento baje. Por defecto: 20.",
+      "budgetHint": "A diferencia de los avisos de arriba, este límite bloquea. Se aplica a los correos que tus bots envían en segundo plano sin que los veas y a las misiones. Un correo que pides tú mismo en un chat con tu bot nunca queda frenado por él. Se cuenta sobre 24 horas.",
+      "budgetTitle": "Presupuesto de envíos",
       "colBot": "Bot",
       "colNote": "Nota",
       "colSubject": "Asunto",
@@ -7254,6 +7259,8 @@
       "optOutPlaceholder": "ana@ejemplo.com o ejemplo.com",
       "optOutRemove": "Quitar {{value}}",
       "optOutTitle": "Personas a las que no escribiré",
+      "reasonHardBounce": "rebotó definitivamente",
+      "reasonStopReply": "pidió parar",
       "retry": "Reintentar",
       "save": "Guardar",
       "saved": "Guardado",
@@ -7262,7 +7269,9 @@
       "title": "Envío seguro",
       "verifyDomains": "Sitios adicionales a los que puede enlazar un correo de verificación",
       "verifyDomainsHint": "Un bot que se registra en un sitio solo recibe del correo de verificación los enlaces de ese sitio. Si un sitio envía sus correos a través de otro servicio (por ejemplo un dominio de seguimiento), añada ese dominio aquí, uno por línea (example.com). Déjelo vacío si no está seguro: el bot le preguntará.",
-      "verifyDomainsPlaceholder": "correo.ejemplo.com"
+      "verifyDomainsPlaceholder": "correo.ejemplo.com",
+      "warmup": "Días que tarda un buzón nuevo en llegar a esa cifra (0 = sin aumento gradual)",
+      "warmupHelp": "Un buzón sin historial de envíos empieza con 5 correos al día y sube hasta el límite durante estos días. Un buzón que ya envía desde hace tiempo empieza con el límite completo."
     },
     "mode": {
       "moreHint": "Rara vez necesarios. Se cierran de nuevo la próxima vez que abras los ajustes.",
@@ -8171,7 +8180,7 @@
       "listLabel": "Permisos permanentes por elemento de la bóveda",
       "open": "Permisos permanentes",
       "revoke": "Revocar",
-      "revokeAria": "Revocar el permiso permanente de {{name}} en {{origin}}",
+      "revokeAria": "{{action}}: permiso permanente de {{name}} en {{origin}}",
       "revoked": "Permiso permanente revocado",
       "seeGrants": "Ver permisos permanentes",
       "since": "Desde {{date}}",

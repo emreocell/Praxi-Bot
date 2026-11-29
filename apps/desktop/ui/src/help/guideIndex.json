@@ -456,6 +456,7 @@
       "Why you create a Google client yourself",
       "Set it up (about five minutes, once)",
       "Read-only first",
+      "Letting a bot send mail or create events",
       "Praxi on a server",
       "What can go wrong",
       "Sign out and remove",
@@ -918,7 +919,9 @@
   {
     "doc": "triggers.md",
     "title": "When something happens",
-    "headings": [],
+    "headings": [
+      "Feeds, web pages, calendar events and Home Assistant"
+    ],
     "summary": "Open a bot's panel, choose Automation, then When something happens."
   },
   {
