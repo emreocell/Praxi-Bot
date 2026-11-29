@@ -137,6 +137,16 @@ pub(crate) async fn put_spend_limit(
             "the limit must be between ${MIN_LIMIT_USD} and ${MAX_LIMIT_USD} per month"
         )));
     }
+    // Fail closed, like the engine route: the audit row is written before the limit changes.
+    s.storage()
+        .append_audit(
+            s.user_id(),
+            None,
+            "user",
+            "spend_limit.changed",
+            &serde_json::json!({"from_usd": s.agent().spend_limit(), "to_usd": input.limit_usd}),
+        )
+        .map_err(ApiError::internal)?;
     save_limit(&s.data_dir(), input.limit_usd).map_err(ApiError::internal)?;
     s.agent().set_spend_limit(input.limit_usd);
     Ok(Json(dto(&s)?))

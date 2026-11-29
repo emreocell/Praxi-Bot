@@ -439,28 +439,67 @@ impl MissionStore {
         conn.busy_timeout(Duration::from_secs(5))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
-        let current: u32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        let supported = u32::try_from(MIGRATIONS.len()).unwrap_or(u32::MAX);
-        if current > supported {
-            return Err(MissionError::SchemaTooNew {
-                found: current,
-                supported,
-            });
-        }
-        for (i, (_, sql)) in MIGRATIONS.iter().enumerate().skip(current as usize) {
-            let tx = conn.transaction()?;
-            tx.execute_batch(sql)?;
-            tx.pragma_update(
-                None,
-                "user_version",
-                i64::try_from(i + 1).unwrap_or(i64::MAX),
-            )?;
-            tx.commit()?;
-        }
+        migrate(&mut conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
             retired: Mutex::default(),
         })
+    }
+
+    /// Prepare a staged copy of `missions.db` that came out of a backup or a
+    /// state bundle. Never creates a missing file. Checks integrity, applies
+    /// pending migrations, proves the schema is usable, then pauses every
+    /// mission that was live: a restored mission must not start working on its
+    /// own, because the owner has not yet seen it on this installation. Open
+    /// sessions are closed as interrupted and leases cleared (their runs do not
+    /// exist here). Returns the schema version of the result.
+    ///
+    /// # Errors
+    /// Corruption, a database from a newer build, SQLite failure.
+    pub fn prepare_restored(path: impl AsRef<Path>, now: i64) -> Result<u32> {
+        let mut conn =
+            Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        conn.busy_timeout(Duration::from_secs(5))?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        let integrity: String = conn.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
+        if integrity != "ok" {
+            return Err(MissionError::Invalid(format!(
+                "database integrity check: {integrity}"
+            )));
+        }
+        migrate(&mut conn)?;
+        // user_version alone does not prove that the schema exists.
+        conn.prepare(&format!("SELECT {MISSION_COLS} FROM missions"))?;
+        conn.prepare("SELECT mission_id, key, status FROM mission_items")?;
+        conn.prepare("SELECT id, mission_id, run_id, ended_at_ms, outcome FROM mission_sessions")?;
+        conn.prepare("SELECT id, mission_id, kind, state FROM mission_waits")?;
+        conn.prepare("SELECT id, mission_id, dedupe_key FROM mission_wakes")?;
+        let tx = conn.transaction()?;
+        let live: Vec<String> = {
+            let mut stmt =
+                tx.prepare("SELECT id FROM missions WHERE state IN ('running', 'waiting')")?;
+            stmt.query_map([], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?
+        };
+        for id in &live {
+            transition_in(
+                &tx,
+                id,
+                MissionState::Paused,
+                Some("Restored from a backup. Resume it when you are ready."),
+                now,
+            )?;
+        }
+        tx.execute(
+            "UPDATE mission_sessions SET ended_at_ms = ?1, outcome = 'interrupted'              WHERE ended_at_ms IS NULL",
+            [now],
+        )?;
+        tx.execute(
+            "UPDATE missions SET lease_run_id = NULL WHERE lease_run_id IS NOT NULL",
+            [],
+        )?;
+        tx.commit()?;
+        Ok(conn.query_row("PRAGMA user_version", [], |r| r.get(0))?)
     }
 
     fn conn(&self) -> MutexGuard<'_, Connection> {
@@ -1521,6 +1560,29 @@ fn item_in(tx: &Transaction<'_>, id: &str, key: &str) -> Result<Item> {
     .ok_or_else(|| MissionError::NotFound(format!("item {key:?}")))
 }
 
+/// Apply the pending migrations, each in its own transaction.
+fn migrate(conn: &mut Connection) -> Result<()> {
+    let current: u32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    let supported = u32::try_from(MIGRATIONS.len()).unwrap_or(u32::MAX);
+    if current > supported {
+        return Err(MissionError::SchemaTooNew {
+            found: current,
+            supported,
+        });
+    }
+    for (i, (_, sql)) in MIGRATIONS.iter().enumerate().skip(current as usize) {
+        let tx = conn.transaction()?;
+        tx.execute_batch(sql)?;
+        tx.pragma_update(
+            None,
+            "user_version",
+            i64::try_from(i + 1).unwrap_or(i64::MAX),
+        )?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
 fn transition_in(
     tx: &Transaction<'_>,
     id: &str,
@@ -1654,6 +1716,56 @@ mod tests {
 
     fn store() -> MissionStore {
         MissionStore::open_in_memory().unwrap()
+    }
+
+    #[test]
+    fn prepare_restored_pauses_live_missions_and_clears_leases() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("missions.db");
+        let (running, ended) = {
+            let s = MissionStore::open(&path).unwrap();
+            let running = s.create(&new_mission(&[("a", "A")]), 1).unwrap();
+            s.begin_session(&running.id, 2).unwrap();
+            let waiting = s.create(&new_mission(&[("b", "B")]), 3).unwrap();
+            s.set_state(&waiting.id, MissionState::Waiting, None, 4)
+                .unwrap();
+            let ended = s.create(&new_mission(&[("c", "C")]), 5).unwrap();
+            s.set_state(&ended.id, MissionState::Cancelled, None, 6)
+                .unwrap();
+            (running.id, ended.id)
+        };
+        let version = MissionStore::prepare_restored(&path, 100).unwrap();
+        assert_eq!(version as usize, MIGRATIONS.len());
+        let s = MissionStore::open(&path).unwrap();
+        let all = s.list("u").unwrap();
+        assert_eq!(all.len(), 3);
+        for m in &all {
+            if m.id == ended {
+                assert_eq!(m.state, MissionState::Cancelled);
+            } else {
+                assert_eq!(m.state, MissionState::Paused, "{}", m.id);
+                assert_eq!(m.lease_run_id, None);
+            }
+        }
+        let running = s.get(&running).unwrap().unwrap();
+        assert!(running.state_reason.unwrap().contains("Restored"));
+    }
+
+    #[test]
+    fn prepare_restored_never_creates_and_refuses_a_newer_schema() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("none.db");
+        assert!(MissionStore::prepare_restored(&missing, 1).is_err());
+        assert!(!missing.exists());
+        let path = dir.path().join("missions.db");
+        drop(MissionStore::open(&path).unwrap());
+        let conn = Connection::open(&path).unwrap();
+        conn.pragma_update(None, "user_version", 999).unwrap();
+        drop(conn);
+        assert!(matches!(
+            MissionStore::prepare_restored(&path, 1),
+            Err(MissionError::SchemaTooNew { found: 999, .. })
+        ));
     }
 
     #[test]

@@ -482,7 +482,7 @@ pub(crate) async fn create_bot(
     // with owner deletion's in-use check, just like explicit assignment PUT.
     let dto = tokio::task::spawn_blocking(move || {
         let _skill_guard = s.0.skill_mutations.lock();
-        s.storage().insert_bot(&bot)?;
+        s.storage().insert_bot_audited(&bot, "user")?;
         s.refresh_profile(&bot);
         Ok::<_, ApiError>(bot_dto(bot, 1))
     })
@@ -634,18 +634,20 @@ pub(crate) async fn update_bot(
     } else if let Some(object) = config.as_object_mut() {
         object.remove("knowledge");
     }
-    let outcome = s.storage().patch_bot(bot.id, expected, |_, stored| {
-        if preserve_runtime
-            && config.get("runtime").is_none()
-            && let Some(runtime) = stored.get("runtime")
-        {
-            config
-                .as_object_mut()
-                .ok_or_else(|| "bad_profile:bot config must be an object".to_owned())?
-                .insert("runtime".into(), runtime.clone());
-        }
-        Ok((name, config))
-    })?;
+    let outcome = s
+        .storage()
+        .patch_bot_audited(bot.id, expected, "user", "put", |_, stored| {
+            if preserve_runtime
+                && config.get("runtime").is_none()
+                && let Some(runtime) = stored.get("runtime")
+            {
+                config
+                    .as_object_mut()
+                    .ok_or_else(|| "bad_profile:bot config must be an object".to_owned())?
+                    .insert("runtime".into(), runtime.clone());
+            }
+            Ok((name, config))
+        })?;
     if leaves_native && matches!(outcome, storage::BotPatch::Applied { .. }) {
         s.agent().kill_native_runs(bot.id);
     }
@@ -852,9 +854,12 @@ pub(crate) async fn patch_bot(
     }
     let host_mode = s.leader().config().mode == crate::host::HostMode::Host;
     let owner_key_given = s.has_owner(&headers);
-    let outcome = s
-        .storage()
-        .patch_bot(bot.id, input.expected_version, |name, config| {
+    let outcome = s.storage().patch_bot_audited(
+        bot.id,
+        input.expected_version,
+        "user",
+        "patch",
+        |name, config| {
             let mut next = config.clone();
             apply_patch_ops(&mut next, &ops).map_err(|e| format!("bad_patch:{e}"))?;
             // The profile may have changed since the dry run above.
@@ -903,7 +908,8 @@ pub(crate) async fn patch_bot(
             serde_json::from_value::<BotProfile>(next.clone())
                 .map_err(|e| format!("bad_profile:invalid bot profile: {e}"))?;
             Ok((new_name.unwrap_or_else(|| name.to_owned()), next))
-        })?;
+        },
+    )?;
     profile_write_response(&s, outcome)
 }
 

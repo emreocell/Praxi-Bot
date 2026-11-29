@@ -43,7 +43,22 @@ through a redactor that masks known secrets.
 
 **7. An audit trail.** Approvals, denials and grant changes are written to an
 append-only audit log in the database; the log cannot be edited or deleted
-through the API, and database triggers enforce it.
+through the API, and database triggers enforce it. Bot create, edit and delete,
+engine changes, and changes to a spending limit (the monthly one and a bot's own)
+are in it too. Every row also carries a hash of its content and of the row before
+it, and the newest hash is stored separately. `GET /v1/audit/verify` (owner key)
+walks the chain and says in words whether a row was edited, removed or added from
+outside, or the end of the log was cut off, and whether the append-only triggers
+are intact. The daemon puts the triggers back on every start and writes an
+`audit.protection_restored` row when it had to. The chain is not keyed: it exposes
+partial tampering with the database file, not a consistent rewrite of the whole log
+by someone who can write that file. Rows from before the chain existed are counted
+as `legacy_entries`; the chain does not cover them.
+
+The audit viewer and export hide the values of keys that carry a credential
+(`api_token`, `accessToken`, `client_secret`, `Authorization`, and similar) and
+anything that looks like a secret. Numbers are never hidden, so token counts such
+as `prompt_tokens` stay readable.
 
 **8. Take-over and stop.** You can take control or pause a bot's desktop access
 from the desktop app, and the global hotkey (default `Ctrl+Alt+Esc`) stops it.

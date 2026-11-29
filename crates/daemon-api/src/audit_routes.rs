@@ -3,9 +3,11 @@
 //! integrity check. Reads only: nothing here can change the log.
 //!
 //! Every detail value is redacted before it leaves the daemon (secret-looking
-//! text, values under secret-looking keys, and whatever the host's own
-//! redactor knows). Detail text is data written by tools and bots: it is
-//! only ever returned as JSON/CSV cells, never interpreted.
+//! text, text and objects under keys that carry a credential, and whatever the
+//! host's own redactor knows). Numbers and booleans are never redacted, so token
+//! counts (`prompt_tokens`, `hard_tokens`) stay readable. Detail text is data
+//! written by tools and bots: it is only ever returned as JSON/CSV cells, never
+//! interpreted.
 
 use std::collections::HashMap;
 
@@ -144,8 +146,11 @@ pub struct AuditPage {
 /// Result of the integrity check.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AuditVerify {
-    /// Whether the log is hash-chained. It is not: protection is the
-    /// database's own append-only rules plus the gap check below.
+    /// Whether the hash chain is whole: no row was edited, unlinked or added
+    /// without a hash, and the stored head is the newest row. Rows written before
+    /// the chain existed (`legacy_entries`) are not covered by it. The chain
+    /// is not keyed, so it exposes partial tampering, not a consistent rewrite of
+    /// the whole log by someone who can write the database file.
     pub hash_chain: bool,
     /// Events stored.
     pub entries: i64,
@@ -153,29 +158,114 @@ pub struct AuditVerify {
     pub first_id: Option<i64>,
     /// Last event id.
     pub last_id: Option<i64>,
-    /// Ids missing between first and last (rows removed behind the rules).
+    /// Ids that were issued but are gone (removed behind the rules), including
+    /// rows removed from the end of the log.
     pub missing: i64,
-    /// Whether both append-only rules are in place.
+    /// Whether both append-only rules are in place with their original body.
+    /// The daemon puts them back on every start.
     pub append_only_rules: bool,
+    /// Rows that carry a hash.
+    pub chained_entries: i64,
+    /// Rows written before the hash chain existed.
+    pub legacy_entries: i64,
+    /// Rows whose content no longer matches their hash.
+    pub edited_entries: i64,
+    /// Ids of the first of those rows (at most 20).
+    pub edited_ids: Vec<i64>,
+    /// Places where a row does not follow the hash of the row before it.
+    pub broken_links: i64,
+    /// Rows without a hash inside the part of the log the chain covers.
+    pub unchained_entries: i64,
+    /// The stored head matches the newest row and no id was issued after it.
+    pub tail_intact: bool,
+    /// What is wrong, in plain words. Empty when `status` is `ok`.
+    pub problems: Vec<String>,
     /// `ok` or `problem`.
     pub status: String,
 }
 
+/// Whether a detail key names a credential. Whole words, not substrings, for
+/// `token`: `api_token` and `accessToken` are secrets, `prompt_tokens` and
+/// `hard_tokens` are counts.
 fn secret_key(k: &str) -> bool {
-    let k = k.to_ascii_lowercase();
-    [
-        "token",
+    let lower = k.to_ascii_lowercase();
+    if [
         "secret",
         "password",
         "passwd",
+        "passphrase",
         "authorization",
         "api_key",
         "apikey",
         "cookie",
         "private_key",
+        "owner_key",
     ]
     .iter()
-    .any(|p| k.contains(p))
+    .any(|p| lower.contains(p))
+    {
+        return true;
+    }
+    // Split on separators and camelCase humps: `accessToken` -> access, token.
+    let mut words: Vec<String> = Vec::new();
+    let mut current = String::new();
+    for c in k.chars() {
+        if c.is_ascii_alphanumeric() {
+            if c.is_ascii_uppercase()
+                && current
+                    .chars()
+                    .last()
+                    .is_some_and(|l| l.is_ascii_lowercase())
+            {
+                words.push(std::mem::take(&mut current));
+            }
+            current.push(c.to_ascii_lowercase());
+        } else {
+            words.push(std::mem::take(&mut current));
+        }
+    }
+    words.push(current);
+    words.iter().any(|w| w.ends_with("token"))
+}
+
+fn problems(v: &storage::audit_chain::AuditVerification) -> Vec<String> {
+    let mut out = Vec::new();
+    if !v.append_only_rules {
+        out.push(
+            "The rules that stop audit rows from being edited or deleted were missing or had been changed. The daemon puts them back every time it starts."
+                .to_owned(),
+        );
+    }
+    if v.edited > 0 {
+        let ids: Vec<String> = v.edited_ids.iter().map(i64::to_string).collect();
+        out.push(format!(
+            "{} audit row(s) were edited after they were written (first ids: {}).",
+            v.edited,
+            ids.join(", ")
+        ));
+    }
+    if v.missing > 0 {
+        out.push(format!("{} audit row(s) are missing.", v.missing));
+    }
+    if v.broken_links > 0 {
+        out.push(format!(
+            "The hash chain is broken in {} place(s): rows were removed, replaced or reordered.",
+            v.broken_links
+        ));
+    }
+    if v.unchained > 0 {
+        out.push(format!(
+            "{} row(s) inside the protected part of the log carry no hash, so Praxi did not write them.",
+            v.unchained
+        ));
+    }
+    if !v.tail_intact {
+        out.push(
+            "The newest audit rows do not match the stored head: the end of the log was removed or the head was changed."
+                .to_owned(),
+        );
+    }
+    out
 }
 
 fn scrub(v: &Value, redact: &dyn Fn(&str) -> String) -> Value {
@@ -185,7 +275,9 @@ fn scrub(v: &Value, redact: &dyn Fn(&str) -> String) -> Value {
         Value::Object(o) => Value::Object(
             o.iter()
                 .map(|(k, x)| {
-                    let nv = if secret_key(k) && !x.is_null() {
+                    // Counters stay readable even under a key that looks secret.
+                    let counter = matches!(x, Value::Number(_) | Value::Bool(_));
+                    let nv = if secret_key(k) && !x.is_null() && !counter {
                         Value::String("[REDACTED]".into())
                     } else {
                         scrub(x, redact)
@@ -380,29 +472,27 @@ pub(crate) async fn export(
     ))
 }
 
-/// Check the log's append-only protection and look for removed rows (owner-only).
+/// Check the log's append-only protection, its hash chain and its tail (owner-only).
 #[utoipa::path(get, operation_id = "audit_verify", path = "/v1/audit/verify", tag = "audit", security(("bearer" = [])),
     responses((status = 200, body = AuditVerify), (status = 403, body = ErrorBody)))]
 pub(crate) async fn verify(State(s): State<AppState>) -> Result<Json<AuditVerify>, ApiError> {
-    let (entries, first_id, last_id, triggers) = s.storage().audit_integrity()?;
-    let span = match (first_id, last_id) {
-        (Some(a), Some(b)) => b - a + 1,
-        _ => 0,
-    };
-    let missing = (span - entries).max(0);
-    let append_only_rules = triggers == 2;
+    let v = s.storage().audit_verify()?;
+    let problems = problems(&v);
     Ok(Json(AuditVerify {
-        hash_chain: false,
-        entries,
-        first_id,
-        last_id,
-        missing,
-        append_only_rules,
-        status: if missing == 0 && append_only_rules {
-            "ok"
-        } else {
-            "problem"
-        }
-        .into(),
+        hash_chain: v.chain_intact(),
+        entries: v.entries,
+        first_id: v.first_id,
+        last_id: v.last_id,
+        missing: v.missing,
+        append_only_rules: v.append_only_rules,
+        chained_entries: v.chained,
+        legacy_entries: v.legacy,
+        edited_entries: v.edited,
+        edited_ids: v.edited_ids,
+        broken_links: v.broken_links,
+        unchained_entries: v.unchained,
+        tail_intact: v.tail_intact,
+        status: if problems.is_empty() { "ok" } else { "problem" }.into(),
+        problems,
     }))
 }

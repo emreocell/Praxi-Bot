@@ -263,6 +263,7 @@ impl Storage {
         conn.pragma_update(None, "foreign_keys", "ON")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         migrate::migrate(&mut conn)?;
+        restore_audit_protection(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
             data_dir,
@@ -402,6 +403,49 @@ impl Storage {
         Ok(())
     }
 
+    /// [`Storage::insert_bot`] and a `bot.create` audit row in one transaction:
+    /// the bot cannot exist without its record. The row names the bot, never its
+    /// profile text.
+    ///
+    /// # Errors
+    /// Fails on SQLite/JSON errors.
+    pub fn insert_bot_audited(&self, b: &Bot, actor: &str) -> Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute(
+            "INSERT INTO bots (id, user_id, name, config_json, created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                b.id.to_string(),
+                b.user_id.to_string(),
+                b.name,
+                serde_json::to_string(&b.config)?,
+                b.created_at_ms
+            ],
+        )?;
+        let mut sections: Vec<&str> = b
+            .config
+            .as_object()
+            .map(|o| o.keys().map(String::as_str).collect())
+            .unwrap_or_default();
+        sections.sort_unstable();
+        crate::audit_chain::insert(
+            &tx,
+            &b.user_id.to_string(),
+            None,
+            actor,
+            "bot.create",
+            &serde_json::json!({
+                "bot_id": b.id.to_string(),
+                "name": b.name,
+                "sections": sections,
+            })
+            .to_string(),
+            now_ms(),
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Fetch a bot.
     ///
     /// # Errors
@@ -510,7 +554,28 @@ impl Storage {
     where
         F: FnOnce(&str, &Value) -> std::result::Result<(String, Value), String>,
     {
-        self.write_bot(id, Some(expected_version), apply)
+        self.write_bot(id, Some(expected_version), None, apply)
+    }
+
+    /// [`Storage::patch_bot`] that also writes a `bot.update` audit row in the same
+    /// transaction when the write is applied. `via` says which route did it. The row
+    /// lists which top-level profile sections changed (for example `permissions`),
+    /// never their values.
+    ///
+    /// # Errors
+    /// Fails on SQLite/JSON errors.
+    pub fn patch_bot_audited<F>(
+        &self,
+        id: BotId,
+        expected_version: i64,
+        actor: &str,
+        via: &str,
+        apply: F,
+    ) -> Result<BotPatch>
+    where
+        F: FnOnce(&str, &Value) -> std::result::Result<(String, Value), String>,
+    {
+        self.write_bot(id, Some(expected_version), Some((actor, via)), apply)
     }
 
     /// Atomically derive the next name/profile from the stored one and write it,
@@ -524,10 +589,16 @@ impl Storage {
     where
         F: FnOnce(&str, &Value) -> std::result::Result<(String, Value), String>,
     {
-        self.write_bot(id, None, apply)
+        self.write_bot(id, None, None, apply)
     }
 
-    fn write_bot<F>(&self, id: BotId, expected_version: Option<i64>, apply: F) -> Result<BotPatch>
+    fn write_bot<F>(
+        &self,
+        id: BotId,
+        expected_version: Option<i64>,
+        audit: Option<(&str, &str)>,
+        apply: F,
+    ) -> Result<BotPatch>
     where
         F: FnOnce(&str, &Value) -> std::result::Result<(String, Value), String>,
     {
@@ -554,6 +625,25 @@ impl Storage {
             "UPDATE bots SET name = ?2, config_json = ?3, version = version + 1 WHERE id = ?1",
             params![id.to_string(), name, serde_json::to_string(&config)?],
         )?;
+        if let Some((actor, via)) = audit {
+            crate::audit_chain::insert(
+                &tx,
+                &bot.user_id.to_string(),
+                None,
+                actor,
+                "bot.update",
+                &serde_json::json!({
+                    "bot_id": id.to_string(),
+                    "name": name,
+                    "renamed": name != bot.name,
+                    "version": version + 1,
+                    "via": via,
+                    "changed": changed_sections(&bot.config, &config),
+                })
+                .to_string(),
+                now_ms(),
+            )?;
+        }
         tx.commit()?;
         Ok(BotPatch::Applied {
             bot: Bot {
@@ -758,15 +848,14 @@ impl Storage {
         );
         detail.insert("added".into(), serde_json::json!(added));
         detail.insert("removed".into(), serde_json::json!(removed));
-        tx.execute(
-            "INSERT INTO audit_log (user_id, run_id, actor, action, detail_json, ts_ms) VALUES (?1, NULL, ?2, ?3, ?4, ?5)",
-            params![
-                user_id.to_string(),
-                actor,
-                "bot.skills_assigned",
-                serde_json::to_string(&detail)?,
-                now_ms()
-            ],
+        crate::audit_chain::insert(
+            &tx,
+            &user_id.to_string(),
+            None,
+            actor,
+            "bot.skills_assigned",
+            &serde_json::to_string(&detail)?,
+            now_ms(),
         )?;
         tx.commit()?;
         Ok(row)
@@ -1963,18 +2052,15 @@ impl Storage {
         detail: &Value,
     ) -> Result<i64> {
         let conn = self.conn();
-        conn.execute(
-            "INSERT INTO audit_log (user_id, run_id, actor, action, detail_json, ts_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
-                user_id.to_string(),
-                run_id.map(|r| r.to_string()),
-                actor,
-                action,
-                serde_json::to_string(detail)?,
-                now_ms()
-            ],
-        )?;
-        Ok(conn.last_insert_rowid())
+        crate::audit_chain::insert(
+            &conn,
+            &user_id.to_string(),
+            run_id.map(|r| r.to_string()).as_deref(),
+            actor,
+            action,
+            &serde_json::to_string(detail)?,
+            now_ms(),
+        )
     }
 
     /// List a user's audit entries in insertion order.
@@ -2017,26 +2103,13 @@ impl Storage {
             .collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Integrity facts about the audit log: `(rows, first_id, last_id,
-    /// protecting_triggers)`. There is no hash chain; ids come from
-    /// `AUTOINCREMENT` and are never reused, so a row removed behind the
-    /// append-only triggers shows up as a gap between `rows` and the id span.
+    /// Check the audit log: the append-only triggers, removed rows, and the hash
+    /// chain (edited rows, broken links, rows without a hash, a removed tail).
     ///
     /// # Errors
     /// Fails on a database error.
-    pub fn audit_integrity(&self) -> Result<(i64, Option<i64>, Option<i64>, i64)> {
-        let conn = self.conn();
-        let (rows, first, last) = conn.query_row(
-            "SELECT COUNT(*), MIN(id), MAX(id) FROM audit_log",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )?;
-        let triggers = conn.query_row(
-            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'audit_log' AND name IN ('audit_log_no_update', 'audit_log_no_delete')",
-            [],
-            |r| r.get(0),
-        )?;
-        Ok((rows, first, last, triggers))
+    pub fn audit_verify(&self) -> Result<crate::audit_chain::AuditVerification> {
+        crate::audit_chain::verify(&self.conn())
     }
 
     /// Audit rows of one action written at or after `since_ms` (avoids loading
@@ -2181,9 +2254,14 @@ impl Storage {
             "INSERT INTO bot_spend_limits (bot_id, user_id, limits_json, updated_at_ms) VALUES (?1, ?2, ?3, ?4)              ON CONFLICT(bot_id) DO UPDATE SET limits_json = excluded.limits_json, updated_at_ms = excluded.updated_at_ms",
             params![bot_id.to_string(), user_id.to_string(), limits_json, now_ms()],
         )?;
-        tx.execute(
-            "INSERT INTO audit_log (user_id, run_id, actor, action, detail_json, ts_ms) VALUES (?1, NULL, 'owner', 'bot.spend_limits_changed', ?2, ?3)",
-            params![user_id.to_string(), serde_json::to_string(audit_detail)?, now_ms()],
+        crate::audit_chain::insert(
+            &tx,
+            &user_id.to_string(),
+            None,
+            "owner",
+            "bot.spend_limits_changed",
+            &serde_json::to_string(audit_detail)?,
+            now_ms(),
         )?;
         tx.commit()?;
         Ok(())
@@ -2261,9 +2339,14 @@ impl Storage {
             "UPDATE bot_workspaces SET soft_limit_bytes = ?2, hard_limit_bytes = ?3, updated_at_ms = ?4 WHERE bot_id = ?1",
             params![bot_id.to_string(), soft, hard, now],
         )?;
-        tx.execute(
-            "INSERT INTO audit_log (user_id, run_id, actor, action, detail_json, ts_ms) VALUES (?1, NULL, 'owner', 'bot.workspace_limits_changed', ?2, ?3)",
-            params![user_id.to_string(), serde_json::to_string(audit_detail)?, now],
+        crate::audit_chain::insert(
+            &tx,
+            &user_id.to_string(),
+            None,
+            "owner",
+            "bot.workspace_limits_changed",
+            &serde_json::to_string(audit_detail)?,
+            now,
         )?;
         tx.commit()?;
         record.soft_limit_bytes = soft_limit_bytes;
@@ -2341,9 +2424,14 @@ impl Storage {
                 now,
             ],
         )?;
-        tx.execute(
-            "INSERT INTO audit_log (user_id, run_id, actor, action, detail_json, ts_ms) VALUES (?1, NULL, 'owner', 'workspace.settings_changed', ?2, ?3)",
-            params![user_id.to_string(), serde_json::to_string(audit_detail)?, now],
+        crate::audit_chain::insert(
+            &tx,
+            &user_id.to_string(),
+            None,
+            "owner",
+            "workspace.settings_changed",
+            &serde_json::to_string(audit_detail)?,
+            now,
         )?;
         tx.commit()?;
         Ok(())
@@ -2474,6 +2562,50 @@ impl Storage {
     pub(crate) fn raw_execute(&self, sql: &str) -> rusqlite::Result<usize> {
         self.conn().execute(sql, [])
     }
+}
+
+/// Top-level profile sections whose value differs, sorted. Names only.
+fn changed_sections(before: &Value, after: &Value) -> Vec<String> {
+    let empty = serde_json::Map::new();
+    let (b, a) = (
+        before.as_object().unwrap_or(&empty),
+        after.as_object().unwrap_or(&empty),
+    );
+    let keys: BTreeSet<&String> = b.keys().chain(a.keys()).collect();
+    keys.into_iter()
+        .filter(|k| b.get(*k) != a.get(*k))
+        .cloned()
+        .collect()
+}
+
+/// Put back append-only triggers that are missing or were changed, and leave a
+/// row saying so: someone had write access to the database file. Runs on every
+/// open, so a restart repairs what a tampered file lost.
+fn restore_audit_protection(conn: &Connection) -> Result<()> {
+    let repaired = crate::audit_chain::ensure_triggers(conn)?;
+    if repaired.is_empty() {
+        return Ok(());
+    }
+    // Without an owner row (a fresh in-memory database) there is nothing to report to.
+    let owner: Option<String> = conn
+        .query_row(
+            "SELECT id FROM users ORDER BY created_at_ms LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(owner) = owner {
+        crate::audit_chain::insert(
+            conn,
+            &owner,
+            None,
+            "system",
+            "audit.protection_restored",
+            &serde_json::json!({"triggers": repaired}).to_string(),
+            now_ms(),
+        )?;
+    }
+    Ok(())
 }
 
 const RUN_SELECT: &str = "SELECT id, user_id, bot_id, chat_id, kind, state, error, created_at_ms, updated_at_ms, parent_run_id, spec_json, computer_target, pause_reason, computer_node, computer_node_name, paused_at_ms FROM runs";

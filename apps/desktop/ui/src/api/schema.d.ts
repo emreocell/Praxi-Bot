@@ -445,7 +445,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Check the log's append-only protection and look for removed rows (owner-only). */
+        /** Check the log's append-only protection, its hash chain and its tail (owner-only). */
         get: operations["audit_verify"];
         put?: never;
         post?: never;
@@ -6395,8 +6395,28 @@ export interface components {
         };
         /** @description Result of the integrity check. */
         AuditVerify: {
-            /** @description Whether both append-only rules are in place. */
+            /**
+             * @description Whether both append-only rules are in place with their original body.
+             *     The daemon puts them back on every start.
+             */
             append_only_rules: boolean;
+            /**
+             * Format: int64
+             * @description Places where a row does not follow the hash of the row before it.
+             */
+            broken_links: number;
+            /**
+             * Format: int64
+             * @description Rows that carry a hash.
+             */
+            chained_entries: number;
+            /**
+             * Format: int64
+             * @description Rows whose content no longer matches their hash.
+             */
+            edited_entries: number;
+            /** @description Ids of the first of those rows (at most 20). */
+            edited_ids: number[];
             /**
              * Format: int64
              * @description Events stored.
@@ -6408,8 +6428,11 @@ export interface components {
              */
             first_id?: number | null;
             /**
-             * @description Whether the log is hash-chained. It is not: protection is the
-             *     database's own append-only rules plus the gap check below.
+             * @description Whether the hash chain is whole: no row was edited, unlinked or added
+             *     without a hash, and the stored head is the newest row. Rows written before
+             *     the chain existed (`legacy_entries`) are not covered by it. The chain
+             *     is not keyed, so it exposes partial tampering, not a consistent rewrite of
+             *     the whole log by someone who can write the database file.
              */
             hash_chain: boolean;
             /**
@@ -6419,11 +6442,26 @@ export interface components {
             last_id?: number | null;
             /**
              * Format: int64
-             * @description Ids missing between first and last (rows removed behind the rules).
+             * @description Rows written before the hash chain existed.
+             */
+            legacy_entries: number;
+            /**
+             * Format: int64
+             * @description Ids that were issued but are gone (removed behind the rules), including
+             *     rows removed from the end of the log.
              */
             missing: number;
+            /** @description What is wrong, in plain words. Empty when `status` is `ok`. */
+            problems: string[];
             /** @description `ok` or `problem`. */
             status: string;
+            /** @description The stored head matches the newest row and no id was issued after it. */
+            tail_intact: boolean;
+            /**
+             * Format: int64
+             * @description Rows without a hash inside the part of the log the chain covers.
+             */
+            unchained_entries: number;
         };
         /** @description Catalog skill entry annotated with whether it is assigned to the bot. */
         AvailableSkillDto: {

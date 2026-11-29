@@ -36,6 +36,7 @@ define the format's filesystem policy.
 | `bot.db` (required) | Bots, JSON bot profiles, users, chats, messages and runs |
 | `policy.json` (required) | Versioned global permission policy, including initiator overrides and limits |
 | `memory.db` (optional) | Semantic memory and indexes, stored separately by memory-store |
+| `missions.db` (optional) | Long-running missions, their ledger and timeline; live missions are restored paused |
 | `schedules.db` (optional) | Schedules and triggers; the current scheduler uses a separate DB |
 | `bots/`, `profiles/` | Optional file-based bot profiles |
 | `bots/<bot-uuid>/knowledge.db` | Per-bot knowledge sources, chunks, lexical index and embedding generations |

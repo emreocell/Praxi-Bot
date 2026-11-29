@@ -1,6 +1,6 @@
 # Şifreli yedekleme ve geri yükleme
 
-`bot backup`; botlarını, sohbetlerini, hafızanı, becerilerini, iş akışlarını, zamanlamalarını ve
+`bot backup`; botlarını, sohbetlerini, hafızanı, görevlerini, becerilerini, iş akışlarını, zamanlamalarını ve
 sağlayıcı ayarlarını **parolayla şifrelenmiş tek bir dosyaya** yazar. Bulut sürücüsünde ya da
 USB belleğde saklaması güvenlidir ve aynı ya da başka bir makinede geri yükleyebilirsin. Her
 güncellemeden önce ve yeni bir bilgisayara geçerken kullan.
@@ -27,10 +27,20 @@ açılamaz.
 
 ## İçinde neler var
 
-Botlar, sohbetler ve geçmiş, hafıza, beceriler, iş akışları, zamanlamalar, izin politikası ve
-sağlayıcı/MCP ayarları. Her zaman dışarıda kalanlar: API token'ı, eş kimlik anahtarı, eşleşmiş
+Botlar, sohbetler ve geçmiş, hafıza, görevler (missions), beceriler, iş akışları, zamanlamalar,
+izin politikası ve sağlayıcı/MCP ayarları. Her zaman dışarıda kalanlar: API token'ı, eş kimlik anahtarı, eşleşmiş
 cihazlar, tarayıcı profilleri, günlükler ve önceki `backup-*` klasörleri. Yeni bir makinede
 geri yükledikten sonra cihazları yeniden eşleştir ve yeni API token'ını kullan.
+
+### Görevler (missions)
+
+Görev veritabanı (`missions.db`: uzun soluklu her hedef, madde listesi, notları ve zaman çizelgesiyle)
+yedeğin parçasıdır ve diğer veritabanlarıyla aynı şifreleme ve bütünlük denetimlerinden geçer.
+Yedeği aldığında çalışan ya da bekleyen bir görev, geri yüklemeden sonra bunu belirten bir notla
+**duraklatılmış** olarak gelir: ne zaman devam edeceğine sen karar verirsin, yeni makinede kendiliğinden
+hiçbir şey başlamaz. Bitmiş, engellenmiş ve iptal edilmiş görevler olduğu gibi gelir. Görevlerin henüz
+yedeğe dahil edilmediği bir sürümle alınmış yedekte görev dosyası yoktur; onu `--replace` ile geri
+yüklersen bu makinede görev kalmaz (eskileri `backup-*` klasöründedir).
 
 ### API anahtarları (`--include-secrets`)
 
@@ -45,6 +55,10 @@ atlandığını söyler.
 adını değiştirir; daemon çalışırken de güvenlidir (SQLite dosyaları çevrimiçi yedekleme API'siyle
 kopyalanır). Daemon durdurulmuşken alınan bir yedek tüm dosyalarda tutarlıdır. Büyük veri klasörleri
 akış olarak işlenir, belleğe sığmaları gerekmez.
+
+Verdiğin ad, yalnızca yedek tamamlandığında ortaya çıkar. `create` komutunu durdurursan (örneğin parola
+isteminde Ctrl-C ile) o adla yarım kalmış bir dosya olmaz, aynı komutu yeniden çalıştırabilirsin; en
+fazla bir `<ad>.partial` dosyası kalır ve bir sonraki çalıştırma onun üzerine yazar.
 
 ## Doğrulama
 

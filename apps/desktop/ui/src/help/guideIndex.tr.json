@@ -86,6 +86,7 @@
     "headings": [
       "Parola",
       "İçinde neler var",
+      "Görevler (missions)",
       "API anahtarları (--include-secrets)",
       "Oluşturma",
       "Doğrulama",
@@ -95,7 +96,7 @@
       "Eski şifresiz yedekler",
       "Ayrıca bak"
     ],
-    "summary": "bot backup; botlarını, sohbetlerini, hafızanı, becerilerini, iş akışlarını, zamanlamalarını ve"
+    "summary": "bot backup; botlarını, sohbetlerini, hafızanı, görevlerini, becerilerini, iş akışlarını, zamanlamalarını ve"
   },
   {
     "doc": "tr/bot-spending-limits.md",

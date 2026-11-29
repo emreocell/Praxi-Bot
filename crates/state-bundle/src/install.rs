@@ -175,6 +175,22 @@ fn validate_run_ancestry(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Migrate a staged `missions.db`. Live missions come back paused: the owner decides when
+/// they go on.
+fn prepare_missions(path: &Path, db: &str) -> Result<()> {
+    let now = i64::try_from(now())
+        .unwrap_or(i64::MAX)
+        .saturating_mul(1000);
+    missions::store::MissionStore::prepare_restored(path, now)
+        .map(|_| ())
+        .map_err(|error| match error {
+            missions::MissionError::SchemaTooNew { found, supported } => {
+                incompatible_schema(db, found, supported)
+            }
+            other => database_error(db, other),
+        })
+}
+
 fn prepare_database(path: &Path, db: &str, manifest: &Manifest) -> Result<()> {
     let open = || {
         Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
@@ -231,6 +247,10 @@ fn prepare_database(path: &Path, db: &str, manifest: &Manifest) -> Result<()> {
                 other => database_error(db, other),
             })?;
         }
+        "missions.db" => {
+            drop(conn);
+            prepare_missions(path, db)?;
+        }
         _ if crate::knowledge::bot_from_path(db).is_some() => {
             drop(conn);
             memory_store::knowledge::KnowledgeStore::validate_and_migrate(path)
@@ -270,7 +290,7 @@ fn prepare_database(path: &Path, db: &str, manifest: &Manifest) -> Result<()> {
 }
 
 pub(crate) fn prepare(staging: &Path, manifest: &Manifest, opts: &ImportOptions) -> Result<()> {
-    const DATABASES: &[&str] = &["bot.db", "schedules.db", "memory.db"];
+    const DATABASES: &[&str] = &["bot.db", "schedules.db", "memory.db", "missions.db"];
     let composio = staging.join("composio.toml");
     if composio.exists() {
         let text = fs::read_to_string(composio)?;
@@ -344,6 +364,9 @@ fn roots() -> Vec<&'static str> {
             "memory.db-wal",
             "memory.db-shm",
             "memory.db-journal",
+            "missions.db-wal",
+            "missions.db-shm",
+            "missions.db-journal",
         ])
         // Keep the old policy until every old database and sidecar is gone.
         .chain([POLICY_FILE])

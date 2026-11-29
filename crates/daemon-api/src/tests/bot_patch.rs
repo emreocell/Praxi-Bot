@@ -419,11 +419,15 @@ async fn review95_legacy_put_requires_the_loaded_revision_and_never_reverts_a_pa
     .await;
     assert_eq!(stale_patch.status, StatusCode::CONFLICT);
     assert_eq!(stale_patch.json()["current"]["name"], "Mine");
-    // Profile PUT/PATCH have never appended an audit row; preserve that contract.
-    assert_eq!(
-        t.state.storage().list_audit(t.state.user_id()).unwrap(),
-        audit
-    );
+    // An applied profile write is audited; the refused ones (no revision, stale PUT, stale
+    // PATCH) wrote nothing and left no row. Only the one deliberate PUT added a `bot.update`.
+    let now = t.state.storage().list_audit(t.state.user_id()).unwrap();
+    assert_eq!(now[..audit.len()], audit[..]);
+    let added = &now[audit.len()..];
+    assert_eq!(added.len(), 1, "{added:?}");
+    assert_eq!(added[0].action, "bot.update");
+    assert_eq!(added[0].detail["via"], "put");
+    assert_eq!(added[0].detail["version"], 3);
 }
 
 #[tokio::test]

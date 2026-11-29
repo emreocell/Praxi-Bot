@@ -318,10 +318,8 @@ impl Storage {
             "approvals": removed.approvals,
             "webhooks": removed.webhooks,
         });
-        tx.execute(
-            "INSERT INTO audit_log (user_id, run_id, actor, action, detail_json, ts_ms) VALUES (?1, NULL, ?2, 'bot.deleted', ?3, ?4)",
-            params![user.to_string(), actor, serde_json::to_string(&detail)?, now_ms()],
-        )?;
+        let (uid, detail) = (user.to_string(), detail.to_string());
+        crate::audit_chain::insert(&tx, &uid, None, actor, "bot.deleted", &detail, now_ms())?;
         let cleanup = BotDeleteCleanup {
             user_id: user,
             bot_id: bot,
