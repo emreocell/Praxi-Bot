@@ -2,7 +2,7 @@
 
 use provider_catalog::{
     Auth, Catalog, ProviderChoice, ProviderKind, SetupError, api_key_secret_name, config_path,
-    configure_provider, custom_entry, entry_for,
+    configure_cli_provider, configure_provider, custom_entry, entry_for,
 };
 use secret_store::{MemoryStore, SecretRef, SecretStore};
 
@@ -97,4 +97,15 @@ fn configure_provider_readd_keeps_existing_key_and_default_model() {
         Some(expected_secret_name.as_str())
     );
     assert_eq!(persisted.default_model.as_deref(), Some("llama3.2"));
+}
+
+#[test]
+fn configure_cli_provider_writes_cli_codex_without_a_key() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (settings, _) =
+        configure_cli_provider(dir.path(), "cli:codex", Some("default"), 42).expect("cli enable");
+    assert_eq!(settings.id, "cli:codex");
+    assert!(settings.key.is_none());
+    assert_eq!(settings.default_model.as_deref(), Some("default"));
+    assert!(settings.cli.is_some());
 }

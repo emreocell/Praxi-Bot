@@ -26,12 +26,12 @@ Running `bot` with no command prints a hint to run `bot setup`.
 `keychain` is accepted as an alias of `keyring` for `--secrets-backend`.
 
 Commands that talk to a running daemon (`status`, `chat`, `bots`, `answer`,
-`approve`, `grants`, `schedules`, `workflow`, `email`, `mcp add`, `token`,
+`approvals`, `approve`, `grants`, `schedules`, `workflow`, `email`, `mcp add`, `token`,
 `channels telegram pair`, and every `host` command except `join`) read the
 API token from `BOT_API_TOKEN` when that variable is set, otherwise from
 `<data dir>/api-token`. Use the same data directory as `bot serve`.
 `--remote` reaches a paired daemon for `status`, `proxy`, `chat`, `bots`,
-`answer`, `approve`, `grants`, `schedules`, `workflow`, `email`,
+`answer`, `approvals`, `approve`, `grants`, `schedules`, `workflow`, `email`,
 `channels telegram pair`, and `host invite`, `status`, `devices`, `revoke`,
 `standby` and `activate`.
 `bot --remote <ENDPOINT> proxy` opens the tunnel, prints its loopback `url` and `token` and keeps it
@@ -64,9 +64,9 @@ permission preset), or scripted when `--provider` is given.
 
 | Option | Meaning |
 | --- | --- |
-| `--provider <ID>` | Provider id; switches to non-interactive mode |
+| `--provider <ID>` | Provider id (`openai`, `cli:codex`, …); switches to non-interactive mode |
 | `--base-url <URL>` | Makes `--provider` a custom OpenAI-compatible provider (requires `--provider`) |
-| `--key-env <VAR>` | Environment variable holding the API key (requires `--provider`) |
+| `--key-env <VAR>` | Environment variable holding the API key (API providers only; not used for `cli:<engine>`) |
 | `--model <MODEL>` | Default model (first listed when omitted; requires `--provider`) |
 | `-y`, `--yes` | Never prompt (required with `--provider`) |
 | `--lang <en\|tr>` | Language of messages saved with the bot (default `en`) |
@@ -204,7 +204,8 @@ command-line argument, and press `Ctrl-C` as soon as you finish. Used by the
 
 ### `bot chat <BOT_ID> <MESSAGE>`
 
-Send a message and stream the answer.
+Send a message and stream the answer. `<BOT_ID>` is a bot UUID or its exact name
+from `bot bots list` (names are case-sensitive).
 
 | Option | Meaning |
 | --- | --- |
@@ -218,9 +219,9 @@ and JSON files as the desktop app.
 
 | Subcommand | Meaning |
 | --- | --- |
-| `bot chats list [--bot <BOT_ID>]` | List chats; `--json` prints the API array |
+| `bot chats list [--bot <BOT_ID>]` | List chats (`<BOT_ID>` = UUID or exact name); `--json` prints the API array |
 | `bot chats export <CHAT_ID>` | Write one chat to stdout. Options: `--format md\|json` (default `md`; global `--json` forces JSON), `-o, --output <FILE>` writes a private file (mode `0600` on Unix; an existing path or a symlink is refused) and `--force` replaces an existing regular file |
-| `bot chats import <FILE> --bot <BOT_ID>` | Create a new chat from a version-1 JSON export. Imported messages are untrusted history; tool steps and approvals are never executed |
+| `bot chats import <FILE> --bot <BOT_ID>` | Create a new chat from a version-1 JSON export (`<BOT_ID>` = UUID or exact name). Imported messages are untrusted history; tool steps and approvals are never executed |
 
 Imported messages keep their `user` or `assistant` role but are marked with the
 `imported` source and stored as untrusted content, so later egress and tool
@@ -265,6 +266,11 @@ inside it are not followed and very large files are not read.
 | --- | --- |
 | `bot import detect [--from APP] [--folder DIR]` | Look for other apps' setups and show the preview; writes nothing, needs no daemon |
 | `bot import run [--from APP] [--folder DIR] [--yes] [--move-secrets] [--bot BOT_ID]` | Show the preview; with `--yes` import it through the daemon. `APP` is `claude`, `cursor`, `vscode`, `codex`, `openclaw`, `hermes` or `folder` |
+
+### `bot approvals`
+
+List pending tool approvals (call id, bot name, tool, short summary). `--json`
+prints the same fields as a JSON array.
 
 ### `bot approve <TOOL_CALL_ID>`
 

@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use builtin_tools::{
-    ActionPermit, BrowserDriver, ControlRequest, DesktopControlGate, GateRequest, ToolGate, Wait,
-    raw_command_for,
+    ActionPermit, BrowserDriver, ControlRequest, DesktopControlGate, GatePass, GateRequest,
+    ToolGate, Wait, raw_command_for,
 };
 use desktop_api::snapshot::AppSpec;
 use desktop_api::{Action, ClickMethod, DesktopBackend, Snapshot, Target};
@@ -33,6 +33,20 @@ use crate::template::{self, Vars};
 
 /// Maximum nesting of workflows started from other workflows.
 pub const MAX_WORKFLOW_DEPTH: usize = 4;
+
+/// What a step the replayer sends itself (not through a registered tool, which takes its own
+/// pass) reads or drives.
+#[derive(Debug, Clone, Copy)]
+enum Access {
+    /// The bot's browser.
+    Browser,
+    /// This computer's screen.
+    Desktop,
+}
+
+/// A hand-over pass held for one direct access ([`Replayer::enter`]); shared with the backend
+/// work [`ActionPermit::protect`] spawns, so it lives as long as that work does.
+type Pass = Option<Arc<GatePass>>;
 
 tokio::task_local! {
     /// Names of the workflows currently being replayed on this task chain.
@@ -737,6 +751,29 @@ impl Replayer {
         Ok(permit)
     }
 
+    /// The pass for one direct access to the bot's browser or this computer's screen, taken as
+    /// the browser and desktop tools take theirs ([`builtin_tools::HandoverHub::enter_browser`],
+    /// [`builtin_tools::HandoverHub::enter_desktop`]): refused while a page is held for the
+    /// owner there, and a hold waits for it. Keep it for the whole read or send (move it into
+    /// the protected work), never across an approval: a hold would wait for the owner's answer.
+    /// Like the browser tool, a replay without a bot has no browser that can be held.
+    async fn enter(&self, access: Access) -> Result<Pass, Stop> {
+        let hub = builtin_tools::handover_hub();
+        let pass =
+            match access {
+                Access::Browser => match self.opts.bot_id.as_deref() {
+                    Some(bot) => Some(hub.enter_browser(bot).await.ok_or_else(|| {
+                        Stop::Denied(builtin_tools::browser::BROWSER_HELD.to_owned())
+                    })?),
+                    None => None,
+                },
+                Access::Desktop => Some(hub.enter_desktop().await.ok_or_else(|| {
+                    Stop::Denied(builtin_tools::desktop::DESKTOP_HELD.to_owned())
+                })?),
+            };
+        Ok(pass.map(Arc::new))
+    }
+
     async fn run_step(
         &self,
         step: &Step,
@@ -766,9 +803,13 @@ impl Replayer {
                 )
                 .await?;
                 let profile = n.profile.clone();
+                let pass = self.enter(Access::Browser).await?;
                 let out = permit
                     .expect("native step admitted")
-                    .protect(async move { driver.open(&url, profile.as_deref()).await })
+                    .protect(async move {
+                        let _pass = pass;
+                        driver.open(&url, profile.as_deref()).await
+                    })
                     .await
                     .map_err(Stop::Failed)?
                     .map_err(Stop::Failed)?;
@@ -794,9 +835,13 @@ impl Replayer {
                     json!({"executable": executable, "args": args}),
                 )
                 .await?;
+                let pass = self.enter(Access::Desktop).await?;
                 let pid = permit
                     .expect("native step admitted")
-                    .protect(async move { backend.launch(AppSpec { executable, args }).await })
+                    .protect(async move {
+                        let _pass = pass;
+                        backend.launch(AppSpec { executable, args }).await
+                    })
                     .await
                     .map_err(Stop::Failed)?
                     .map_err(|e| Stop::Failed(e.to_string()))?;
@@ -1017,8 +1062,10 @@ impl Replayer {
         let deadline = Instant::now() + self.opts.resolve_timeout;
         let pattern = d.window_title_pattern.as_deref();
 
-        // Resolve (with a short wait for the screen to catch up).
+        // Resolve (with a short wait for the screen to catch up). Each look at the screen holds
+        // a pass; the wait between looks does not.
         let (snap, found): (Option<Snapshot>, Option<Found>) = loop {
+            let look = self.enter(Access::Desktop).await?;
             let attempt: Result<(Option<Snapshot>, Option<Found>), Drift> = async {
                 let window = self.find_window(backend, pattern).await?;
                 let Some(loc) = &d.target else {
@@ -1034,6 +1081,7 @@ impl Replayer {
                 Ok((Some(snap), Some(found)))
             }
             .await;
+            drop(look);
             match attempt {
                 Ok(v) => break v,
                 Err(Drift::NotFound { .. }) if Instant::now() < deadline => {
@@ -1097,6 +1145,8 @@ impl Replayer {
         });
         let control = match kind {
             Some(kind) => {
+                // It reads which program has the input focus: a look at the screen too.
+                let _look = self.enter(Access::Desktop).await?;
                 builtin_tools::resolve_input_target(
                     backend.as_ref(),
                     kind,
@@ -1111,11 +1161,21 @@ impl Replayer {
         let guard = self.authorize_input(gate, tool, input, control).await?;
         let guard = guard.as_ref();
 
+        // Approved: the send holds a pass of its own, so a page held for the owner while the
+        // approval waited is never driven.
         let sent: Result<(), Stop> = async {
+            let pass = self.enter(Access::Desktop).await?;
             match d.action {
                 DesktopActionKind::Click => {
                     let t = target.ok_or_else(|| Stop::Failed("click without target".into()))?;
-                    dispatch(backend, Action::Click { target: t, method }, permit, None).await?;
+                    dispatch(
+                        backend,
+                        Action::Click { target: t, method },
+                        permit,
+                        None,
+                        &pass,
+                    )
+                    .await?;
                 }
                 DesktopActionKind::Type => {
                     let t = target.ok_or_else(|| Stop::Failed("type without target".into()))?;
@@ -1128,6 +1188,7 @@ impl Replayer {
                         },
                         permit,
                         guard,
+                        &pass,
                     )
                     .await?;
                     dispatch(
@@ -1137,6 +1198,7 @@ impl Replayer {
                         },
                         permit,
                         guard,
+                        &pass,
                     )
                     .await?;
                 }
@@ -1151,6 +1213,7 @@ impl Replayer {
                         },
                         permit,
                         guard,
+                        &pass,
                     )
                     .await?;
                 }
@@ -1164,6 +1227,7 @@ impl Replayer {
                             },
                             permit,
                             guard,
+                            &pass,
                         )
                         .await?;
                     }
@@ -1176,7 +1240,7 @@ impl Replayer {
                     if keys.is_empty() {
                         return Err(Stop::Failed("empty key chord".into()));
                     }
-                    dispatch(backend, Action::KeyPress { keys }, permit, guard).await?;
+                    dispatch(backend, Action::KeyPress { keys }, permit, guard, &pass).await?;
                 }
             }
             Ok(())
@@ -1236,6 +1300,7 @@ impl Replayer {
         let deadline = Instant::now() + self.opts.resolve_timeout;
 
         let hit = loop {
+            let look = self.enter(Access::Browser).await?;
             let attempt: Result<Hit, Drift> = async {
                 if b.target.is_none() && b.url_pattern.is_none() {
                     return Ok(Hit::None);
@@ -1267,6 +1332,7 @@ impl Replayer {
                 }
             }
             .await;
+            drop(look);
             match attempt {
                 Ok(h) => break h,
                 Err(Drift::NotFound { .. }) if Instant::now() < deadline => {
@@ -1307,8 +1373,10 @@ impl Replayer {
             let secrets = Arc::clone(secrets);
             let name = name.clone();
             let bot = self.opts.bot_id.clone();
+            let pass = self.enter(Access::Browser).await?;
             permit
                 .protect(async move {
+                    let _pass = pass;
                     builtin_tools::browser::fill_with_secret(
                         driver.as_ref(),
                         &secrets,
@@ -1332,8 +1400,12 @@ impl Replayer {
             )
             .await?;
             let driver = Arc::clone(&driver);
+            let pass = self.enter(Access::Browser).await?;
             permit
-                .protect(async move { driver.eval(&js).await })
+                .protect(async move {
+                    let _pass = pass;
+                    driver.eval(&js).await
+                })
                 .await
                 .map_err(Stop::Failed)?
                 .map(|v| v.to_string())
@@ -1357,8 +1429,10 @@ impl Replayer {
             let need = || "browser step has no target".to_owned();
             let driver = Arc::clone(&driver);
             let action = b.action;
+            let pass = self.enter(Access::Browser).await?;
             permit
                 .protect(async move {
+                    let _pass = pass;
                     match action {
                         BrowserActionKind::Click => driver.click(&r.ok_or_else(need)?).await,
                         BrowserActionKind::Fill => {
@@ -1427,10 +1501,12 @@ impl Replayer {
             .await?;
             let deadline = Instant::now() + timeout;
             loop {
+                let look = self.enter(Access::Desktop).await?;
                 let wins = backend
                     .windows()
                     .await
                     .map_err(|e| Stop::Failed(e.to_string()))?;
+                drop(look);
                 if wins.iter().any(|x| glob_match(p, &x.title)) {
                     return Ok(Done::default());
                 }
@@ -1456,6 +1532,7 @@ impl Replayer {
             json!({}),
         )
         .await?;
+        let _pass = self.enter(Access::Browser).await?;
         driver
             .wait(cond, Some(timeout))
             .await
@@ -1475,6 +1552,14 @@ impl Replayer {
             SuccessCheck::BrowserText { .. } => ("browser_snapshot", PermissionCategory::Browser),
         };
         self.authorize(gate, tool, category, Effect::Read, json!({}))
+            .await
+            .map_err(|e| HandoverReason::from(e).detail().to_owned())?;
+        let access = match check {
+            SuccessCheck::BrowserText { .. } => Access::Browser,
+            SuccessCheck::WindowTitle { .. } | SuccessCheck::DesktopText { .. } => Access::Desktop,
+        };
+        let _pass = self
+            .enter(access)
             .await
             .map_err(|e| HandoverReason::from(e).detail().to_owned())?;
         match check {
@@ -1531,11 +1616,14 @@ async fn dispatch(
     action: Action,
     permit: &ActionPermit,
     guard: Option<&desktop_api::ActGuard>,
+    pass: &Pass,
 ) -> Result<(), Stop> {
     let backend = Arc::clone(backend);
     let guard = guard.cloned();
+    let pass = pass.clone();
     let r = permit
         .protect(async move {
+            let _pass = pass;
             match guard {
                 // Covered by a run-scoped control grant: the backend checks the
                 // window right before it sends, replay included.

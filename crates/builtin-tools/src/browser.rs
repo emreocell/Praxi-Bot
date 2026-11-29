@@ -436,6 +436,22 @@ pub trait BrowserDriver: Send + Sync {
     fn live_view_attached(&self) -> Option<bool> {
         None
     }
+    /// Whether a page of this browser can be held for the owner ([`Self::show_to_owner`]): the
+    /// app's live view really shows it, and every caller that could reach it goes through this
+    /// app's locks (the bot's browser gate, and the screen gate when [`Self::on_desktop`]). A
+    /// browser on another computer cannot promise that (its screen and its desktop tools are
+    /// that computer's), so the default is `false` and a hand-over there is refused.
+    fn live_handover(&self) -> bool {
+        false
+    }
+    /// A mission's CAPTCHA waits for the owner on the page this call is on (the bot's browser is
+    /// locked meanwhile): make that page the bot's main tab, the one the live view shows and the
+    /// next session continues on. A subagent's tab takes that place and the subagent gets a
+    /// fresh tab. `Err`: the browser is gone, or it cannot show a page to the owner (see
+    /// [`Self::live_handover`]); never a success that showed nothing.
+    async fn show_to_owner(&self) -> Result<(), String> {
+        Err("this browser cannot show a page in the live view".into())
+    }
 }
 
 /// The last line of a browser tool result: whether the user can see the page.
@@ -542,6 +558,9 @@ struct SessionExtra {
     /// changes when a tab is activated).
     tab_order: Vec<String>,
 }
+
+/// Said when the bot's browser is locked for the owner (a mission's CAPTCHA).
+pub const BROWSER_HELD: &str = "this bot's browser is held for the owner, who has to finish a CAPTCHA on one of its pages; no browser call of this bot runs until the owner answers or the hand-over expires: work on something that needs no browser, or end this session";
 
 /// The whole browser start (spawn, debugging endpoint, first tab) gets this long
 /// per attempt. Without it a stuck start plus the one relaunch outlasted the
@@ -1277,7 +1296,7 @@ pub(crate) async fn in_lane<T>(
     BROWSER_LANE.scope(lane, fut).await
 }
 
-fn current_lane() -> Option<String> {
+pub(crate) fn current_lane() -> Option<String> {
     BROWSER_LANE.try_with(Clone::clone).ok().flatten()
 }
 
@@ -1335,6 +1354,38 @@ macro_rules! with_session {
 
 #[async_trait]
 impl BrowserDriver for CdpDriver {
+    fn live_handover(&self) -> bool {
+        // A browser of this computer: the live view attaches to it, and the bot gate (plus the
+        // screen gate for a visible window) covers every caller.
+        true
+    }
+
+    async fn show_to_owner(&self) -> Result<(), String> {
+        let mut guard = self.session.lock().await;
+        let sess = guard.as_mut().ok_or("the browser is not running")?;
+        if !Self::session_alive(sess) {
+            return Err("the browser was closed".into());
+        }
+        if let Some(lane) = current_lane() {
+            let i = sess
+                .lanes
+                .iter()
+                .position(|(name, _)| *name == lane)
+                .ok_or("this run has no tab of its own")?;
+            let fresh = sess.browser.new_page("about:blank").await.map_err(s)?;
+            sess.page = std::mem::replace(&mut sess.lanes[i].1, fresh);
+        }
+        sess.extra.home_tab = Some(sess.page.target_id().to_owned());
+        let _ = sess.page.bring_to_front().await;
+        if let Some(view) = &self.view
+            && view.attach_page(&sess.page).is_err()
+        {
+            let _ = view.detach_to_idle().await;
+            let _ = view.attach_page(&sess.page);
+        }
+        Ok(())
+    }
+
     fn on_desktop(&self) -> bool {
         // The owner's own browser is a window on their desktop, whatever this bot's mode says.
         self.is_attached() || (!self.desired_headless() && browser_cdp::host::has_display())
@@ -2202,10 +2253,15 @@ impl Shared {
                 views.register(target.clone());
                 cdp.view = Some(target);
             }
-            if let Some(gate) = self.control.clone() {
-                let bot_id = id.to_owned();
-                cdp.set_activity_probe(Arc::new(move || gate.computer_in_use_for_bot(&bot_id)));
-            }
+            // A page held for the owner keeps the browser open, with or without a control gate.
+            let gate = self.control.clone();
+            let bot_id = id.to_owned();
+            cdp.set_activity_probe(Arc::new(move || {
+                crate::handover::handover_hub().browser_locked(&bot_id)
+                    || gate
+                        .as_ref()
+                        .is_some_and(|g| g.computer_in_use_for_bot(&bot_id))
+            }));
             let cdp = Arc::new(cdp);
             managed.peers.lock().insert(id.into(), Arc::downgrade(&cdp));
             Arc::new(Shared {
@@ -4232,6 +4288,21 @@ impl BrowserTool {
     }
 
     async fn call_in_lane(&self, ctx: &ToolContext, input: Value) -> Result<ToolOutput, ToolError> {
+        // A mission's CAPTCHA waits for the owner on this bot's page: the bot's whole browser
+        // (every tab, the profile's cookies and storage) is the owner's until the hand-over is
+        // settled. Every browser tool of every run of the bot stops here. The pass is held for
+        // the whole call, and by the backend work the call dispatched until that work ends
+        // (also when the call is cancelled): a hold for the owner waits for it, so nothing that
+        // passed this check still runs once the page is the owner's.
+        let pass = browser_pass(ctx).await?;
+        crate::control::with_pass(pass, self.call_with_pass(ctx, input)).await
+    }
+
+    async fn call_with_pass(
+        &self,
+        ctx: &ToolContext,
+        input: Value,
+    ) -> Result<ToolOutput, ToolError> {
         if self
             .shared
             .control
@@ -4272,7 +4343,8 @@ impl BrowserTool {
                     | Op::Upload
             )
         {
-            let now = self.current_origin(ctx, &input).await;
+            // In the lane already, under this call's pass (a second pass could wait behind a hold).
+            let now = self.current_origin_in_lane(ctx, &input).await;
             if now.as_deref() != Some(expected.as_str()) {
                 return Err(exec_err(format!(
                     "the receiving frame is no longer on {expected} (it is on {}): look at the page again, then repeat the action so it can be approved for the new site",
@@ -4364,6 +4436,20 @@ impl BrowserTool {
     }
 }
 
+/// The bot's pass for one access to its browser ([`crate::handover::HandoverHub::enter_browser`]),
+/// to keep for the whole access: refused while a page of the bot is held for the owner, and a
+/// hold waits for it. A call without a bot reads without one (it has no browser to be held).
+async fn browser_pass(ctx: &ToolContext) -> Result<Option<crate::handover::GatePass>, ToolError> {
+    match ctx.bot_id.as_deref() {
+        Some(bot) => crate::handover::handover_hub()
+            .enter_browser(bot)
+            .await
+            .map(Some)
+            .ok_or_else(|| exec_err(BROWSER_HELD)),
+        None => Ok(None),
+    }
+}
+
 #[async_trait]
 impl Tool for BrowserTool {
     fn spec(&self) -> &ToolSpec {
@@ -4405,13 +4491,17 @@ impl Tool for BrowserTool {
             || (self.op == Op::Attach && attach::attaches(input))
     }
 
+    // The hooks below read the page for the approval and the run's bookkeeping, outside `call`:
+    // each takes the same pass, so none reads a page held for the owner (they answer `None`).
     async fn current_origin(&self, ctx: &ToolContext, input: &Value) -> Option<String> {
+        let _pass = browser_pass(ctx).await.ok()?;
         BROWSER_LANE
             .scope(ctx.lane.clone(), self.current_origin_in_lane(ctx, input))
             .await
     }
 
     async fn landed_tab(&self, ctx: &ToolContext) -> Option<String> {
+        let _pass = browser_pass(ctx).await.ok()?;
         BROWSER_LANE
             .scope(ctx.lane.clone(), async {
                 let shared = self.select_shared(ctx).ok()?;
@@ -4421,6 +4511,7 @@ impl Tool for BrowserTool {
     }
 
     async fn payment_page(&self, ctx: &ToolContext, input: &Value) -> Option<u64> {
+        let _pass = browser_pass(ctx).await.ok()?;
         BROWSER_LANE
             .scope(ctx.lane.clone(), async {
                 let shared = self.select_shared(ctx).ok()?;
@@ -4430,6 +4521,7 @@ impl Tool for BrowserTool {
     }
 
     async fn landed_origin(&self, ctx: &ToolContext) -> Option<String> {
+        let _pass = browser_pass(ctx).await.ok()?;
         BROWSER_LANE
             .scope(ctx.lane.clone(), async {
                 let shared = self.select_shared(ctx).ok()?;
@@ -4443,6 +4535,8 @@ impl Tool for BrowserTool {
     }
 
     async fn standing_grant(&self, ctx: &ToolContext, input: &Value) -> Option<StandingGrant> {
+        // It reads the field's frame on the page (`field_target`): not while it is held.
+        let _pass = browser_pass(ctx).await.ok()?;
         BROWSER_LANE
             .scope(ctx.lane.clone(), self.standing_grant_in_lane(ctx, input))
             .await
@@ -4453,6 +4547,8 @@ impl Tool for BrowserTool {
         ctx: &ToolContext,
         input: &Value,
     ) -> Result<Option<Value>, ToolError> {
+        // The details read the page: not while it is held for the owner (see `call_in_lane`).
+        let _pass = browser_pass(ctx).await?;
         BROWSER_LANE
             .scope(ctx.lane.clone(), self.approval_details_in_lane(ctx, input))
             .await
@@ -4544,6 +4640,12 @@ pub(crate) mod fake {
 
     #[async_trait]
     impl BrowserDriver for FakeBrowser {
+        fn live_handover(&self) -> bool {
+            true
+        }
+        async fn show_to_owner(&self) -> Result<(), String> {
+            Ok(())
+        }
         fn live_view_attached(&self) -> Option<bool> {
             *self.watched.lock()
         }
@@ -6486,6 +6588,43 @@ mod tests {
             .await
             .unwrap();
         assert!(!listed_in_lane.contains("about:blank"), "{listed_in_lane}");
+        server.kill();
+    }
+
+    #[tokio::test]
+    async fn a_page_shown_to_the_owner_becomes_the_main_tab_also_from_a_subagent_tab() {
+        let server = FakeCdp::start();
+        let dir = tempfile::tempdir().unwrap();
+        let driver = CdpDriver::new(BrowserSettings::isolated(dir.path()));
+        *driver.session.lock().await = Some(session_for(&server).await);
+        let page_in = async |lane: Option<&str>| -> String {
+            let id: Result<String, String> = BROWSER_LANE
+                .scope(lane.map(str::to_owned), async {
+                    with_session!(driver, None, false, |sess| {
+                        Ok::<String, browser_cdp::Error>(sess.page.target_id().to_string())
+                    })
+                })
+                .await;
+            id.unwrap()
+        };
+        assert_eq!(page_in(None).await, "t1");
+        // A subagent's CAPTCHA tab becomes the main tab; the subagent gets a fresh one.
+        let lane_tab = page_in(Some("run-a")).await;
+        assert_ne!(lane_tab, "t1");
+        BROWSER_LANE
+            .scope(Some("run-a".to_owned()), driver.show_to_owner())
+            .await
+            .unwrap();
+        assert_eq!(page_in(None).await, lane_tab);
+        assert_ne!(page_in(Some("run-a")).await, lane_tab);
+        {
+            let guard = driver.session.lock().await;
+            let sess = guard.as_ref().unwrap();
+            assert_eq!(sess.extra.home_tab.as_deref(), Some(lane_tab.as_str()));
+        }
+        // From the main tab nothing moves.
+        driver.show_to_owner().await.unwrap();
+        assert_eq!(page_in(None).await, lane_tab);
         server.kill();
     }
 

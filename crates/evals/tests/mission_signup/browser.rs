@@ -286,6 +286,13 @@ fn render(p: &Page, typed: &HashMap<String, String>) -> String {
 
 #[async_trait]
 impl BrowserDriver for SiteBrowser {
+    // The page the owner solves in the live view (`owner_solves_captcha`).
+    fn live_handover(&self) -> bool {
+        true
+    }
+    async fn show_to_owner(&self) -> Result<(), String> {
+        Ok(())
+    }
     async fn open(&self, url: &str, _profile: Option<&str>) -> Result<String, String> {
         let url = Url::parse(url).map_err(|e| e.to_string())?;
         self.load("GET", &url, None).await
@@ -465,6 +472,23 @@ impl BrowserDriver for SiteBrowser {
 
     async fn current_tab_id(&self) -> Option<String> {
         Some("tab-1".into())
+    }
+}
+
+impl SiteBrowser {
+    /// The owner in the live view, on the page the bot left for them: tick the CAPTCHA box and
+    /// send the form the bot filled. This drives the browser directly, as the live view does;
+    /// no tool of the bot could (its browser is locked meanwhile).
+    pub async fn owner_solves_captcha(&self) -> Result<String, String> {
+        let page = self.snapshot(false).await?;
+        let find = |label: &str| {
+            page.lines()
+                .find(|l| l.starts_with("[e") && l.contains(&format!("\"{label}\"")))
+                .and_then(|l| l[1..].split_once(']').map(|(r, _)| r.to_owned()))
+                .ok_or_else(|| format!("no {label:?} on the page:\n{page}"))
+        };
+        self.click(&find("I am not a robot")?).await?;
+        self.click(&find("Create account")?).await
     }
 }
 

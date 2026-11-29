@@ -106,6 +106,7 @@ const secondsChip = (i: Record<string, unknown>): StepChip[] => {
  */
 const TABLE: Record<string, Entry> = {
   web_search: { id: "web_search", icon: "search", chips: queryChip },
+  image_generate: { id: "image_generate", icon: "file" },
   web_research: { id: "web_research", icon: "search", chips: questionChip },
   web_research_report: { id: "research_report", icon: "file", chips: titleChip },
   web_extract: { id: "web_read", icon: "globe", chips: urlChip },
