@@ -2943,6 +2943,7 @@ impl Shared {
                 run_tool: false,
                 always_refused: false,
                 money: false,
+                phone: false,
                 run_id: ctx.run_id,
                 approval_id,
                 kind,
@@ -3550,6 +3551,7 @@ impl Shared {
             p.run_tool = run_tool;
             p.always_refused = always_refused;
             p.money = category == PermissionCategory::Money;
+            p.phone = p.money && bound;
         }
         if let Some(shot) = checkout.as_mut().and_then(|c| c.screenshot.take()) {
             self.keep_checkout_shot(call_id, shot);
@@ -3619,7 +3621,7 @@ impl Shared {
         };
 
         match verdict {
-            Ok(Verdict::Approved { scope, by }) => {
+            Ok(Verdict::Approved { scope, by, remote }) => {
                 // The policy may have tightened while this card was open.
                 // A hard deny wins over the click: do not run the tool and do
                 // not mint a grant from a decision the current policy rejects.
@@ -3663,6 +3665,7 @@ impl Shared {
                     showed_disclosure,
                     page_origin,
                     target: target.filter(|_| grantable),
+                    remote,
                 })
             }
             Ok(Verdict::Denied { by, reason }) => {
@@ -4533,9 +4536,25 @@ pub(crate) struct ExecPermit {
     /// The eligible control target the card offered a grant for. `Some` only
     /// when the card offered [`ApprovalScope::RunControl`].
     target: Option<ControlTarget>,
+    /// Approved on the phone approval page ([`AgentLoop::approve_from_phone`](crate::AgentLoop::approve_from_phone)).
+    remote: bool,
 }
 
 impl ExecPermit {
+    /// The payment guard the approved call runs with: an approval from the phone narrows an
+    /// approved checkout to [`PaymentApproval::Remote`]. A phone approval of anything but a
+    /// browser checkout bound to its payment token is refused (such a card never gets a link).
+    pub(crate) fn payment(&self, payment: PaymentApproval) -> Result<PaymentApproval, String> {
+        match payment {
+            PaymentApproval::Approved(token) if self.remote => Ok(PaymentApproval::Remote(token)),
+            _ if self.remote => Err(
+                "a payment approved from the phone covers a bound browser checkout only: decide it in the app"
+                    .into(),
+            ),
+            other => Ok(other),
+        }
+    }
+
     /// Last check before the tool runs. Holds `exec_gate` so
     /// [`install_global_policy`] cannot change the policy between this
     /// `decide` and the caller's decision to invoke the tool.
@@ -5102,8 +5121,7 @@ impl LoopGate {
                 req.tool
             )),
             Decision::Ask { .. } => {
-                Self::authorize_asked(&sh, &ctx, req, category, origin.as_deref(), payment_page)
-                    .await
+                Self::authorize_asked(&sh, &ctx, req, category, origin.as_deref()).await
             }
         };
         result?;
@@ -5151,7 +5169,6 @@ impl LoopGate {
         req: &GateRequest,
         category: PermissionCategory,
         origin: Option<&str>,
-        payment_page: Option<u64>,
     ) -> Result<(), String> {
         let details = sh
             .approval_details(ctx, &req.tool, &req.input)
@@ -5180,10 +5197,18 @@ impl LoopGate {
                 &req.input,
                 details,
                 req.control.clone(),
-                payment_page,
+                // A script's call is never offered on the phone: its card is not bound.
+                None,
             )
             .await
-            .and_then(ExecPermit::commit)
+            .and_then(|permit| {
+                if permit.remote {
+                    return Err(Some(
+                        "a script's payment is decided in the app, not from the phone".into(),
+                    ));
+                }
+                permit.commit()
+            })
             .map_err(|reason| {
                 format!(
                     "permission denied by the user{}",

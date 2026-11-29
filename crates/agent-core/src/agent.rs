@@ -2075,7 +2075,42 @@ impl AgentLoop {
         }
         self.take_pending(call_id, &[PendingKind::Approval])?
             .tx
-            .send(Verdict::Approved { scope, by })
+            .send(Verdict::Approved {
+                scope,
+                by,
+                remote: false,
+            })
+            .map_err(|_| LoopError::NoPendingApproval(call_id))
+    }
+
+    /// Approve a pending money ask once from the phone approval page (ADR
+    /// `phone-money-approval-adr.md`). Only a money card bound to its checkout is taken. The call then runs with
+    /// `PaymentApproval::Remote`, which covers one click on the approved checkout's pay button,
+    /// checked against the approved total in the click's own page task; anything else the call
+    /// would do on a payment surface is withheld.
+    ///
+    /// # Errors
+    /// [`LoopError::NoPendingApproval`] if no money ask waits under `call_id`.
+    pub fn approve_from_phone(&self, call_id: ToolCallId, by: UserId) -> Result<()> {
+        self.refuse_if_stopped(call_id)?;
+        let taken = {
+            let mut pending = self.sh.pending.lock();
+            match pending.entry(call_id) {
+                std::collections::hash_map::Entry::Occupied(entry)
+                    if entry.get().kind == PendingKind::Approval && entry.get().phone =>
+                {
+                    entry.remove()
+                }
+                _ => return Err(LoopError::NoPendingApproval(call_id)),
+            }
+        };
+        taken
+            .tx
+            .send(Verdict::Approved {
+                scope: ApprovalScope::Once,
+                by,
+                remote: true,
+            })
             .map_err(|_| LoopError::NoPendingApproval(call_id))
     }
 

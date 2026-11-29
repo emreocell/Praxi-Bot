@@ -144,6 +144,13 @@ pub enum PaymentApproval {
     Check,
     /// The owner approved this call on the identified payment document.
     Approved(u64),
+    /// The owner approved this call on the identified payment document away from the app (the
+    /// phone approval page). Narrower than [`Approved`](Self::Approved): it covers one click on
+    /// the checkout's pay button, checked against the approved total and merchant in the same
+    /// page task as the click and right after its handler ran, with requests to payment APIs
+    /// kept refused. Anything else (typing, a key, a script, a batch, another surface) is
+    /// withheld and has to be decided in the app.
+    Remote(u64),
 }
 
 /// Context supplied to every tool call.
@@ -228,7 +235,8 @@ pub struct CheckoutFacts {
     pub domain: Option<String>,
     /// The site's name as the page states it (`og:site_name`, else the title).
     pub merchant: Option<String>,
-    /// The first total-like amount the page shows (text, as shown).
+    /// The final total the page shows, as shown: only an explicitly labelled final total in one
+    /// currency, never a part of it; `None` when that is ambiguous.
     pub amount: Option<String>,
     /// A screenshot of the visible part of the page: bytes and MIME type.
     pub screenshot: Option<(Vec<u8>, &'static str)>,

@@ -672,6 +672,9 @@ pub(crate) enum Verdict {
     Approved {
         scope: ApprovalScope,
         by: UserId,
+        /// Given on the phone approval page, away from the app: a payment runs with the
+        /// narrower `PaymentApproval::Remote`.
+        remote: bool,
     },
     Denied {
         by: UserId,
@@ -756,6 +759,9 @@ pub(crate) struct Pending {
     /// (`POST /v1/approvals` refuses one that says it comes from a channel), and only such a
     /// card gets a phone approval link.
     pub money: bool,
+    /// A money card bound to its checkout (`checkout.bound`): the only card the phone approval
+    /// page may approve ([`AgentLoop::approve_from_phone`](crate::AgentLoop::approve_from_phone)).
+    pub phone: bool,
     /// The run that parked this card, so Stop can close every card of a run.
     pub run_id: RunId,
     /// The persisted approval row of this park.
