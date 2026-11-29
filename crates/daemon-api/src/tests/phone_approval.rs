@@ -802,7 +802,7 @@ async fn a_checkout_that_changes_after_the_phone_approval_is_not_paid() {
 /// Finding 2, second half: when the card cannot be bound to the payment the tool re-checks,
 /// phone approval is not offered for it (the app still decides as before).
 #[tokio::test]
-async fn only_a_checkout_bound_to_its_payment_gets_a_phone_link() {
+async fn no_checkout_gets_a_phone_link() {
     let (t, checkout) = setup_checkout(true);
     turn_on(&t).await;
     let link = |call_id: String| {
@@ -821,6 +821,27 @@ async fn only_a_checkout_bound_to_its_payment_gets_a_phone_link() {
     let (call_id, run) = ask(&t, "pay_cli").await;
     let r = link(call_id.clone()).await;
     assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{:?}", r.json());
+    assert_eq!(r.json()["error"]["code"], "phone_approval_unbound");
+    call(
+        &t,
+        Method::POST,
+        &format!("/v1/approvals/{call_id}"),
+        Some(json!({"decision": "deny"})),
+    )
+    .await;
+    wait_state(&t, &run, "succeeded").await;
+    // Even a browser-like checkout whose card is bound cannot mint a phone link.
+    let (call_id, run) = ask(&t, "pay_now").await;
+    let card = call(
+        &t,
+        Method::GET,
+        &format!("/v1/approvals?run_id={run}"),
+        None,
+    )
+    .await;
+    assert_eq!(card.json()[0]["details"]["checkout"]["bound"], true);
+    let r = link(call_id.clone()).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(r.json()["error"]["code"], "phone_approval_unbound");
     call(
         &t,

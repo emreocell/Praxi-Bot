@@ -71,8 +71,7 @@ How it is kept safe:
   Telegram by the paired owner (the same standing as a chat message from here, below a
   mission started in the app), a pasted secret is cut out before it is sent, and the
   mission runs under the bot's own limits, budgets and approval rules. Money, mail sending
-  and secrets still ask **in the app** (a payment can also be approved
-  [from your phone](#approving-a-payment-from-your-phone), with your PIN).
+  and secrets still ask **in the app**.
 - **Escaping.** Mission titles, reasons and results are the bot's words (and, through it,
   web pages'). They are quoted with links, mentions and `/commands` made harmless.
 - Answers never repeat the daemon's own error text; you get a short line that says what
@@ -101,9 +100,7 @@ flood your phone.
 
 **Money and approvals stay in the app.** A purchase, a one-time code or any other
 approval is listed as "waiting in the app", with no button here. The chat can only
-answer questions and say "try again"; it can never approve anything. (A payment
-can also be approved on your phone, with a PIN, through the link described in
-[Approving a payment from your phone](#approving-a-payment-from-your-phone).)
+answer questions and say "try again"; it can never approve anything.
 
 **What is in a message is not trusted.** Titles, reasons, results and questions come from
 the bot, and through it from web pages. They are shown as quoted lines with links,
@@ -121,67 +118,12 @@ daemon, so they also apply when it runs on a server and the app is closed.
 
 ## Approving a payment from your phone
 
-A payment is the one thing the bot still asks about at the Full level. Its card in
-the chat never has a button: **the chat alone can never approve money**, not even
-from your own paired account. If you are away from the desktop, you can still
-decide on your phone, with a second factor that never goes through Telegram.
-
-Turn it on in **Settings > Notifications > Approve payments from your phone**, in the
-app on the computer the daemon runs on (a paired desktop, even the host's administrator
-desktop, can turn phone approval off but never choose the PIN or the address):
-
-1. Choose a **PIN** of 6 to 12 digits (not your phone's unlock code). The daemon
-   keeps only a hash of it.
-2. Enter the public **https address of a tunnel** to this computer's daemon, the
-   same kind of tunnel as for [incoming webhooks](incoming-webhooks.md) (for example
-   a Cloudflare Tunnel). The daemon still listens only on `127.0.0.1`, and it only
-   answers requests whose `Host` is a local name: set the tunnel to send
-   `Host: 127.0.0.1` (for Cloudflare Tunnel, `httpHostHeader: 127.0.0.1`).
-
-From then on, a payment card in the chat carries a link instead of a button, but only
-for a payment the bot can hold to exactly what you approve:
-
-- the bot wants to click a pay button (such as **Place order** or **Pay now**) on a
-  shop's checkout page in its browser (a bot at the Full level);
-- the page shows one clearly labelled final total (**Total**, **Order total**,
-  **Amount due**) in one currency. A subtotal, shipping, tax or discount line is never
-  taken as the amount, and a page with two different totals or two currencies is not
-  offered on the phone;
-- the page has no card number form and is not a payment provider's own page (such as
-  Stripe Checkout): there the amount is settled by the provider, which the bot cannot
-  check.
-
-Everything else (typing card details, a payment program, an app, a script, several
-steps at once, a page that changed while it was read) is decided in the desktop app
-only:
-
-- The link works **once**, for **10 minutes**, and only for that one payment. A new
-  card for the same payment replaces the old link.
-- The page first shows the merchant, the site, the amount and what the bot asked
-  for, then asks for your **PIN**. Only after the right PIN does it show a
-  screenshot of the checkout page and the **Approve this payment** and **Deny**
-  buttons. Approving allows this one payment; it is never a standing permission.
-- Merchant, amount and the screenshot are what the checkout page itself shows, and a
-  page can lie. The **site** is the address the bot's browser is on: check it.
-- Your approval holds only for the checkout you saw, and for one click on its pay
-  button. The bot checks the page and clicks in one step, so nothing on the page can
-  change in between; if the page, its total or its merchant changed, nothing is clicked
-  and you are asked again with a new card. If the click itself changes the total, the bot
-  stops the page and tells you instead of going on.
-- What a shop's own server charges after the click is beyond what the bot can see. Check
-  your bank or card statement as usual.
-- Three wrong PINs burn a link. Five wrong PINs within 15 minutes lock phone
-  approval for 15 minutes (the settings show until when), across all links, even
-  when they are tried at the same time.
-- A link stops working when it is used, when it expires, when you decide in the
-  app, and when you change the PIN or turn phone approval off, even if you do that
-  while the phone is sending your decision.
-- **Check the address before you type the PIN.** Someone who controls the chat could
-  send a link to a look-alike page. Your PIN on the real page is what approves.
-
-Without a PIN (the default), payments are approved only in the desktop app, as
-before. The design and its threat model are in
-[the phone approval ADR](../design/phone-money-approval-adr.md).
+Payments must currently be decided in the desktop app. Telegram shows “decide in the app”;
+no payment approval link is offered. A browser checkout can send a charge for a different
+amount during a click, so checking what the page displays cannot enforce the actual charge.
+Phone approval may be reconsidered for an integration with a trusted payment boundary, such
+as a provider API that authorizes the exact amount. See the
+[phone approval ADR](../design/phone-money-approval-adr.md).
 
 ## Language
 

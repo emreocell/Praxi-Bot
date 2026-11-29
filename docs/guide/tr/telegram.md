@@ -65,65 +65,19 @@ Nasıl güvende tutulur:
 - **Yeni görev, başka sohbet metinleri gibidir.** Hedefi, eşleşmiş sahip tarafından Telegram'da yazılmış diye
   etiketlenir (buradan gelen sohbet mesajıyla aynı konum; uygulamada başlatılan görevin bir altında), yapıştırdığın
   bir gizli bilgi gönderilmeden önce kesilir ve görev botun kendi sınırları, bütçeleri ve onay kurallarıyla çalışır.
-  Para, e-posta gönderme ve gizli bilgiler yine **uygulamada** sorar (bir ödemeyi PIN'inle
-  [telefondan da onaylayabilirsin](#bir-ödemeyi-telefondan-onaylamak)).
+  Para, e-posta gönderme ve gizli bilgiler yine **uygulamada** sorulur.
 - **Kaçış.** Görev başlıkları, nedenler ve sonuçlar botun (ve onun üzerinden web sayfalarının) sözleridir. Bağlantılar,
   anmalar ve `/komutlar` zararsız hâle getirilerek alıntı olarak gösterilir.
 - Yanıtlar daemon'ın kendi hata metnini tekrarlamaz; ne yapacağını söyleyen kısa bir satır alırsın.
 
 ## Bir ödemeyi telefondan onaylamak
 
-Ödeme, Tam seviyede botun hâlâ sorduğu tek şeydir. Sohbetteki ödeme kartında hiçbir zaman düğme olmaz:
-**para tek başına sohbetten asla onaylanamaz**, kendi eşleştirdiğin hesaptan bile. Masaüstünden uzaktaysan
-yine de telefonundan karar verebilirsin; bunun için Telegram'dan hiç geçmeyen ikinci bir doğrulama gerekir.
-
-Bunu daemon'un çalıştığı bilgisayardaki uygulamada **Ayarlar > Bildirimler > Ödemeleri telefondan onayla**
-bölümünden aç (eşleştirilmiş bir masaüstü, sunucunun yönetici masaüstü bile, telefondan onayı kapatabilir ama
-PIN'i ya da adresi asla seçemez):
-
-1. 6 ile 12 rakamlık bir **PIN** seç (telefonunun kilit kodu olmasın). Daemon yalnızca özetini saklar.
-2. Bu bilgisayardaki daemon'a giden bir **tünelin herkese açık https adresini** gir;
-   [gelen webhook'lardaki](incoming-webhooks.md) gibi bir tünel (örneğin Cloudflare Tunnel). Daemon yine
-   yalnızca `127.0.0.1` üzerinde dinler ve yalnızca `Host` değeri yerel bir ad olan isteklere yanıt verir:
-   tüneli `Host: 127.0.0.1` gönderecek şekilde ayarla (Cloudflare Tunnel için `httpHostHeader: 127.0.0.1`).
-
-Bundan sonra sohbetteki ödeme kartında düğme yerine bir bağlantı olur; ama yalnızca botun tam olarak senin
-onayladığın şeye bağlı kalabildiği bir ödeme için:
-
-- bot, tarayıcısındaki bir mağazanın ödeme sayfasında bir ödeme düğmesine (**Siparişi ver**, **Ödeme yap**
-  gibi) tıklamak istiyor (Tam seviyedeki bir bot);
-- sayfa, tek para biriminde, açıkça son toplam olarak yazılmış tek bir tutar gösteriyor (**Toplam**,
-  **Ödenecek tutar**, **Genel toplam**). Ara toplam, kargo, vergi ya da indirim satırı asla tutar olarak
-  alınmaz; iki farklı toplam ya da iki para birimi gösteren bir sayfa telefona gönderilmez;
-- sayfada kart numarası formu yok ve sayfa bir ödeme sağlayıcısının kendi sayfası değil (Stripe Checkout
-  gibi): orada tutarı sağlayıcı belirler, bot bunu denetleyemez.
-
-Geri kalan her şey (kart bilgisi yazmak, bir ödeme programı, bir uygulama, bir betik, tek seferde birkaç
-adım, okunurken değişen bir sayfa) yalnızca masaüstü uygulamasında onaylanır:
-
-- Bağlantı **bir kez**, **10 dakika** boyunca ve yalnızca o ödeme için çalışır. Aynı ödeme için yeni bir kart
-  eski bağlantının yerini alır.
-- Sayfa önce satıcıyı, siteyi, tutarı ve botun ne istediğini gösterir, sonra **PIN**'ini sorar. Ödeme
-  sayfasının ekran görüntüsünü ve **Bu ödemeyi onayla** ile **Reddet** düğmelerini ancak doğru PIN'den sonra
-  gösterir. Onay yalnızca bu tek ödemeye izin verir; asla kalıcı bir izin değildir.
-- Satıcı, tutar ve ekran görüntüsü ödeme sayfasının kendi gösterdiğidir ve bir sayfa yalan söyleyebilir.
-  **Site** ise botun tarayıcısının açık olduğu adrestir: onu kontrol et.
-- Onayın yalnızca gördüğün ödeme sayfası ve onun ödeme düğmesine tek bir tıklama için geçerlidir. Bot sayfayı
-  kontrol etmeyi ve tıklamayı tek adımda yapar, arada sayfada hiçbir şey değişemez; sayfa, toplam ya da satıcı
-  değiştiyse hiçbir şeye tıklanmaz ve yeni bir kartla sana yeniden sorulur. Tıklamanın kendisi toplamı
-  değiştirirse bot devam etmez, sayfayı durdurur ve sana haber verir.
-- Tıklamadan sonra mağazanın kendi sunucusunun ne çektiğini bot göremez. Banka ya da kart hareketlerini her
-  zamanki gibi kontrol et.
-- Üç yanlış PIN bir bağlantıyı yakar. 15 dakika içinde beş yanlış PIN, telefondan onayı 15 dakika kilitler
-  (ayarlar ne zamana kadar olduğunu gösterir); bu sınır tüm bağlantılar için ortaktır ve PIN'ler aynı anda
-  denense bile aşılamaz.
-- Bağlantı kullanıldığında, süresi dolduğunda, uygulamada karar verdiğinde, PIN'i değiştirdiğinde ya da
-  telefondan onayı kapattığında çalışmaz olur; bunu telefon kararını gönderirken yapsan bile.
-- **PIN'i yazmadan önce adresi kontrol et.** Sohbeti ele geçiren biri benzer görünen bir sayfaya bağlantı
-  gönderebilir. Onayı veren, gerçek sayfaya yazdığın PIN'dir.
-
-PIN yoksa (varsayılan) ödemeler eskisi gibi yalnızca masaüstü uygulamasında onaylanır. Tasarım ve tehdit
-modeli [telefondan onay ADR'sinde](../../design/phone-money-approval-adr.md) (İngilizce).
+Ödemelere şu anda masaüstü uygulamasında karar verilir. Telegram “uygulamada karar ver” der;
+ödeme onay bağlantısı sunulmaz. Tarayıcıdaki ödeme sayfası, tıklama sırasında gösterilenden
+farklı bir tutar gönderebilir; sayfadaki tutarı kontrol etmek gerçek ödemeyi güvenceye almaz.
+Tam tutarı yetkilendiren bir ödeme sağlayıcısı API'si gibi güvenilir bir ödeme sınırı olan
+entegrasyonlar için telefondan onay yeniden değerlendirilebilir. Ayrıntılar
+[telefondan onay ADR'sinde](../../design/phone-money-approval-adr.md) (İngilizce).
 
 ## Dil
 

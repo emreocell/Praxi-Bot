@@ -1,6 +1,6 @@
 # ADR: Approving money asks from the phone
 
-Status: accepted. Builds on [Telegram approval cards](telegram-approval-cards-adr.md) and the
+Status: amended 2026-11-29: phone approval is unavailable for all current asks. Builds on [Telegram approval cards](telegram-approval-cards-adr.md) and the
 [threat model](threat-model.md). Code: `crates/daemon-api/src/phone_approval.rs`,
 `crates/agent-core/src/approval.rs` (money flag and checkout facts),
 `crates/builtin-tools/src/browser/payment.rs` (checkout facts),
@@ -16,8 +16,8 @@ that reaches a checkout waits until it is parked. The owner wants to decide from
 A Telegram chat is a weak credential: the account can be stolen, the chat can be read by
 someone holding the phone unlocked, a card can be forwarded, and Telegram's servers see
 everything. The Telegram ADR therefore keeps every high-risk decision on the desktop. This ADR
-adds a path for money that keeps that property: **what Telegram carries is never enough to
-approve a payment.**
+retains infrastructure for a possible future path: **what Telegram carries is never enough to
+approve a payment.** All current money asks are decided in the app.
 
 ## Assets
 
@@ -37,7 +37,7 @@ approve a payment.**
 | A token-only API caller (CLI engine, MCP client) | the general API token | mint links, read or change the PIN |
 | A paired device (desktop peer, phone, node, host) | its peer role | anything under `/v1/phone-approval` (refused like incoming webhooks) |
 | An administrator desktop of a host | the host's administration role | set or change the PIN or the tunnel address, mint a link or open the page (it may read the settings and turn phone approval off: that only takes the phone path away) |
-| A checkout page | the DOM, page script | get a phone approval of one amount or merchant spent on another (the approval is bound to what the page showed, re-checked right before paying) |
+| A checkout page | the DOM, page script | obtain a phone approval for a browser payment |
 
 ## Decision
 
@@ -55,8 +55,7 @@ approve a payment.**
 2. **Telegram alone cannot approve money: enforced in layers.**
    - The agent loop never labels a money card `risk: low`, and the Telegram and Discord
      bridges give a card with `money_movement` no button whatever its label says.
-   - The Telegram card for a money ask still has no callback buttons. It shows a link to the
-     page and says the PIN is needed. A forged or replayed callback for a money `call_id` finds
+   - The Telegram card for a money ask still has no callback buttons or phone link and says to decide in the app. A forged or replayed callback for a money `call_id` finds
      no pending entry in the bridge and is refused (existing rule). Discord keeps "decide in
      the app" for money (no link yet; it would reuse the same endpoint).
    - The daemon refuses `approve` on `POST /v1/approvals/{call_id}` for a money ask when the
@@ -67,9 +66,7 @@ approve a payment.**
    - The page itself never accepts a decision without the PIN in the same flow.
 3. **The link is a one-time nonce, bound to the exact ask, 10-minute TTL.**
    - Only the owner key can mint (`POST /v1/phone-approval/links`, owner route; the Telegram
-     bridge holds the owner key). A link is minted only for a pending approval whose card is
-     a money ask (`money_movement`) **bound to its checkout** (`checkout.bound`, decision 6),
-     never for any other card (`422 phone_approval_unbound`; the card says "decide in the app").
+     bridge holds the owner key). No current ask is eligible for a link (`422 phone_approval_unbound`; the card says "decide in the app"). The infrastructure is retained for a future trusted integration.
    - **Settings generation.** Every change of the settings (on, new PIN or address, off) bumps
      a generation and drops every link. Minting reads the settings and their generation, and
      stores the link only if, under the same lock, the generation is unchanged and phone
@@ -134,11 +131,7 @@ approve a payment.**
      of the page, of its amount or of its merchant on the same document withholds the payment
      ("not the one the owner approved"): nothing is paid, and the model has to ask again,
      which builds a new card from the page as it is now.
-   - The card's facts carry the token they were read for (`CheckoutFacts::binding`), set only
-     if the page held still while they were read (same document, URL and claims before and
-     after the screenshot). The loop marks the card `checkout.bound` only when that token is
-     the one the call runs with and the domain and amount are known. Then the facts and the
-     screenshot the owner approves are exactly what the tool re-checks.
+   - Browser checkout facts never make a card eligible for a phone link.
    - **The final total.** The amount is read only from rows the page labels as the final
      total (`Total`, `Order total`, `Grand total`, `Amount due`, `Toplam`, `Ödenecek tutar`,
      ...). Rows of parts of it (`Subtotal`, `Ara toplam`, `Shipping`, `Tax`, `Discount`,
@@ -149,37 +142,12 @@ approve a payment.**
      converted amount next to it, a row that also shows a subtotal) leaves the amount unread:
      the card is not bound and is decided in the app. A total that changes while the subtotal
      stays changes the token.
-   - **Not bound, no phone.** A money ask that is not a browser checkout (a payment CLI, a
-     payment app action, a script of the model's own), a checkout below the Full level (no
-     payment token), a page without a document identity, without an unambiguous final total,
-     or one that changed while it was read is never offered on the phone; it is decided in
-     the app as before.
-   - **What the phone may approve: one guarded click (second security review).** The page can
-     change between any check and the action, and for typing, a key, a script, a batch or a
-     card form the browser has no single moment where the amount is checked and the payment
-     committed. So a phone link is minted only for a card the daemon can enforce, and the
-     card's binding is kept only then:
-     - the call is one `browser_click` (not a batch step) on an element whose label is a pay
-       button (`Place order`, `Pay now`, `Ödeme yap`, `Siparişi ver`, ...);
-     - the page is the merchant's own (not a payment provider's hosted page such as
-       `checkout.stripe.com`) and shows no card field or payment provider frame (those pay
-       through the provider's API from the page, whose amount the daemon cannot check);
-     - the final total is unambiguous (above).
-     Anything else (fill, select, press, eval, a batch, another element) is decided in the app.
-   - **How a phone approval runs.** The agent loop takes a decision from the phone page only
-     for a pending card it marked bound itself (`AgentLoop::approve_from_phone`; any other card
-     keeps waiting for the app), and hands the tool `PaymentApproval::Remote(token)`, never
-     `Approved`. The browser tool then turns the block of requests to payment APIs **on**
-     and keeps it on (an approval in the app lifts it for the approved action; one from the
-     phone never does), re-reads the page and checks the token, and clicks with
-     `Runtime.callFunctionOn` on the pay button: one page task that compares the page (address,
-     merchant and every total row) with what was read for the approval, clicks, and compares
-     again after the click handlers ran. No timer, network response or other actor of the page
-     runs inside a task, so the page cannot change between the last check and the click. If
-     the click handler itself changed the checkout or the address, the navigation it started
-     is stopped (`window.stop()`) and the tool fails ("do not retry"). Any other tool, a click
-     on another element or in a batch, a desktop payment window, or a script's call approved
-     from the phone is refused ("decide it in the app").
+   - **No browser phone approval.** A page can change the amount, send a charge to its own
+     server, and restore the display during a click. Comparing the DOM before and after the
+     click cannot undo the request, and payment host heuristics cannot establish a trusted
+     boundary. All browser money asks must be decided in the app. Phone approval can be
+     reconsidered for an integration that authorizes the exact amount at a trusted payment
+     boundary, such as a provider API driven by the daemon.
 7. **Audit.** Every mint, unlock failure, lock-out, approval and denial from the phone is an
    audit row (`phone_approval.*`) with the `call_id`, never the nonce or the PIN.
 8. **What stays as it is.** The owner key, its owner-route table and the paired-device rules
@@ -203,18 +171,9 @@ approve a payment.**
   can keep showing the approved amount while it charges another: the binding is to what the
   page shows, as the browser reads it, not to the payment processor's record (the daemon has
   none). That is true on the desktop card too; the domain is the reliable fact.
-- **The last moment.** For an approval in the app, the page is re-checked right before each
-  action, not atomically with it: a page that changes in the milliseconds between the check
-  and the action is not caught. For a phone approval the check and the click are one page
-  task (decision 6), so this gap is closed there; what the page's own script does after the
-  click (a timer that changes the order and submits it again, a request to the merchant's
-  server with another amount) is the "lying pages" risk above: the daemon cannot see what
-  the merchant's server charges. Requests to known payment APIs stay refused after a phone
-  approval, so a page cannot tokenise a card through them afterwards.
-- **Narrow on purpose.** Card forms, payment providers' pages and multi-step checkouts are
-  not approved from the phone. A trusted payment transaction boundary (a payment API the
-  daemon drives itself, with the amount in the request) would be needed for them; until
-  then they are decided in the app.
+- **The last moment.** An approval in the app checks the page before each action, but a
+  browser page can change what it charges during the action. Phone approval is unavailable
+  until an integration can enforce the exact amount at a trusted payment boundary.
 - **Code inside the daemon with the owner key** (an unrestricted shell on the same OS account)
   can approve anything already; this ADR does not change that standing.
 

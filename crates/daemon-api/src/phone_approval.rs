@@ -13,8 +13,8 @@
 //! the address (`peer.rs`, and [`put_phone_approval`] itself): an administrator desktop may read
 //! the settings and turn phone approval off, never choose the second factor.
 //!
-//! Only a money ask whose checkout is bound to the payment the tool re-checks before it pays
-//! (`checkout.bound` on the card, see `agent-core`'s `request_approval`) gets a link.
+//! No current money ask is eligible for a phone link: browser checkout amounts cannot be
+//! enforced at a trusted payment boundary.
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
@@ -268,16 +268,10 @@ fn ask_digest(a: &ApprovalDto) -> [u8; 32] {
     .as_bytes())
 }
 
-/// The card says its checkout facts were read for the payment token the tool re-checks right
-/// before it pays (`agent-core` sets `checkout.bound`): only such an ask may be approved on the
-/// phone. A money ask from a payment program, an app or a page that changed while it was read
-/// is decided in the app.
-fn checkout_bound(a: &ApprovalDto) -> bool {
-    a.details
-        .as_ref()
-        .and_then(|d| d.pointer("/checkout/bound"))
-        .and_then(serde_json::Value::as_bool)
-        == Some(true)
+/// No current ask has a trusted boundary that authorizes its exact payment amount.
+fn phone_eligible(_a: &ApprovalDto) -> bool {
+    // No current integration can authorize the exact amount at a trusted payment boundary.
+    false
 }
 
 /// The pending money ask `call`, if it still waits.
@@ -553,10 +547,6 @@ pub(crate) async fn create_phone_link(
             "phone approval is off: turn it on in the app",
         )
     };
-    let (config, generation) = {
-        let mut book = s.phone_book().lock();
-        (book.config(&s).ok_or_else(off)?, book.generation)
-    };
     if !s.agent().is_pending(call) {
         return Err(ApiError::not_found(format!("approval {}", input.call_id)));
     }
@@ -567,13 +557,17 @@ pub(crate) async fn create_phone_link(
             "only a payment can be approved from the phone",
         ));
     };
-    if !checkout_bound(&ask) {
+    if !phone_eligible(&ask) {
         return Err(ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             codes::UNBOUND,
-            "this payment is not bound to a checkout the bot re-checks before it pays: decide it in the app",
+            "phone approval is not available for this ask: decide it in the app",
         ));
     }
+    let (config, generation) = {
+        let mut book = s.phone_book().lock();
+        (book.config(&s).ok_or_else(off)?, book.generation)
+    };
     let nonce = random32();
     let mut book = s.phone_book().lock();
     // The settings may have changed (new PIN or address, turned off) since they were read
@@ -668,7 +662,7 @@ fn bound_ask(
 ) -> Option<ApprovalDto> {
     let ask = pending_money_ask(s, call).ok().flatten();
     match ask {
-        Some(a) if ct_eq(&ask_digest(&a), digest) && checkout_bound(&a) => Some(a),
+        Some(a) if ct_eq(&ask_digest(&a), digest) && phone_eligible(&a) => Some(a),
         _ => {
             s.phone_book().lock().links.remove(key);
             None

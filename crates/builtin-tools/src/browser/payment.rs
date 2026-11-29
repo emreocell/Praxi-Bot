@@ -438,15 +438,11 @@ impl BrowserTool {
             })
     }
 
-    // Each batch step goes through its single tool here, after taking
-    // control. A page can enter checkout while an earlier step runs.
-    //
-    // `Some` only for a payment approved from the phone: the click must then be made with
-    // [`guarded_click`], which checks the page against the approval in the same page task.
+    // Each action is checked before it reaches the browser.
     pub(super) async fn check_payment_approval(
         &self,
         target: Option<&str>,
-    ) -> Result<Option<GuardedPayment>, ToolError> {
+    ) -> Result<(), ToolError> {
         let payment = PAYMENT_APPROVAL.try_with(Clone::clone).unwrap_or_default();
         let driver = &*self.shared.driver;
         let valid = match payment {
@@ -457,146 +453,32 @@ impl BrowserTool {
             }
             PaymentApproval::Approved(approved) => {
                 let url = driver.current_url().await;
-                // An approval of an unbound page binds nothing: two pages without an identity
-                // are not the same document.
                 let same = approved != UNBOUND
                     && document_token(driver, url.as_deref()).await == Some(approved);
                 if same {
-                    // The owner approved a payment on this document: its own requests to a payment
-                    // API (a checkout tokenising a card) must go through.
                     let _ = driver.set_payment_block(false).await;
                 } else if approved != UNBOUND {
                     return Err(ToolError::PermissionDenied(NOT_APPROVED.into()));
                 }
                 same
             }
-            PaymentApproval::Remote(approved) => {
-                return self
-                    .remote_payment(driver, approved, target)
-                    .await
-                    .map(Some);
+            PaymentApproval::Remote(_) => {
+                return Err(ToolError::PermissionDenied(
+                    "Phone approval is not available for browser payments; decide in the app."
+                        .into(),
+                ));
             }
         };
         if !valid {
             return Err(ToolError::PermissionDenied(
-                "Payment input withheld. Take a fresh snapshot and request the payment action as a separate call."
-                    .into(),
+                "Payment input withheld. Take a fresh snapshot and request the payment action as a separate call.".into(),
             ));
         }
-        Ok(None)
-    }
-
-    /// A payment approved from the phone: one `browser_click` on the checkout's pay button, on
-    /// the page the owner approved. Requests to payment APIs are refused before anything is
-    /// read and stay refused (the daemon cannot check their amount); the page is read once more
-    /// here and handed to [`guarded_click`], which compares it again in the click's own task.
-    async fn remote_payment(
-        &self,
-        driver: &dyn BrowserDriver,
-        approved: u64,
-        target: Option<&str>,
-    ) -> Result<GuardedPayment, ToolError> {
-        let refuse = |why: &str| {
-            Err(ToolError::PermissionDenied(format!(
-                "Payment input withheld: {why} Take a fresh snapshot and request the payment again; decide it in the app."
-            )))
-        };
-        let Some(target) = target.filter(|_| self.op == Op::Click && !super::step_guard().batch)
-        else {
-            return refuse(
-                "a payment approved from the phone covers one click on the checkout's pay button, nothing else.",
-            );
-        };
-        if !driver
-            .ref_identity(target)
-            .await
-            .is_some_and(|(_, label)| payment_label(&label))
-        {
-            return refuse("the element is not the checkout's pay button.");
-        }
-        if let Err(e) = driver.set_payment_block(true).await {
-            return refuse(&format!(
-                "requests to payment APIs could not be kept refused ({e})."
-            ));
-        }
-        let epoch = driver.capture_epoch().await;
-        let url = driver.current_url().await;
-        let page = read_page(driver).await;
-        let claims = claims_of(&page);
-        let same = approved != UNBOUND
-            && claims.amount.is_some()
-            && epoch.is_some_and(|e| token_of(&e, url.as_deref(), &claims) == approved);
-        match url.filter(|_| same) {
-            Some(href) => Ok(GuardedPayment { page, href }),
-            None => Err(ToolError::PermissionDenied(NOT_APPROVED.into())),
-        }
+        Ok(())
     }
 }
 
 const NOT_APPROVED: &str = "Payment input withheld: the checkout is not the one the owner approved (its page, amount or merchant changed). Take a fresh snapshot and request the payment action again; the owner is asked again.";
-
-/// Whether a money card for this call may be approved from the phone ([`read_checkout`]'s
-/// binding is kept only then): a single `browser_click` on a pay button, on a page that is not
-/// a payment provider's own and shows no card or provider form. Those pay through a provider's
-/// API from the browser, whose amount the daemon cannot check, and such requests stay refused
-/// on a phone approval: they are decided in the app.
-pub(super) async fn phone_eligible(op: Op, driver: &dyn BrowserDriver, input: &Value) -> bool {
-    let Some(target) = input["ref"].as_str().filter(|_| op == Op::Click) else {
-        return false;
-    };
-    let provider = driver
-        .current_url()
-        .await
-        .and_then(|u| url::Url::parse(&u).ok())
-        .is_none_or(|u| provider_page(&u));
-    !provider
-        && driver
-            .ref_identity(target)
-            .await
-            .is_some_and(|(_, label)| payment_label(&label))
-        && !driver.has_payment_form().await
-}
-
-/// A payment approved from the phone, ready to click: the page as read for the approval and
-/// its address. [`guarded_click`] clicks only while the page still shows exactly this.
-#[derive(Debug, Clone)]
-pub(super) struct GuardedPayment {
-    page: Value,
-    href: String,
-}
-
-/// What [`BrowserDriver::guarded_click`] did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Guarded {
-    /// The page showed the approved checkout before and right after the click.
-    Clicked,
-    /// The page was not the approved checkout: nothing was clicked.
-    Refused,
-    /// The click ran, and its handler changed the checkout or left the page: loading the next
-    /// page was stopped.
-    Changed,
-}
-
-/// Click a payment approved from the phone ([`GuardedPayment`]).
-pub(super) async fn guarded_click(
-    driver: &dyn BrowserDriver,
-    r: &str,
-    payment: GuardedPayment,
-) -> Result<String, String> {
-    match driver
-        .guarded_click(r, &payment.page, &payment.href)
-        .await?
-    {
-        Guarded::Clicked => Ok(format!(
-            "Clicked {r}: the checkout showed the total and merchant the owner approved before and right after the click. Requests to payment APIs stay refused on this page."
-        )),
-        Guarded::Refused => Err(NOT_APPROVED.into()),
-        Guarded::Changed => Err(
-            "The checkout changed while the pay button was clicked (its total, merchant or page): loading the next page was stopped and requests to payment APIs stay refused. Do not retry: take a fresh snapshot and tell the owner what the page shows now; a new payment is asked again."
-                .into(),
-        ),
-    }
-}
 
 /// Page function that reads the merchant (`og:site_name`, else the title) and every visible
 /// short text that may label a total, with the text of the row it sits in (the nearest
@@ -630,27 +512,6 @@ pub(super) const COLLECT_FN: &str = r#"function () {
 /// The expression that runs [`COLLECT_FN`].
 pub(super) fn checkout_facts_js() -> String {
     format!("({COLLECT_FN})()")
-}
-
-/// Page function called on the pay button (`this`) with the page as read for the approval
-/// (`expected`, from [`COLLECT_FN`]) and its address: in one task, so no timer, network
-/// response or other actor of the page runs in between, it compares the page, clicks, and
-/// compares again after the click handlers ran. A change after the click stops the navigation
-/// the click started. Returns `"clicked"`, `"refused"` or `"changed"`.
-pub(super) fn guarded_click_fn() -> String {
-    format!(
-        r"function (expected, href) {{
-  const collect = ({COLLECT_FN});
-  const same = (a, b) => !!a && !!b && a.site === b.site && Array.isArray(a.rows)
-    && Array.isArray(b.rows) && a.rows.length === b.rows.length
-    && a.rows.every((r, i) => r.label === b.rows[i].label && r.row === b.rows[i].row);
-  if (window !== window.top || location.href !== href || !this.isConnected
-      || !same(collect(), expected)) return 'refused';
-  this.click();
-  if (location.href !== href || !same(collect(), expected)) {{ window.stop(); return 'changed'; }}
-  return 'clicked';
-}}"
-    )
 }
 
 /// Longest merchant or amount text kept.
