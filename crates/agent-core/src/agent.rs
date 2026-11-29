@@ -2364,23 +2364,21 @@ impl AgentLoop {
     /// settled (it ran out, a restart lost it, the owner settled its item by hand, or an answer
     /// settled it but did not get to unlock). The hub is read first, so a lock committed after
     /// that read is never let go by this sweep; a hand-over this ledger does not know is left
-    /// alone.
-    pub fn sweep_parked_handovers(&self) {
+    /// alone. Returns the call ids still held afterwards: the ledger must not prune their rows.
+    #[must_use]
+    pub fn sweep_parked_handovers(&self) -> Vec<String> {
         let hub = builtin_tools::handover_hub();
         let held = hub.committed_parked();
-        if held.is_empty() {
-            return;
+        if !held.is_empty()
+            && let Some(store) = self.sh.mission_store.read().clone()
+            // A ledger error keeps every lock: the next sweep tries again.
+            && let Ok(settled) = store.settled_live_handovers(&held)
+        {
+            for key in settled {
+                hub.release_parked(&key);
+            }
         }
-        let Some(store) = self.sh.mission_store.read().clone() else {
-            return;
-        };
-        // A ledger error keeps every lock: the next sweep tries again.
-        let Ok(settled) = store.settled_live_handovers(&held) else {
-            return;
-        };
-        for key in settled {
-            hub.release_parked(&key);
-        }
+        hub.held_pages()
     }
 
     /// The [`tool_registry::Elicitor`] to install into the MCP bridge: a server's

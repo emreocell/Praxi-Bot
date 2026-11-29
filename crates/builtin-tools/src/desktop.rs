@@ -125,6 +125,8 @@ impl Default for DesktopSettings {
 }
 
 const MAX_MARKS: usize = 60;
+/// Every desktop tool refuses while a browser page held for the owner is a window on the screen.
+pub(crate) const DESKTOP_HELD: &str = "a browser page on this computer's screen is held for the owner, who has to finish a CAPTCHA on it; no desktop tool looks at or drives the screen until the owner answers or the hand-over expires: work on something that needs neither the desktop nor that browser, or end this session";
 const MAX_WINDOWS_SHOWN: usize = 40;
 const LAUNCH_POLL: Duration = Duration::from_millis(100);
 
@@ -3620,16 +3622,14 @@ impl Tool for DesktopTool {
                 | Op::Window
                 | Op::ClipboardWrite
         );
-        // The bot's browser window is held for the owner (a mission's CAPTCHA): the desktop is
-        // not a way around that lock either.
-        if drives
-            && ctx
-                .bot_id
-                .as_deref()
-                .is_some_and(|bot| hub.held_on_desktop(bot))
-        {
-            return Err(exec_err(crate::browser::BROWSER_HELD));
-        }
+        // A page held for the owner (a mission's CAPTCHA, of THIS bot or any other) is a window
+        // on this screen: the desktop is not a way around that lock, for looking (a screenshot,
+        // the accessibility tree, focusing it, waiting on it) as little as for input. The pass
+        // is kept for the whole call, so a hold that starts waits for it to end.
+        let _pass = hub
+            .enter_desktop()
+            .await
+            .ok_or_else(|| exec_err(DESKTOP_HELD))?;
         if drives
             && crate::browser::in_lane(ctx.lane.clone(), hub.captcha_on_screen(&ctx.run_id)).await
         {

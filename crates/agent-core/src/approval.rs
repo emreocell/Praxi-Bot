@@ -4171,20 +4171,28 @@ impl Shared {
         let Some(store) = store.clone() else {
             return give_up("the page could not be kept for the owner");
         };
-        // 1. Lock the bot's browser: from here on nothing of the bot moves the page.
-        if let Err(refused) = hub.park(&run, &call, &bot).await {
-            return give_up(match refused {
-                builtin_tools::ParkRefused::BotBusy => {
-                    "this bot's browser is already held for the owner on another page"
-                }
-                builtin_tools::ParkRefused::Full => {
-                    "the app already keeps as many pages for the owner as it allows"
-                }
-                builtin_tools::ParkRefused::NotArmed | builtin_tools::ParkRefused::PageGone => {
-                    "the page could not be kept for the owner"
-                }
-            });
-        }
+        // 1. Lock the bot's browser: from here on nothing of the bot moves the page. Until the
+        //    ledger row below exists the lock is a reservation `held` owns: an early return, or
+        //    this future being dropped (the session stopped), lets go of it and its slot.
+        let held = match hub.park(&run, &call, &bot).await {
+            Ok(held) => held,
+            Err(refused) => {
+                return give_up(match refused {
+                    builtin_tools::ParkRefused::BotBusy => {
+                        "this bot's browser is already held for the owner on another page"
+                    }
+                    builtin_tools::ParkRefused::Full => {
+                        "the app already keeps as many pages for the owner as it allows"
+                    }
+                    builtin_tools::ParkRefused::Busy => {
+                        "another browser call of this bot kept running, so the page could not be handed to the owner"
+                    }
+                    builtin_tools::ParkRefused::NotArmed | builtin_tools::ParkRefused::PageGone => {
+                        "the page could not be kept for the owner"
+                    }
+                });
+            }
+        };
         // 2. Record it with its absolute deadline. Anything but a recorded row lets go of the
         //    browser again (nothing in the ledger holds it).
         let now = storage::now_ms();
@@ -4205,11 +4213,13 @@ impl Shared {
         );
         let item = match parked {
             Ok(missions::Park::Parked(item)) => {
-                hub.commit_parked(&call);
+                // The ledger owns the lock now: the sweep lets go of it once the row is settled.
+                // `false`: an owner answer settled the new row and let go of it already.
+                let _still_held = held.commit();
                 item
             }
             other => {
-                hub.release_parked(&call);
+                drop(held);
                 return match other {
                     Ok(missions::Park::NoSoleItem) => (
                         // The page can only be kept for the item it stops: the model names it first.

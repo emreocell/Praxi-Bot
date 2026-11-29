@@ -1447,7 +1447,7 @@ async fn a_failed_settlement_keeps_the_browser_locked_and_the_sweep_lets_go_afte
     );
     assert!(builtin_tools::handover_hub().browser_locked(&bot));
     // The sweep leaves an open hand-over locked.
-    lp.sweep_parked_handovers();
+    let _still_held = lp.sweep_parked_handovers();
     assert!(builtin_tools::handover_hub().browser_locked(&bot));
     // The ledger settles it without the answer (the owner skipped the item by hand): the
     // sweep lets go of the browser only now.
@@ -1473,7 +1473,7 @@ async fn a_failed_settlement_keeps_the_browser_locked_and_the_sweep_lets_go_afte
         1
     );
     assert!(builtin_tools::handover_hub().browser_locked(&bot));
-    lp.sweep_parked_handovers();
+    let _still_held = lp.sweep_parked_handovers();
     assert!(!builtin_tools::handover_hub().browser_locked(&bot));
 }
 

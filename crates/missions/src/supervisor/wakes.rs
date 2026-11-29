@@ -86,7 +86,7 @@ impl Supervisor {
             n += 1;
             touched.insert(id);
         }
-        self.sweep_handovers();
+        let _ = self.sweep_handovers();
         Ok(n)
     }
 
@@ -102,9 +102,10 @@ impl Supervisor {
 
         // An item that waits for nothing would wait for ever.
         self.store.requeue_orphan_waiting(now)?;
-        self.prune_old(now);
-
+        // Settle and sweep first, prune after: a lock whose row was just settled is let go
+        // before the row could ever be deleted.
         pass.handovers_expired = self.settle_live_steps(now, &mut touched)?;
+        self.prune_old(now);
 
         for w in self.store.due_timers(now)? {
             let fired = match &w.spec {
@@ -220,7 +221,12 @@ impl Supervisor {
         if let Err(e) = self.store.prune_wakes(now, WAKE_RETENTION_MS) {
             tracing::warn!("missions: pruning old waits failed: {e}");
         }
-        if let Err(e) = self.store.prune_live_handovers(now, WAKE_RETENTION_MS) {
+        // Swept right before: the ids still locked are the daemon's, their rows stay.
+        let held = self.sweep_handovers();
+        if let Err(e) = self
+            .store
+            .prune_live_handovers(now, WAKE_RETENTION_MS, &held)
+        {
             tracing::warn!("missions: pruning old hand-overs failed: {e}");
         }
     }

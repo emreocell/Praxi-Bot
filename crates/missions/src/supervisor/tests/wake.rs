@@ -9,8 +9,8 @@ use crate::model::Item;
 
 use super::*;
 use crate::wake::{
-    MAX_MAIL_DEFERS, MailCheck, MailFilter, MailHit, MailProbe, NewWait, WAKE_RELEASES_PER_HOUR,
-    WAKE_RETENTION_MS, WaitSpec,
+    MAX_MAIL_DEFERS, MailCheck, MailFilter, MailHit, MailProbe, NewWait, PRUNE_EVERY_MS,
+    WAKE_RELEASES_PER_HOUR, WAKE_RETENTION_MS, WaitSpec,
 };
 
 const MIN: i64 = 60_000;
@@ -778,6 +778,7 @@ async fn the_wake_pass_expires_parked_handovers_and_sweeps_the_locks_after_the_l
     let store = Arc::clone(&w.store);
     w.sup.set_handover_sweep_hook(Arc::new(move || {
         seen.lock().push(store.open_live_handovers().unwrap());
+        Vec::new()
     }));
     let now = w.clock.now_ms();
     let doing = |key: &str| {
@@ -851,6 +852,90 @@ async fn the_wake_pass_expires_parked_handovers_and_sweeps_the_locks_after_the_l
     w.advance(8 * 60 * MIN);
     assert_eq!(w.sup.wake_pass().await.unwrap().handovers_expired, 1);
     assert_eq!(w.item("site-2.example").status, ItemStatus::Failed);
+}
+
+#[tokio::test]
+async fn the_wake_pass_sweeps_before_it_prunes_and_never_prunes_a_row_whose_lock_is_held() {
+    let w = world(sites(2), Budgets::default(), signup_then_finish);
+    // A stand-in for the daemon's hub: the call ids whose browser is locked.
+    let hub: Arc<Mutex<Vec<String>>> = Arc::default();
+    // `false`: the sweep cannot read the ledger (every lock stays).
+    let ledger_ok = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (held, ok, store) = (
+        Arc::clone(&hub),
+        Arc::clone(&ledger_ok),
+        Arc::clone(&w.store),
+    );
+    w.sup.set_handover_sweep_hook(Arc::new(move || {
+        let mut held = held.lock();
+        if ok.load(Ordering::SeqCst) {
+            let settled = store.settled_live_handovers(&held).unwrap();
+            held.retain(|id| !settled.contains(id));
+        }
+        held.clone()
+    }));
+    let park = |key: &str, call: &str| {
+        let now = w.clock.now_ms();
+        start_item(&w.store, &w.mission, key);
+        let parked = w
+            .store
+            .park_live_handover(
+                &w.mission,
+                &crate::NewHandover {
+                    call_id: call,
+                    bot_id: "b",
+                    run_id: "r",
+                    kind: "captcha",
+                    reason: "needs you on this page: a CAPTCHA",
+                    expires_at_ms: now + WAKE_RETENTION_MS * 2,
+                },
+                2,
+                now,
+            )
+            .unwrap();
+        assert_eq!(parked, crate::Park::Parked(key.to_owned()));
+        hub.lock().push(call.to_owned());
+    };
+    let exists = |call: &str| {
+        !w.store
+            .settled_live_handovers(&[call.to_owned()])
+            .unwrap()
+            .is_empty()
+    };
+    park("site-0.example", "call-old");
+    park("site-1.example", "call-stuck");
+    // Long after they were parked, the owner answers both; the unlock after each settlement
+    // was cut short (the daemon went down between), so the hub still holds them.
+    w.advance(WAKE_RETENTION_MS + 60 * MIN);
+    for call in ["call-old", "call-stuck"] {
+        let claim = w
+            .store
+            .claim_live_handover(call, w.clock.now_ms())
+            .unwrap()
+            .unwrap();
+        assert!(
+            w.store
+                .finish_live_handover(call, claim.token, true, "solved", w.clock.now_ms())
+                .unwrap()
+                .handover()
+                .is_some()
+        );
+    }
+    w.store
+        .set_state(&w.mission, MissionState::Cancelled, None, w.clock.now_ms())
+        .unwrap();
+    // A month later the ledger cannot be read by the sweep: nothing is let go and, though
+    // both rows are old, neither is pruned.
+    w.advance(WAKE_RETENTION_MS + 60 * MIN);
+    w.sup.wake_pass().await.unwrap();
+    assert_eq!(hub.lock().len(), 2);
+    assert!(exists("call-old") && exists("call-stuck"));
+    // The ledger is back: the sweep, run before the prune, lets go of both, then the rows go.
+    ledger_ok.store(true, Ordering::SeqCst);
+    w.advance(2 * PRUNE_EVERY_MS);
+    w.sup.wake_pass().await.unwrap();
+    assert!(hub.lock().is_empty(), "every lock was let go");
+    assert!(!exists("call-old") && !exists("call-stuck"));
 }
 
 fn every_wait(rrule: &str, dtstart_ms: i64, due: i64) -> NewWait {

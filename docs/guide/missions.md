@@ -105,9 +105,11 @@ solve it. The page stays open in the bot's browser for up to 8 hours, and the
 bot's **whole browser is locked** meanwhile: no run of that bot (the mission,
 its helpers, a chat with the same bot) can open, read or click anything in it,
 so nothing touches the site's session while you work on it. Work of that bot
-that needs no browser goes on; items that need the browser wait. You get a
-notice. Open **Live view**, press **Take control**, solve the check, then press
-**Done** on the hand-over card. The item goes back to the list, the browser is
+that needs no browser goes on; items that need the browser wait. When that
+browser is a window on your screen, no bot's desktop tools look at or use the
+screen meanwhile either, and signing the bot in or forgetting its saved sites
+is refused. You get a notice. Open **Live view**, press **Take control**, solve
+the check, then press **Done** on the hand-over card. The item goes back to the list, the browser is
 unlocked, and a later session continues on that page.
 
 If nobody answers within the 8 hours, the item is **given up** with the reason

@@ -2293,6 +2293,51 @@ mod tests {
     }
 
     #[test]
+    fn a_handover_parked_long_ago_but_settled_now_is_kept_and_a_held_one_is_never_pruned() {
+        const DAY: i64 = 24 * 3_600_000;
+        let s = store();
+        let m = s.create(&new_mission(&[("a.com", "A")]), 1).unwrap();
+        status(&s, &m.id, "a.com", ItemStatus::Doing, false).unwrap();
+        // Parked 40 days ago with a long deadline; it runs out (is settled) only now.
+        let settled_at = 40 * DAY;
+        assert_eq!(
+            park_at(&s, &m.id, "call-old", settled_at - 1, 1, 10),
+            Park::Parked("a.com".into())
+        );
+        assert_eq!(s.expire_live_handovers(settled_at).unwrap().len(), 1);
+        s.set_state(&m.id, MissionState::Cancelled, None, settled_at)
+            .unwrap();
+        let rows = |s: &MissionStore| -> i64 {
+            s.conn()
+                .query_row("SELECT COUNT(*) FROM mission_handovers", [], |r| r.get(0))
+                .unwrap()
+        };
+        // Created 40 days ago, settled a moment ago: the age counts from the settlement.
+        assert_eq!(
+            s.prune_live_handovers(settled_at + 3_600_000, 30 * DAY, &[])
+                .unwrap(),
+            0
+        );
+        assert_eq!(rows(&s), 1);
+        assert_eq!(
+            s.settled_live_handovers(&["call-old".to_owned()]).unwrap(),
+            vec!["call-old".to_owned()],
+            "the sweep still finds it settled"
+        );
+        // Old enough, but the daemon still holds its browser: the row stays.
+        let later = settled_at + 31 * DAY;
+        assert_eq!(
+            s.prune_live_handovers(later, 30 * DAY, &["call-old".to_owned()])
+                .unwrap(),
+            0
+        );
+        assert_eq!(rows(&s), 1);
+        // Let go of: now it goes.
+        assert_eq!(s.prune_live_handovers(later, 30 * DAY, &[]).unwrap(), 1);
+        assert_eq!(rows(&s), 0);
+    }
+
+    #[test]
     fn a_parked_handover_is_leased_once_and_only_the_owner_moves_its_item() {
         let s = store();
         let exp = 10 * HANDOVER_LEASE_MS;

@@ -4275,14 +4275,18 @@ impl BrowserTool {
     async fn call_in_lane(&self, ctx: &ToolContext, input: Value) -> Result<ToolOutput, ToolError> {
         // A mission's CAPTCHA waits for the owner on this bot's page: the bot's whole browser
         // (every tab, the profile's cookies and storage) is the owner's until the hand-over is
-        // settled. Every browser tool of every run of the bot stops here.
-        if ctx
-            .bot_id
-            .as_deref()
-            .is_some_and(|bot| crate::handover::handover_hub().browser_locked(bot))
-        {
-            return Err(exec_err(BROWSER_HELD));
-        }
+        // settled. Every browser tool of every run of the bot stops here. The pass is held for
+        // the whole call: a hold for the owner waits for it, so no call that passed this check
+        // still runs once the page is the owner's.
+        let _pass = match ctx.bot_id.as_deref() {
+            Some(bot) => Some(
+                crate::handover::handover_hub()
+                    .enter_browser(bot)
+                    .await
+                    .ok_or_else(|| exec_err(BROWSER_HELD))?,
+            ),
+            None => None,
+        };
         if self
             .shared
             .control
@@ -4504,6 +4508,16 @@ impl Tool for BrowserTool {
         ctx: &ToolContext,
         input: &Value,
     ) -> Result<Option<Value>, ToolError> {
+        // The details read the page: not while it is held for the owner (see `call_in_lane`).
+        let _pass = match ctx.bot_id.as_deref() {
+            Some(bot) => Some(
+                crate::handover::handover_hub()
+                    .enter_browser(bot)
+                    .await
+                    .ok_or_else(|| exec_err(BROWSER_HELD))?,
+            ),
+            None => None,
+        };
         BROWSER_LANE
             .scope(ctx.lane.clone(), self.approval_details_in_lane(ctx, input))
             .await

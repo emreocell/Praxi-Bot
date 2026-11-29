@@ -307,9 +307,10 @@ impl AppState {
         // hand-over (it ran out, a restart lost it, or the owner settled its item by hand).
         let sweep = weak.clone();
         supervisor.set_handover_sweep_hook(Arc::new(move || {
-            if let Some(state) = sweep.upgrade() {
-                state.agent().sweep_parked_handovers();
-            }
+            sweep.upgrade().map_or_else(
+                || builtin_tools::handover_hub().held_pages(),
+                |state| state.agent().sweep_parked_handovers(),
+            )
         }));
         supervisor.set_change_hook(Arc::new(move |id| {
             if let Some(state) = weak.upgrade() {

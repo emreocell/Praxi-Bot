@@ -186,8 +186,9 @@ pub type ChangeHook = Arc<dyn Fn(&str) + Send + Sync>;
 /// Callback run after the supervisor settled parked live hand-overs (and on every wake pass):
 /// whoever locks a bot's browser for one lets go of every lock whose hand-over is no longer
 /// open in the ledger ([`MissionStore::open_live_handovers`]). Locks go only after the ledger
-/// committed, and a lock nobody released (a lost answer) is let go here.
-pub type HandoverSweepHook = Arc<dyn Fn() + Send + Sync>;
+/// committed, and a lock nobody released (a lost answer) is let go here. Returns the call ids
+/// still locked afterwards: their rows are never pruned (see [`MissionStore::prune_live_handovers`]).
+pub type HandoverSweepHook = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
 
 /// The supervisor.
 pub struct Supervisor {
@@ -256,10 +257,10 @@ impl Supervisor {
         *self.on_handover_sweep.lock() = Some(hook);
     }
 
-    fn sweep_handovers(&self) {
-        if let Some(hook) = self.on_handover_sweep.lock().clone() {
-            hook();
-        }
+    /// Run the sweep; the call ids still locked afterwards (none without a hook).
+    fn sweep_handovers(&self) -> Vec<String> {
+        let hook = self.on_handover_sweep.lock().clone();
+        hook.map(|hook| hook()).unwrap_or_default()
     }
 
     /// The store.
@@ -396,7 +397,7 @@ impl Supervisor {
                 }
                 Err(e) => tracing::warn!("missions: settling parked hand-overs failed: {e}"),
             }
-            this.sweep_handovers();
+            let _ = this.sweep_handovers();
             // Timers, timeouts and mailboxes of waiting items, on their own task: a slow mailbox
             // never delays the start of a session.
             let wakes = {

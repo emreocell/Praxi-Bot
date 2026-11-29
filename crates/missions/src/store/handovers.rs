@@ -682,17 +682,35 @@ impl MissionStore {
         Ok(touched)
     }
 
-    /// Delete settled hand-overs of ended missions older than `max_age_ms` (the budgets of a
-    /// running mission keep their rows).
+    /// Delete hand-overs of ended missions SETTLED more than `max_age_ms` ago (the budgets of a
+    /// running mission keep their rows). The age counts from the settlement, never from the
+    /// creation: a row settled a moment ago stays whenever it was parked. `held` are the call
+    /// ids the daemon still locks a browser for: their rows stay whatever their age, since a
+    /// deleted row could never be found settled again and its lock would never be let go.
     ///
     /// # Errors
     /// SQLite failure.
-    pub fn prune_live_handovers(&self, now: i64, max_age_ms: i64) -> Result<usize> {
-        let conn = self.conn();
-        Ok(conn.execute(
-            "DELETE FROM mission_handovers WHERE settled_at_ms IS NOT NULL AND created_at_ms < ?1 \
-             AND mission_id IN (SELECT id FROM missions WHERE state IN ('done', 'failed', 'cancelled'))",
-            [now - max_age_ms.max(DAY_MS)],
-        )?)
+    pub fn prune_live_handovers(
+        &self,
+        now: i64,
+        max_age_ms: i64,
+        held: &[String],
+    ) -> Result<usize> {
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let old: Vec<String> = {
+            let mut stmt = tx.prepare(
+                "SELECT call_id FROM mission_handovers WHERE settled_at_ms IS NOT NULL AND settled_at_ms < ?1 \
+                 AND mission_id IN (SELECT id FROM missions WHERE state IN ('done', 'failed', 'cancelled'))",
+            )?;
+            stmt.query_map([now.saturating_sub(max_age_ms.max(DAY_MS))], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?
+        };
+        let mut n = 0;
+        for id in old.iter().filter(|id| !held.contains(id)) {
+            n += tx.execute("DELETE FROM mission_handovers WHERE call_id = ?1", [id])?;
+        }
+        tx.commit()?;
+        Ok(n)
     }
 }
