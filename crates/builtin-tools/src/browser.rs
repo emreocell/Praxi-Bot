@@ -4964,7 +4964,10 @@ mod tests {
         // The desktop facts remain visible, but browser cards are never phone eligible.
         let facts = click.checkout_facts(&check, &args).await.unwrap();
         assert_eq!(facts.binding, None);
-        assert_eq!(payment::read_checkout(fake.as_ref()).await.binding, Some(token));
+        assert_eq!(
+            payment::read_checkout(fake.as_ref()).await.binding,
+            Some(token)
+        );
         assert_eq!(facts.amount.as_deref(), Some("€12.00"));
         assert_eq!(facts.domain.as_deref(), Some("shop.example"));
         let approved = ToolContext {
@@ -5020,7 +5023,12 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(facts.binding, None);
-        assert!(payment::read_checkout(fake.as_ref()).await.binding.is_some());
+        assert!(
+            payment::read_checkout(fake.as_ref())
+                .await
+                .binding
+                .is_some()
+        );
         assert_eq!(facts.amount.as_deref(), Some("€99.00"));
     }
 
