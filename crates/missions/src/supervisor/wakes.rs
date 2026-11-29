@@ -67,6 +67,29 @@ impl Supervisor {
         }
     }
 
+    /// Steps left for the owner on the site: a CAPTCHA nobody finished on the page in time fails
+    /// its item; one whose item the owner settled by hand, or whose mission ended, is settled
+    /// (nothing waits on it any more); a code or a phone check that ran out fails its item. Then
+    /// the browsers whose hand-over the ledger settled are let go (never before). Returns how
+    /// many were settled; their missions go into `touched`.
+    fn settle_live_steps(&self, now: i64, touched: &mut BTreeSet<String>) -> Result<u32> {
+        let mut n = 0;
+        for h in self.store.expire_live_handovers(now)? {
+            n += 1;
+            touched.insert(h.mission_id);
+        }
+        for h in self.store.settle_orphan_live_handovers(now)? {
+            n += 1;
+            touched.insert(h.mission_id);
+        }
+        for id in self.store.expire_live_items(now)? {
+            n += 1;
+            touched.insert(id);
+        }
+        self.sweep_handovers();
+        Ok(n)
+    }
+
     /// One pass: fire what is due, time out what ran out, look into mailboxes, enforce the
     /// deadline of waiting missions and release the ones that have something to do.
     ///
@@ -81,23 +104,7 @@ impl Supervisor {
         self.store.requeue_orphan_waiting(now)?;
         self.prune_old(now);
 
-        // A CAPTCHA nobody finished on the page in time: its item fails. One whose item the
-        // owner settled by hand, or whose mission ended: nothing waits on it any more. A code or
-        // a phone check left for the owner that ran out: its item fails.
-        for h in self.store.expire_live_handovers(now)? {
-            pass.handovers_expired += 1;
-            touched.insert(h.mission_id);
-        }
-        for h in self.store.settle_orphan_live_handovers(now)? {
-            pass.handovers_expired += 1;
-            touched.insert(h.mission_id);
-        }
-        for id in self.store.expire_live_items(now)? {
-            pass.handovers_expired += 1;
-            touched.insert(id);
-        }
-        // Browsers stay locked until the ledger settled their hand-over; then they are let go.
-        self.sweep_handovers();
+        pass.handovers_expired = self.settle_live_steps(now, &mut touched)?;
 
         for w in self.store.due_timers(now)? {
             let fired = match &w.spec {
