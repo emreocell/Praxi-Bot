@@ -1233,6 +1233,8 @@ pub(crate) struct Shared {
     pub mission_store: RwLock<Option<Arc<missions::MissionStore>>>,
     /// When a mission parks a CAPTCHA or phone step for the owner on the live page.
     pub mission_handover_notify: Mutex<Option<MissionHandoverNotifyHook>>,
+    /// When a child run of a mission session finishes, wakes any matching wait.
+    pub mission_child_wake: RwLock<Option<Arc<dyn missions::ChildWakeSink>>>,
     /// Paired servers a bot may use as ITS computer while it runs here.
     pub server_links: RwLock<Option<Arc<dyn builtin_tools::pc::ServerLinks>>>,
     /// Static desktop backend passed to [`AgentLoop::with_builtin_tools`] (fallback when
@@ -1266,6 +1268,8 @@ pub(crate) struct Shared {
     pub tasks: Mutex<HashMap<RunId, JoinHandle<()>>>,
     /// Background work (memory extraction).
     pub bg: Mutex<Vec<JoinHandle<()>>>,
+    /// Chats whose history is being summarised, or failed lately (and when they may retry).
+    pub summaries: Mutex<HashMap<ChatId, crate::summary::Attempt>>,
     pub surface: ToolSurface,
     /// Last `gseq` handed out (see [`StreamItem::gseq`]).
     pub gseq: AtomicU64,
@@ -1586,7 +1590,7 @@ pub(crate) fn is_occurrence_kind(kind: &str) -> bool {
         .is_some_and(|rest| rest.split(':').count() == 3)
 }
 
-/// The schedule behind a run kind written by [`kind_for_schedule`] or [`occurrence_kind`].
+/// The schedule behind a run kind written by `kind_for_schedule` or `occurrence_kind`.
 pub fn schedule_id_of(kind: &str) -> Option<TaskId> {
     kind.strip_prefix("turn:schedule:")
         .or_else(|| kind.strip_prefix("turn:external_schedule:"))?
@@ -2240,6 +2244,7 @@ impl Shared {
             let prior = crate::history::chat_provenance(
                 &self.storage,
                 chat_id,
+                run.bot_id,
                 Some(run.id),
                 schedule_id_of(&run.kind),
             );

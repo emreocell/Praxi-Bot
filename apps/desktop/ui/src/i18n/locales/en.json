@@ -715,6 +715,7 @@
       "signIn": "Sign in",
       "signOut": "Sign out",
       "signedInToast": "{{name}}: signed in",
+      "signedOutRemoteRevokeFailed": "{{name}}: signed out here, but the provider could not be told to revoke it — revoke access at the provider if needed",
       "signedOutToast": "{{name}}: signed out",
       "waiting": "Waiting for the browser sign-in…"
     },
@@ -1431,7 +1432,11 @@
       "noHooks": "This bot has no signed address yet. Create one under “Signed addresses” below, then pick it here.",
       "shouldPlaceholder": "For example: summarise it and tell me only if I must reply today.",
       "title": {
+        "calendar": "Before a calendar event",
+        "feed": "When a feed has something new",
+        "home_assistant": "When a home device changes",
         "mail": "When an email arrives",
+        "page": "When a web page changes",
         "time": "At a set time",
         "webhook": "When an app calls in"
       }
@@ -1449,14 +1454,30 @@
     },
     "empty": "Nothing runs on its own yet. Write above when and what, for example “Every Monday at 8:00, plan my week”.",
     "events": {
+      "calendar": {
+        "line": "A calendar event is about to start, so the bot can prepare you.",
+        "title": "Before a calendar event"
+      },
+      "feed": {
+        "line": "A blog, news or release feed (RSS or Atom) gets a new item.",
+        "title": "When a feed has something new"
+      },
       "file": {
         "line": "A file is added to or changed in a folder. Ask in the chat (“when a new invoice lands in Downloads, file it”); the bot asks for the folder first.",
         "title": "When a file arrives"
+      },
+      "home_assistant": {
+        "line": "A Home Assistant sensor, switch or lock changes state.",
+        "title": "When a home device changes"
       },
       "intro": "Instead of a time, start when something happens:",
       "mail": {
         "line": "Mail from a person or domain, or with a subject. The bot reads the headers, never the body.",
         "title": "When an email arrives"
+      },
+      "page": {
+        "line": "The text you pick on a page changes, such as a price or a status.",
+        "title": "When a web page changes"
       },
       "title": "When something happens",
       "webhook": {
@@ -1531,10 +1552,14 @@
     "toggle": "Turn {{name}} on or off",
     "what": {
       "anyone": "anyone",
+      "calendar": "{{minutes}} min before a calendar event",
+      "feed": "A new item in {{host}}",
       "file": "A file changes in {{path}}",
       "fileShort": "When a file changes",
+      "home_assistant": "{{entity}} changes",
       "mail": "An email from {{from}}",
       "mailShort": "When an email arrives",
+      "page": "Text changes on {{host}}",
       "webhook": "An app calls its signed address"
     }
   },
@@ -1982,8 +2007,11 @@
     "triggers": {
       "account": "Mailbox",
       "add": "Add a rule",
+      "anyCalendar": "The default calendar",
       "approvalHint": "Uses this bot’s permissions. Actions that need your approval wait and notify you.",
       "attachment": "Has an attachment",
+      "calendar": "Calendar",
+      "calendarHint": "Starts the bot once per event, up to a couple of minutes late. Events already inside the window when you turn this on, and all-day events, do not start it. Needs a connected calendar this bot may read.",
       "chooseAccount": "Choose a mailbox",
       "chooseHook": "Choose a webhook",
       "close": "Close builder",
@@ -1996,12 +2024,15 @@
       "duringQuiet": "During quiet hours",
       "edit": "Edit rule",
       "end": "Until",
+      "entity": "Entity",
       "equals": "Address is",
       "exampleDraft": "Prepare a reply for me to review.",
       "exampleNotify": "Tell me only if action is needed.",
       "exampleSummary": "Summarize what needs my attention.",
       "existingHint": "Already set up. Open to add quiet hours and limits; saving starts it off.",
+      "feedHint": "An RSS or Atom address. The first check only notes the items that exist; later new items start the bot with their title, link and a short summary.",
       "folder": "Folder / label",
+      "haHint": "Needs Home Assistant connected and this bot allowed to use it. Checked about once a minute, so very quick back-and-forth changes can be missed.",
       "hook": "Signed webhook",
       "hookHint": "Create a signed address below, then link it here. Linked calls follow this rule instead of its original instruction.",
       "limitSummary": "{{hour}} / hour · {{day}} / day",
@@ -2010,29 +2041,34 @@
       "mail": "A mail arrives",
       "mailHint": "IMAP mailboxes only. Reads headers, never the body. First check starts watching new mail.",
       "manageHooks": "Signed addresses",
+      "minutesBefore": "Minutes before it starts",
       "name": "Name",
       "off": "Off",
+      "pageHint": "The page is fetched politely, at most every 15 minutes, and never from this computer’s own network. The first check only notes the current text.",
       "per_day": "Runs per day",
       "per_hour": "Runs per hour",
       "poll": "Check every (seconds)",
+      "pollMinutes": "Check every (minutes, at least 15)",
       "preview": "Show what the bot receives",
       "previewHint": "Exact instruction and protected event text, capped for size. No run starts and no tools are used.",
       "queueError": "Too many events are waiting. Narrow the filters, then turn this rule on again.",
       "quietHours": "Quiet hours",
       "remove": "Remove rule",
       "runError": "The last run did not finish or the queue is full. Check activity and filters, then turn this on again.",
-      "sample": "Sample subject or call text",
+      "sample": "Sample subject, call or event text",
       "sampleMatches": "This sample matches the filters.",
       "sampleMisses": "This sample does not match the filters.",
       "save": "Save changes",
       "saveOff": "Save · starts off",
       "schedule": "Schedule",
       "scheduleHint": "Example: 0 9 * * * Europe/Berlin (every day at 09:00). Minimum five minutes apart.",
+      "selector": "Part of the page to watch (CSS selector)",
+      "selectorHint": "For example #price, h1.title or .stock. Only the text of what it picks is compared. If the selector stops finding anything, the rule pauses instead of reporting a change.",
       "sender": "Sender",
       "senderError": "The sender filter is not an address or a domain, so this rule is off and matches nothing. Enter an exact address (ann@example.com) or a domain (example.com), then turn it on again.",
       "senderMatch": "Sender rule",
       "should": "The bot should",
-      "sourceError": "Mailbox checks failed repeatedly. Check the connection and permissions, then turn this on again.",
+      "sourceError": "Checks of the source failed repeatedly. Check the connection, address and permissions, then turn this on again.",
       "start": "From",
       "subject": "Subject contains (optional)",
       "test": "Test with a sample",
@@ -2041,9 +2077,16 @@
       "time": "On a schedule",
       "timezone": "Time zone",
       "title": "When something happens",
+      "toState": "Only when it becomes (optional)",
+      "toStateHint": "For example on, off, home or unlocked. Empty means any change.",
+      "url": "Web address",
       "useQuiet": "Keep this bot quiet overnight",
       "webhook": "A webhook is called",
-      "when": "When"
+      "when": "When",
+      "when_calendar": "A calendar event is about to start",
+      "when_feed": "A new item appears in a feed",
+      "when_home_assistant": "A Home Assistant device changes",
+      "when_page": "Text on a web page changes"
     },
     "untitled": "New chat",
     "upcoming": {
@@ -4262,6 +4305,18 @@
       "hint": "Do this on the computer that runs the bot, or clear it from the administrator's desktop.",
       "title": "Only someone at that computer can do this"
     },
+    "mailGuardBlocked": {
+      "hint": "Review the rule in Settings → Safe sending, or use Ask access so the owner can review the send.",
+      "title": "The mail guard blocked that send"
+    },
+    "mailGuardOptOut": {
+      "hint": "Remove them under Settings → Safe sending → People I will not write to, or write to them yourself.",
+      "title": "That person is on your do-not-write list"
+    },
+    "mailGuardUnreadable": {
+      "hint": "Fix or replace the damaged mail-guard files on the host, then try again.",
+      "title": "The mail guard could not read its saved rules"
+    },
     "modelFailed": {
       "hint": "Try again, or pick another model in Settings.",
       "title": "The model could not answer"
@@ -4811,6 +4866,15 @@
       "tokensPerMinute": "Amount of text per minute"
     }
   },
+  "historySummary": {
+    "bot": "Bot",
+    "description": "Long chats: older messages are condensed into a short note so the bot keeps the thread.",
+    "hint": "Older messages of a long chat are condensed into a short note. The messages stay saved and searchable.",
+    "label": "Summarise older messages of long chats",
+    "noBot": "Create a bot first.",
+    "note": "When a chat gets very long, the bot's own model (or its cheaper helper model, unless private data is involved) writes a short note about the older part. The bot then reads that note plus your recent messages. The note is marked as untrusted text, never as your words, and text from web pages or mail stays marked as such. The original messages are not changed or deleted. Off: the bot only sees the newest messages, as before.",
+    "title": "Long chats"
+  },
   "home": {
     "admin": {
       "byDesign": "{{name}} keeps some things to itself: the execution policy, command-line tool servers, skills and coding-CLI sign-ins are changed on {{name}} directly. Email, search and dictation accounts can be connected from this computer.",
@@ -4850,7 +4914,6 @@
       "none": "The server reported no coding CLIs.",
       "notInstalled": "Not installed.",
       "note": "These are the server's own tools. Installing and signing in happens on {{name}}.",
-      "officialPage": "Install {{name}} from the official page",
       "ready": "Ready",
       "readyAs": "Ready · {{account}}",
       "reinstall": "Reinstall on server",
@@ -4861,8 +4924,7 @@
       "signIn": "To sign in, run on the server:",
       "signInAsUser": "To sign in by hand, in the terminal here or over SSH, as “{{user}}”:",
       "signInNote": "Signing in shows a web address on the server (often with a code). Open the address on this computer, sign in there and, if asked, paste the code into the server's terminal. Sign-ins on this computer are never copied to the server.",
-      "signInOnServer": "Sign in on {{server}}",
-      "title": "Coding CLIs on {{name}}"
+      "signInOnServer": "Sign in on {{server}}"
     },
     "hint": "on {{name}}",
     "menu": {
@@ -5877,7 +5939,6 @@
     "hint": {
       "new": "New"
     },
-    "howToInstall": "How to install",
     "install": "Install {{name}}",
     "levels": {
       "high": "High",
@@ -5888,9 +5949,9 @@
     "listAge": "Updated {{hours}} h ago",
     "listBundled": "Built-in fallback list: the CLI could not be asked.",
     "listFresh": "Updated just now",
+    "missingCliShort": "{{name}} · not ready on {{server}}",
     "noModels": "Type a model id in the search to use one.",
     "none": "No model",
-    "notOnServer": "{{name}} · not on {{server}} yet",
     "noteLocalClis": "Subscription CLIs on this computer are used when a bot runs on \"this computer\".",
     "otherId": "Use \"{{id}}\" with {{provider}}",
     "recent": "Recent",
@@ -5900,6 +5961,7 @@
     "search": "Search models",
     "sectionApi": "API providers",
     "sectionCli": "Coding CLIs (your subscription)",
+    "setUpCli": "Set up",
     "showAll": "All models ({{count}})",
     "switched": "Switched to {{model}}",
     "switchedDefault": "Default model set to {{model}}",
@@ -6732,7 +6794,12 @@
       },
       "invalid": {
         "bot": "Pick a bot.",
+        "checklist": "Write the checklist.",
         "cron": "Enter a cron expression.",
+        "hoursEnd": "Enter an end time like 22:00 (not the same as the start).",
+        "hoursStart": "Enter a start time like 08:00.",
+        "hoursTz": "Pick a known timezone for active hours.",
+        "maxRuns": "Runs per day must be between 1 and 288.",
         "name": "Give the schedule a name.",
         "prompt": "Write what the bot should do.",
         "text": "Describe when it should run."
@@ -6763,7 +6830,7 @@
         "problems": "Only if something goes wrong"
       },
       "payloadKept": "This schedule runs a workflow or tool; that part stays unchanged.",
-      "payloadKeptStanding": "This schedule is a standing order: it stays quiet unless something needs you. Its checklist, active hours and daily limit stay unchanged here.",
+      "payloadKeptStanding": "This standing order was made by a bot after you approved it. You cannot change its checklist here.",
       "preview": "Preview",
       "prompt": "Prompt",
       "promptHint": "What the bot is asked to do each time.",
@@ -6772,6 +6839,23 @@
         "date": "Pick the day it should run.",
         "past": "That time has already passed. Pick a later one.",
         "time": "Pick a time like 09:00."
+      },
+      "standing": {
+        "activeHours": "Only during certain hours",
+        "checklist": "Checklist",
+        "checklistHint": "What the bot checks each run. It only tells you when something needs you.",
+        "from": "From",
+        "hoursHint": "May cross midnight (end is exclusive). Outside this window, scheduled firings are skipped. Run now still works.",
+        "hoursZone": "Active-hours timezone",
+        "maxRuns": "Runs per day",
+        "maxRunsHint": "Default 24, maximum 288 (one every five minutes).",
+        "to": "To"
+      },
+      "taskKind": {
+        "label": "What kind of task?",
+        "prompt": "Ask the bot each time",
+        "standing": "Standing order (tells you only when something needs you)",
+        "standingHint": "Each run ends with OK (no notice) or NEEDS_OWNER (you are told)."
       },
       "text": "Schedule in words",
       "textHint": "English or Turkish. Times use {{tz}}.",
@@ -6845,6 +6929,14 @@
         "seconds_one": "Every second"
       },
       "unknown": "Custom schedule"
+    },
+    "standing": {
+      "runsToday": "{{runs}} / {{cap}} runs today",
+      "verdict": {
+        "needs_owner": "Last: needs you",
+        "ok": "Last: all clear",
+        "unclear": "Last: unclear answer"
+      }
     },
     "subtitle": "Things your bots do on a timer: every morning, every hour, or once.",
     "title": "Scheduled tasks",
@@ -7180,14 +7272,11 @@
       },
       "detected": {
         "copied": "Command copied",
-        "copyCommand": "Copy command",
         "copyDetails": "Copy details",
-        "description": "AI apps you are signed in to on this computer are switched on automatically. Switch one off and it stays off.",
+        "description": "One list for every coding CLI: this computer and your server. Actions live in each row's menu.",
         "detailsCopied": "Details copied",
-        "detailsToggle": "Details",
         "detectError": "Could not check installed coding tools.",
         "dismissExpired": "Dismiss expired approval",
-        "docs": "Docs",
         "enabledToast": "{{name}} enabled.",
         "experimentalChip": "Experimental",
         "install": "Install",
@@ -7202,16 +7291,12 @@
           "powershell_missing": "PowerShell could not be found. Copy the command and run it in your terminal.",
           "timeout": "Installation exceeded ten minutes and was stopped. Check the output before retrying."
         },
-        "installLabel": "Install command",
         "installRunning": "Installing… leaving this section does not revoke an accepted approval.",
         "installSummary": "Install or update {{engine}}",
-        "loginLabel": "Sign in with",
-        "moreEngines": "More engines you can install ({{count}})",
         "noteNative": "Runs with its own tools: choose it in a bot's Engine settings.",
         "noteUnsupported": "Praxi detects it but cannot run it as an engine yet.",
         "noteUnverified": "Unverified command: check the vendor docs, then copy and run it yourself.",
         "offline": "The local service is not running, so detected coding tools cannot be shown.",
-        "onThisComputer": "On this computer",
         "pathLabel": "Location",
         "problem": "That did not work.",
         "refresh": "Rescan",
@@ -7224,8 +7309,7 @@
           "unsupported": "Not supported yet"
         },
         "termsNotice": "Your vendor plan terms apply; verify automated CLI use is permitted before enabling.",
-        "title": "Found on this computer",
-        "toggle": "Use {{name}}"
+        "title": "Coding CLIs"
       },
       "keys": {
         "add": "Add",
@@ -7606,6 +7690,7 @@
       "allGood": "Everything looks fine",
       "checkedAt": "Last checked at {{time}}",
       "checks": {
+        "account_health": "Account sessions",
         "browser": "Browser",
         "capabilities": "Capabilities",
         "catalog_freshness": "Model catalog freshness",
@@ -7630,6 +7715,7 @@
       "description": "Checks why the bot might not be working and fixes common problems.",
       "empty": "No checks were returned",
       "hints": {
+        "account_health": "Open Apps or the bot browser profile to reconnect mail, Composio apps or site sign-ins listed in the notice.",
         "browser": "Install Chrome, Edge or Chromium (not the snap package).",
         "catalog_freshness": "The curated model list is over 90 days old; update Praxi or run `bot catalog check` to review current models.",
         "cli_accounts": "Open a terminal once and sign in to the CLI (for example `claude` or `codex login`).",
@@ -7955,6 +8041,10 @@
       }
     },
     "mailGuard": {
+      "budget": "Most e-mails per day, per mailbox (0 = no limit)",
+      "budgetHelp": "A send over this limit is refused until the count falls again. Default 20.",
+      "budgetHint": "Unlike the warnings above, this limit blocks. It applies to e-mail your bots send in the background, without you watching, and to missions. A mail you ask for yourself in a chat with your bot is never held back by it. It is counted over a rolling 24 hours.",
+      "budgetTitle": "Outreach budget",
       "colBot": "Bot",
       "colNote": "Note",
       "colSubject": "Subject",
@@ -7970,7 +8060,7 @@
       "footerHint": "{sender} is replaced by the sending address. The line is added by the app, not by the bot, and the bot cannot remove it. You can send one e-mail without it by approving it on the card, which shows a warning. The program does not read replies: when someone answers “STOP”, add their address to the opt-out list here yourself.",
       "footerPlaceholder": "Leave empty to use the built-in text (Turkish and English)",
       "footerShort": "Leave empty for the built-in Turkish and English text.",
-      "intro": "Every e-mail a bot sends still asks you first. These settings only decide when the question carries a warning. A warning never blocks you: you can always choose \"Send anyway\", and that choice is written to the log.",
+      "intro": "On Ask-level bots, every send asks you first; daily limits and repeat-recipient reminders show up as warnings you can override with \"Send anyway\". On Full-level bots those two only add a note in the run step — they never block or ask. The opt-out list below always blocks until you remove someone or send the mail yourself.",
       "kindAddress": "address",
       "kindDomain": "whole domain",
       "limitsTitle": "Sending warnings",
@@ -7980,17 +8070,19 @@
       "logTitle": "Sent e-mail log",
       "optOutAdd": "Add",
       "optOutEmpty": "Nobody is on the list yet.",
-      "optOutHint": "Add an address (ann@example.com) or a whole domain (example.com). A bot that tries to write to them gets a warning on your approval card.",
+      "optOutHint": "Add an address (ann@example.com) or a whole domain (example.com). Any bot that tries to write to them is stopped — on Ask-level bots you see it on the approval card; on Full-level bots the send is refused with no card.",
       "optOutLine": "Add an opt-out line to e-mails by default",
       "optOutLineHint": "The app adds the line; the bot cannot remove it.",
       "optOutPlaceholder": "ann@example.com or example.com",
       "optOutRemove": "Remove {{value}}",
       "optOutTitle": "People I will not write to",
+      "reasonHardBounce": "bounced for good",
+      "reasonStopReply": "asked to stop",
       "retry": "Try again",
       "save": "Save",
       "saved": "Saved",
       "sentAnyway": "Sent anyway",
-      "softHint": "These two are warnings, not blocks.",
+      "softHint": "These two are warnings on Ask-level bots (you can send anyway). On Full-level bots they are only logged in the run step.",
       "status": {
         "saved": "All changes saved.",
         "unsaved": "You have unsaved changes."
@@ -7999,7 +8091,9 @@
       "verifyDomains": "Extra sites a verification e-mail may link to",
       "verifyDomainsHint": "A bot that signs up on a site gets back only the links of that site from its verification e-mail. If a site sends its mails through another service (for example a tracking domain), add that domain here, one per line (example.com). Leave it empty if you are unsure: the bot then asks you.",
       "verifyDomainsPlaceholder": "mail.example.com",
-      "verifyDomainsShort": "One domain per line when verification links use another host."
+      "verifyDomainsShort": "One domain per line when verification links use another host.",
+      "warmup": "Days a new mailbox takes to reach that number (0 = no ramp-up)",
+      "warmupHelp": "A mailbox with no sending history starts at 5 e-mails a day and climbs to the limit over these days. A mailbox that has been sending for longer starts at the full limit."
     },
     "mode": {
       "moreHint": "Rarely needed. Closed again the next time you open Settings.",
@@ -8230,6 +8324,41 @@
     }
   },
   "settingsUi": {
+    "codingClis": {
+      "accountOnServer": "Account on {{name}}: {{account}}",
+      "actions": "Actions for {{name}}",
+      "copyInstallLocal": "Copy install command for this computer",
+      "copyInstallServer": "Copy install command for server",
+      "copyLoginLocal": "Copy sign-in command for this computer",
+      "copyLoginServer": "Copy sign-in command for server",
+      "howToInstall": "How to install",
+      "local": {
+        "not_installed": "not installed",
+        "off": "off",
+        "on": "on",
+        "unreachable": "can't check"
+      },
+      "myServer": "{{name}}:",
+      "note": "Switch a coding CLI on here when bots run on this computer; sign in on your server when bots live there.",
+      "pathOnServer": "Path on {{name}}",
+      "quotaAge": "Updated {{hours}} h ago",
+      "quotaFresh": "Updated just now",
+      "quotaLeft": "{{pct}}% left on plan",
+      "server": {
+        "loading": "checking…",
+        "logged_in": "signed in",
+        "not_installed": "not installed",
+        "not_logged_in": "not signed in",
+        "unknown": "sign-in unknown",
+        "unreachable": "not reachable"
+      },
+      "serverNotConnected": "You are working on this computer, so {{name}} is not connected. Switch back to it to manage its coding CLIs.",
+      "serverUnreachable": "Could not reach {{name}}, so its coding CLIs are not shown as installed or missing. Try Refresh.",
+      "thisComputer": "This computer:",
+      "title": "Coding CLIs",
+      "turnOff": "Turn off on this computer",
+      "turnOn": "Turn on on this computer"
+    },
     "groups": {
       "troubleshooting": "Troubleshooting",
       "updates": "Updates and version"
@@ -8256,11 +8385,6 @@
         "description": "Logins and secrets your bots may use, kept on this computer.",
         "name": "Vault"
       }
-    },
-    "serverCli": {
-      "repair": "Repair",
-      "signIn": "Sign in",
-      "unknown": "Sign-in unknown"
     },
     "updates": {
       "description": "Check for a new version, read what changed and install it.",
@@ -8973,7 +9097,7 @@
       "listLabel": "Standing grants by vault item",
       "open": "Standing grants",
       "revoke": "Revoke",
-      "revokeAria": "Revoke the standing grant for {{name}} on {{origin}}",
+      "revokeAria": "{{action}} the standing grant for {{name}} on {{origin}}",
       "revoked": "Standing grant revoked",
       "seeGrants": "See standing grants",
       "since": "Since {{date}}",

@@ -3,6 +3,22 @@
 version = 4
 
 [[package]]
+name = "account-health"
+version = "0.1.0"
+dependencies = [
+ "browser-cdp",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
+ "web-tools",
+ "wiremock",
+]
+
+[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -903,6 +919,7 @@ dependencies = [
 name = "builtin-tools"
 version = "0.1.0"
 dependencies = [
+ "account-health",
  "async-trait",
  "base64 0.22.1",
  "browser-cdp",
@@ -1516,6 +1533,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "subtle",
  "tar",
  "tempfile",
  "thiserror 2.0.21",
@@ -2059,6 +2077,7 @@ checksum = "5614204febbc33cc07a2806aa6440b904ac012b68eecc37f4493ea4a76455a3d"
 name = "daemon-api"
 version = "0.1.0"
 dependencies = [
+ "account-health",
  "agent-core",
  "assistant-import",
  "async-trait",
@@ -2221,7 +2240,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c54e03a951783e8b327515db3f2a2fd0e3bed362a96b066f341ce66ed49b4ead"
 dependencies = [
  "data-encoding",
- "syn 3.0.10",
+ "syn 1.0.109",
 ]
 
 [[package]]
@@ -2391,7 +2410,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-store",
  "tauri-plugin-updater",
- "tauri-winrt-notification 0.7.3",
+ "tauri-winrt-notification",
  "thiserror 2.0.21",
  "tokio",
  "webview2-com",
@@ -5252,6 +5271,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "22f9645cb765ea72b8111f36c522475d2daa0d22c957a9826437e97534bc4e9e"
 
 [[package]]
+name = "minisign-verify"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "871285dc19d8d0ebe0eef3d0e99a205f2a71363b122632cbbfa4a6c370a960ce"
+
+[[package]]
 name = "miniz_oxide"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5287,6 +5312,9 @@ name = "missions"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "chrono",
+ "chrono-tz",
+ "connector-calendar",
  "parking_lot",
  "protocol",
  "rusqlite",
@@ -5787,7 +5815,7 @@ dependencies = [
  "log",
  "mac-notification-sys",
  "serde",
- "tauri-winrt-notification 0.8.1",
+ "tauri-winrt-notification",
  "zbus 6.5.0",
 ]
 
@@ -7013,7 +7041,7 @@ dependencies = [
  "fs4",
  "futures",
  "httpdate",
- "minisign-verify",
+ "minisign-verify 0.3.0",
  "proptest",
  "reqwest 0.12.28",
  "secret-store",
@@ -8988,6 +9016,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72b64191b275b66ffe2469e8af2c1cfe3bafa67b529ead792a6d0160888b4237"
 dependencies = [
  "proc-macro2",
+ "quote",
  "unicode-ident",
 ]
 
@@ -9396,7 +9425,7 @@ dependencies = [
  "http",
  "infer",
  "log",
- "minisign-verify",
+ "minisign-verify 0.2.5",
  "osakit",
  "percent-encoding",
  "reqwest 0.13.5",
@@ -9513,17 +9542,6 @@ dependencies = [
  "dunce",
  "embed-resource",
  "toml 1.2.3+spec-1.1.0",
-]
-
-[[package]]
-name = "tauri-winrt-notification"
-version = "0.7.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9ed071c670382e85fc2f48ae706492d8c338f4f89bf72520d32f8abfe880aade"
-dependencies = [
- "thiserror 2.0.21",
- "windows 0.61.3",
- "windows-version",
 ]
 
 [[package]]
@@ -10662,6 +10680,7 @@ dependencies = [
  "secret-store",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

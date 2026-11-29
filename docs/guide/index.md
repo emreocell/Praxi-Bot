@@ -62,7 +62,7 @@ Seven short pages in plain words. Read them in this order:
 
 | Page | What it is |
 | --- | --- |
-| Wake a bot when mail or a signed call arrives | [When something happens](triggers.md) |
+| Wake a bot when mail, a signed call, a feed item, a page change, a calendar event or a Home Assistant change happens | [When something happens](triggers.md) |
 | [Getting started in 5 minutes](getting-started.md) | Install, get a free key, have your first chat, and learn what a bot is. |
 | [Keep your bot safe](keep-your-bot-safe.md) | The permission levels, approvals, and what leaves your computer. |
 | [Run it on this computer or on a server](local-or-server.md) | Why you do not need a server, and how to add one if you want. |
@@ -108,6 +108,7 @@ Seven short pages in plain words. Read them in this order:
 | See what each model call in a run was for and what it used | [LLM call ledger](llm-call-ledger.md) |
 | Cap what a bot may spend per day, week or month | [Bot spending limits](bot-spending-limits.md) |
 | See, correct, forget and switch off what your bots remember | [Memory](memory.md) |
+| Keep one chat going for weeks: the rolling "earlier in this chat" note, and how to switch it off | [Long chats](long-chats.md) |
 | Use a local coding CLI (Claude Code, Codex, Cursor, ...) as the engine | [Coding CLI engines](cli-engines.md) |
 | Talk to your bots from your phone | [Telegram](telegram.md) |
 | Talk to your bots from Discord | [Discord](discord.md) |

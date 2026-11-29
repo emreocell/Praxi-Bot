@@ -10,7 +10,7 @@ use tool_registry::{
 };
 
 /// Classification of a built-in tool. `None` means the name is not a built-in
-/// (a test double); [`spec`] then leaves it undeclared so registration fails
+/// (a test double); `spec` then leaves it undeclared so registration fails
 /// until the author classifies it.
 ///
 /// Arms that share a class are one pattern. Comments name the family.
@@ -252,6 +252,7 @@ mod tests {
             expected_origin: None,
             unattended_mail: false,
             full_waived_preview: false,
+            owner_chat_turn: false,
             payment: tool_registry::PaymentApproval::Unchecked,
             control_guard: None,
             lane: None,
@@ -294,6 +295,7 @@ mod tests {
                     expected_origin: None,
                     unattended_mail: false,
                     full_waived_preview: false,
+                    owner_chat_turn: false,
                     payment: tool_registry::PaymentApproval::Unchecked,
                     control_guard: None,
                     lane: None,
@@ -322,6 +324,7 @@ mod tests {
             expected_origin: None,
             unattended_mail: false,
             full_waived_preview: false,
+            owner_chat_turn: false,
             payment: tool_registry::PaymentApproval::Unchecked,
             control_guard: None,
             lane: None,

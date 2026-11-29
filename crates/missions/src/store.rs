@@ -40,8 +40,16 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/0004_sent_chars.sql"),
     ),
     (
-        "0005_handovers",
-        include_str!("../migrations/0005_handovers.sql"),
+        "0005_wait_deferral",
+        include_str!("../migrations/0005_wait_deferral.sql"),
+    ),
+    (
+        "0006_wait_deferred_ids",
+        include_str!("../migrations/0006_wait_deferred_ids.sql"),
+    ),
+    (
+        "0007_handovers",
+        include_str!("../migrations/0007_handovers.sql"),
     ),
 ];
 
@@ -267,6 +275,14 @@ fn model_may_move(cur: &Item, to: ItemStatus) -> Result<()> {
         )));
     }
     Ok(())
+}
+
+fn item_transition_cancels_waits(from: ItemStatus, to: ItemStatus) -> bool {
+    from == ItemStatus::Waiting
+        || matches!(
+            to,
+            ItemStatus::Done | ItemStatus::Failed | ItemStatus::Skipped
+        )
 }
 
 fn check_text(what: &str, s: &str, max: usize) -> Result<String> {
@@ -694,7 +710,7 @@ impl MissionStore {
         if to != cur.status {
             // The item left its wait: nobody watches it any more. A wake that was meant to
             // continue the item is delivered until it is settled or parked again.
-            if cur.status == ItemStatus::Waiting {
+            if item_transition_cancels_waits(cur.status, to) {
                 waits::cancel_item_waits(&tx, id, key, now)?;
             }
             if !matches!(to, ItemStatus::Todo | ItemStatus::Doing) {

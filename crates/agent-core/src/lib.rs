@@ -5,7 +5,9 @@
 //! execute -> results back -> repeat.  Every model call and tool batch is a
 //! persisted step (intent before, result after), the conversation is rebuilt
 //! from those rows, and progress is streamed as [`protocol::Event`]s (also
-//! appended to the run's NDJSON log).
+//! appended to the run's NDJSON log). Per-bot spend caps live in [`bot_limits`];
+//! the global monthly ceiling is in [`spend`]; MCP form elicitation is in
+//! `elicitation` (see [`ElicitationRefusal`]).
 //!
 //! Reference ideas: goose (loop / tool dispatch), codex-rs (turn loop,
 //! approvals), deepseek-harness (spill, guard) - patterns only, no code copied.
@@ -51,6 +53,7 @@ mod shell_allow;
 mod site_profiles;
 pub mod spend;
 mod subagent;
+pub mod summary;
 mod taint;
 mod tiering;
 mod tool_guidance;
@@ -113,6 +116,8 @@ mod stop_approval_tests;
 #[cfg(test)]
 mod subagent_tests;
 #[cfg(test)]
+mod summary_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod unattended_gate_tests;
@@ -127,8 +132,8 @@ pub use config::{
     DEFAULT_MAX_AUTO_RESUMES, DEFAULT_MAX_HANDOVERS_PER_RUN, DEFAULT_MAX_SECRET_REQUESTS_PER_RUN,
     DEFAULT_SCHEDULE_APPROVAL_TIMEOUT, DEFAULT_SECRET_REQUEST_TIMEOUT,
     DEFAULT_TRANSIENT_OUTAGE_BUDGET, DEFAULT_WAIT_FOR_PC_TIMEOUT, FullLaneSwitch, Guards,
-    JournalSlot, LoopConfig, MemoryConfig, ModelPrice, RedactorRefreshFn, SharedRedactor,
-    full_access_lane_switch, secret_variants,
+    HistorySummaryConfig, JournalSlot, LoopConfig, MemoryConfig, ModelPrice, RedactorRefreshFn,
+    SharedRedactor, full_access_lane_switch, secret_variants,
 };
 pub use control::{ControlGate, ControlRequest};
 pub use elicitation::ElicitationRefusal;

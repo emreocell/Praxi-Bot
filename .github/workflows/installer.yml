@@ -13,8 +13,10 @@ on:
       - "scripts/release/verify-windows.ps1"
       - "scripts/release/update_manifest.py"
       - "scripts/tests/test_windows_release.py"
+      - "scripts/tests/test_windows_arm64.py"
       - "scripts/tests/test_update_manifest.py"
       - ".github/workflows/installer.yml"
+      - ".github/workflows/windows-arm64.yml"
   workflow_dispatch:
   push:
     tags: ["v*"]
@@ -32,6 +34,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Update feed waits for this workflow; tagged releases must not wait for experimental ARM64.
+  windows-arm64:
+    name: ARM64 NSIS (experimental)
+    if: github.event_name != 'push' || github.ref_type != 'tag'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/windows-arm64.yml
+    with:
+      bundle: true
+
   windows-installer:
     name: Build NSIS installer (windows-latest)
     runs-on: windows-latest
