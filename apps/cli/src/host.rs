@@ -218,7 +218,7 @@ pub async fn run(
     {
         // The owner key of THIS data dir (a file only the host's own account
         // reads), not the general API token.
-        let owner = daemon_api::read_owner_key(data).map_err(|_| {
+        let owner = daemon_api::read_owner_key_checked(data).map_err(|_| {
             "no owner key found in this data directory; run `bot host admin` locally on the host as the service user after starting `bot serve --host` once"
         })?;
         for key in screen_targets(client, key.as_deref(), *all_desktops).await? {
@@ -277,7 +277,7 @@ pub async fn run(
     // A desktop invite asks for host administration with the owner key; without
     // one (no key file) the invite is an ordinary one.
     let owner = matches!(action, HostCmd::Invite { .. })
-        .then(|| daemon_api::read_owner_key(data).ok())
+        .then(|| daemon_api::read_owner_key_checked(data).ok())
         .flatten();
     let mut response = match owner {
         Some(key) => client.request_owner(method, &path, body, &key).await?,

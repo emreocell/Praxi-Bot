@@ -2234,7 +2234,12 @@ const CLIPBOARD_SECRET_MSG: &str = "The clipboard never carries a secret: any pr
 /// secret's name (`secret:` / `[secret: name]`), a value or key shape the redactor knows,
 /// or a credential the detector recognises (a labelled password, a card number).
 fn clipboard_secret_refusal(text: &str, redactor: &Redactor) -> Option<&'static str> {
-    if text.to_lowercase().contains("secret:") {
+    let names_secret = |t: &str| t.to_lowercase().contains("secret:");
+    if names_secret(text)
+        || secret_store::fold_for_detection(text)
+            .iter()
+            .any(|folded| names_secret(folded))
+    {
         Some("names a stored secret")
     } else if redactor.contains_secret(text) {
         Some("contains a stored secret or a key")
@@ -7466,6 +7471,26 @@ mod tests {
             (
                 "a labelled password",
                 json!({"text": "password: Zq8!vN3#tR7w"}),
+            ),
+            (
+                "a secret name with a zero-width space",
+                json!({"text": "[sec\u{200B}ret: login/bank]"}),
+            ),
+            (
+                "a stored value with a soft hyphen",
+                json!({"text": "pw is correct horse/bat\u{00AD}tery#staple ok"}),
+            ),
+            (
+                "a key with a bidi override",
+                json!({"text": "\u{202E}sk-abcdefghijklmnopqrstuvwxyz123456"}),
+            ),
+            (
+                "a full-width labelled password",
+                json!({"text": "ｐａｓｓｗｏｒｄ: Zq8!vN3#tR7w"}),
+            ),
+            (
+                "a labelled password with a hidden character",
+                json!({"text": "pass\u{200B}word: Zq8!vN3#tR7w"}),
             ),
         ] {
             let err = call(&t, "desktop_clipboard_write", input)

@@ -649,6 +649,45 @@ let x = 1;
     }
 
     #[tokio::test]
+    async fn refuses_secrets_hidden_behind_invisible_or_full_width_characters() {
+        let d = tempfile::tempdir().unwrap();
+        let ts = tools(d.path());
+        let w = get(&ts, "notes_write");
+        let key = format!("sk-ant-api03-{}", "A1b2C3d4E5".repeat(8));
+        let hidden = [
+            "my pass\u{200B}word is Tr0ub4dor&3x!".to_owned(),
+            "pass\u{00AD}word: Tr0ub4dor&3x!".to_owned(),
+            "\u{202E}password\u{202C}: Tr0ub4dor&3x!".to_owned(),
+            "ｐａｓｓｗｏｒｄ: Tr0ub4dor&3x!".to_owned(),
+            format!("{}\u{200B}{}", &key[..20], &key[20..]),
+            format!("\u{FEFF}{key}"),
+            // Split over two lines and hidden: the joined text is checked too.
+            format!("{}\u{200B}\n{}", &key[..18], &key[18..]),
+        ];
+        for (i, c) in hidden.iter().enumerate() {
+            assert!(
+                w.call(&ctx("a", false), json!({"name":"h","text":c}))
+                    .await
+                    .is_err(),
+                "case {i}"
+            );
+        }
+        // Notes in other scripts, with emoji or an odd invisible character, are fine.
+        for (i, c) in [
+            "Süt, yumurta ve ekmek al. Şifre yöneticisini güncelle 😀",
+            "买牛奶和鸡蛋。密码管理器要更新",
+            "ｆｕｌｌ ｗｉｄｔｈ ｎｏｔｅ and zero\u{200B}width",
+        ]
+        .iter()
+        .enumerate()
+        {
+            w.call(&ctx("a", false), json!({"name":format!("ok{i}"),"text":c}))
+                .await
+                .unwrap_or_else(|e| panic!("{c:?}: {e}"));
+        }
+    }
+
+    #[tokio::test]
     async fn concurrent_appends_to_one_note_are_not_lost() {
         let dir = tempfile::tempdir().unwrap();
         let ts = tools(dir.path());

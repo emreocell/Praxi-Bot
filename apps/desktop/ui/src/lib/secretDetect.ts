@@ -11,6 +11,8 @@
  * Offer, never act: nothing here stores, removes or sends anything. A candidate holds only a
  * `kind` and character offsets, never the matched text, so printing one cannot leak it.
  */
+import { foldedTexts } from "./secretFold.ts";
+
 export interface SecretCandidate {
   kind: string;
   /** UTF-16 offsets into the scanned string. */
@@ -64,6 +66,24 @@ function floorBoundary(text: string, i: number): number {
  * crosses a window edge is cut at the window's far edge (no real credential is that long).
  */
 export function detectSecrets(text: string): SecretCandidate[] {
+  const found = detectIn(text);
+  const folds = foldedTexts(text);
+  if (folds.length === 0) return found;
+  // Also read the text with invisible characters dropped and compatibility forms folded (NFKC), so
+  // `pass`, a zero-width space, `word: x` and full-width letters are what they look like; spans map back onto `text`.
+  for (const fold of folds) {
+    for (const c of detectIn(fold.text)) found.push({ kind: c.kind, start: fold.start(c.start), end: fold.end(c.end) });
+  }
+  found.sort((a, b) => a.start - b.start || b.end - a.end);
+  const out: SecretCandidate[] = [];
+  for (const c of found) {
+    if (out.length === 0 || c.start >= out[out.length - 1].end) out.push(c);
+  }
+  return out;
+}
+
+/** `detectSecrets` on the text exactly as it is. */
+function detectIn(text: string): SecretCandidate[] {
   // A private key block can be long, so it is found over the whole text.
   const known: SecretCandidate[] = [];
   PRIVATE_KEY.lastIndex = 0;

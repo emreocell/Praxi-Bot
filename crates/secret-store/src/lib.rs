@@ -12,6 +12,8 @@
 //! - [`scan_text`]: gitleaks-derived rule scan (keyword prefilter, lazy regexes)
 //!   returning [`Finding`]s (rule id and span, never the value), for warnings
 //!   before a secret is sent and for leak tests.
+//! - [`fold_for_detection`]: the invisible-character and NFKC folding every
+//!   detector applies, for callers with a detector of their own.
 //! - [`Redactor`]: masks known secret values and common key shapes in any
 //!   string (tool output, logs, events).
 
@@ -19,6 +21,7 @@ mod detect;
 mod error;
 mod file;
 mod fill;
+mod fold;
 mod keyring_store;
 mod memory;
 mod open;
@@ -44,6 +47,7 @@ pub use fill::{
     PASSWORD_MAX_LEN, PASSWORD_MIN_LEN, TOTP_REF_PREFIX, ValueHook, VaultKind, canonical_origin,
     generate_password, metadata_path, sanitize_label, totp_reference, validate_fill_name,
 };
+pub use fold::{fold_for_detection, is_invisible, mask_folded, strip_invisible};
 pub use keyring_store::KeyringStore;
 pub use memory::MemoryStore;
 pub use open::{

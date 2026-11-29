@@ -1767,6 +1767,18 @@ mod tests {
     use provider_catalog::ProviderConfig;
     use secret_store::MemoryStore;
 
+    #[cfg(unix)]
+    #[allow(unsafe_code)]
+    fn send_sighup_to_current_process() -> std::io::Result<()> {
+        let pid = std::process::id() as libc::pid_t;
+        let rc = unsafe { libc::kill(pid, libc::SIGHUP) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        }
+    }
+
     /// A SIGHUP to the daemon must not kill it. Runs in a child process: without the handler the
     /// signal terminates the process, which a test cannot survive in-process.
     #[cfg(unix)]
@@ -1782,11 +1794,7 @@ mod tests {
             rt.block_on(async {
                 ignore_hangups();
                 tokio::task::yield_now().await;
-                let hup = std::process::Command::new("kill")
-                    .args(["-HUP", &std::process::id().to_string()])
-                    .status()
-                    .unwrap();
-                assert!(hup.success());
+                send_sighup_to_current_process().expect("libc::kill(SIGHUP)");
                 tokio::time::sleep(std::time::Duration::from_millis(300)).await;
             });
             println!("survived sighup");

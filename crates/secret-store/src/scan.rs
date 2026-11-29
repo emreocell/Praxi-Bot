@@ -165,9 +165,35 @@ fn candidate_rules(text: &str) -> Vec<usize> {
 /// Find suspected secrets in `text`. Sorted by start; overlapping hits are
 /// merged into one finding (so masking every span leaves no half secret).
 ///
+/// The text is also read in folded form (see [`crate::fold`]), so a key with
+/// an invisible character inside or written in full-width letters is found;
+/// spans always refer to `text` as given.
+///
 /// Pure and local: no I/O, no network, no logging.
 #[must_use]
 pub fn scan_text(text: &str) -> Vec<Finding> {
+    let mut out = scan_in(text);
+    let folds = crate::fold::folds(text);
+    if folds.is_empty() {
+        return out;
+    }
+    // `scan_in` already merged; the folded passes add to that and the lot is
+    // merged again below.
+    for fold in &folds {
+        out.extend(scan_in(&fold.text).into_iter().map(|f| {
+            let span = fold.span(f.span());
+            Finding {
+                start: span.start,
+                end: span.end,
+                ..f
+            }
+        }));
+    }
+    merge(out)
+}
+
+/// [`scan_text`] on the text exactly as it is.
+fn scan_in(text: &str) -> Vec<Finding> {
     let e = engine();
     let mut out: Vec<Finding> = Vec::new();
 
@@ -210,6 +236,11 @@ pub fn scan_text(text: &str) -> Vec<Finding> {
         }
     }
 
+    merge(out)
+}
+
+/// Sort `out` and merge the findings that overlap.
+fn merge(mut out: Vec<Finding>) -> Vec<Finding> {
     // Same extent: the specific gitleaks id beats the generic shape id.
     out.sort_by_key(|f| {
         (

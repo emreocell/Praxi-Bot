@@ -327,6 +327,11 @@ async fn child(case: &str) {
         let events = storage::read_event_log(root.join("store").as_path(), run).unwrap();
         let event_text = format!("{events:?}");
         assert!(event_text.contains("engine_needs_native"), "{event_text}");
+        // The refusal names the exact command that fixes it (and which bot it is for).
+        assert!(
+            event_text.contains("bot bots engine") && event_text.contains("--mode native --yes"),
+            "{event_text}"
+        );
         assert!(!event_text.contains("ToolCallRequested"));
         lp.shutdown(Duration::ZERO).await;
         return;

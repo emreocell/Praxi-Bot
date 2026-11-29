@@ -126,6 +126,12 @@ async fn test_codex_status_variants() {
     let codex = detected.iter().find(|c| c.id == "codex").unwrap();
     assert_eq!(codex.auth, AuthState::SignedOut);
 
+    // An older Codex that prints the line to stdout still counts.
+    let env = PathEnv::for_test(temp.path().to_path_buf()).with_env_var("FAKE_CODEX_STDOUT", "1");
+    let detected = Detector::with_env(env).detect(true).await;
+    let codex = detected.iter().find(|c| c.id == "codex").unwrap();
+    assert_eq!(codex.auth, AuthState::SignedIn);
+
     // Garbage stderr
     let env =
         PathEnv::for_test(temp.path().to_path_buf()).with_env_var("FAKE_CODEX_GARBAGE_STDERR", "1");
