@@ -4188,6 +4188,9 @@ impl Shared {
                     builtin_tools::ParkRefused::Busy => {
                         "another browser call of this bot kept running, so the page could not be handed to the owner"
                     }
+                    builtin_tools::ParkRefused::Remote => {
+                        "the page is in a browser on another computer, which the app cannot show to the owner in the live view or keep that computer's other tools away from, so it cannot be handed over there"
+                    }
                     builtin_tools::ParkRefused::NotArmed | builtin_tools::ParkRefused::PageGone => {
                         "the page could not be kept for the owner"
                     }

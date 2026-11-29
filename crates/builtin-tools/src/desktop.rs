@@ -126,7 +126,7 @@ impl Default for DesktopSettings {
 
 const MAX_MARKS: usize = 60;
 /// Every desktop tool refuses while a browser page held for the owner is a window on the screen.
-pub(crate) const DESKTOP_HELD: &str = "a browser page on this computer's screen is held for the owner, who has to finish a CAPTCHA on it; no desktop tool looks at or drives the screen until the owner answers or the hand-over expires: work on something that needs neither the desktop nor that browser, or end this session";
+pub const DESKTOP_HELD: &str = "a browser page on this computer's screen is held for the owner, who has to finish a CAPTCHA on it; no desktop tool looks at or drives the screen until the owner answers or the hand-over expires: work on something that needs neither the desktop nor that browser, or end this session";
 const MAX_WINDOWS_SHOWN: usize = 40;
 const LAUNCH_POLL: Duration = Duration::from_millis(100);
 

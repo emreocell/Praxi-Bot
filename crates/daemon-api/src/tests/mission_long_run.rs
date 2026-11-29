@@ -384,6 +384,12 @@ struct CaptchaPage;
 
 #[async_trait]
 impl builtin_tools::BrowserDriver for CaptchaPage {
+    fn live_handover(&self) -> bool {
+        true
+    }
+    async fn show_to_owner(&self) -> Result<(), String> {
+        Ok(())
+    }
     async fn open(&self, _: &str, _: Option<&str>) -> Result<String, String> {
         Err("fake".into())
     }

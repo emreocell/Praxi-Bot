@@ -91,6 +91,12 @@ impl Page {
 
 #[async_trait]
 impl BrowserDriver for Page {
+    fn live_handover(&self) -> bool {
+        true
+    }
+    async fn show_to_owner(&self) -> Result<(), String> {
+        Ok(())
+    }
     async fn bot_cursor_hide(&self) {
         self.cursor_hidden
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -1385,6 +1391,9 @@ struct Gone(Arc<Page>, bool);
 
 #[async_trait]
 impl BrowserDriver for Gone {
+    fn live_handover(&self) -> bool {
+        true
+    }
     async fn open(&self, u: &str, p: Option<&str>) -> Result<String, String> {
         self.0.open(u, p).await
     }

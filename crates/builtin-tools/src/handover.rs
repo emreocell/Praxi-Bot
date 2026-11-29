@@ -553,6 +553,9 @@ pub enum ParkRefused {
     /// A browser call of the bot (or a desktop call, for a page on the screen) did not end
     /// within [`HOLD_WAIT`], so the page could not be taken over without cutting into it.
     Busy,
+    /// The page is in a browser this app cannot show in its live view and lock for every
+    /// caller (a browser on another computer, see [`BrowserDriver::live_handover`]).
+    Remote,
 }
 
 /// How long [`HandoverHub::park`] waits for the browser (and desktop) calls already running to
@@ -890,14 +893,20 @@ impl HandoverHub {
         call_id: &str,
         bot_id: &str,
     ) -> Result<HeldPage<'_>, ParkRefused> {
-        let on_desktop = self
+        let (on_desktop, holdable) = self
             .armed
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(run_id)
             .filter(|a| a.kind == HandoverKind::Captcha)
-            .map(|a| a.driver.on_desktop())
+            .map(|a| (a.driver.on_desktop(), a.driver.live_handover()))
             .ok_or(ParkRefused::NotArmed)?;
+        if !holdable {
+            // Nothing here could keep that page from the bots of its computer or put it in the
+            // live view: refuse before anything is locked.
+            self.disarm(run_id);
+            return Err(ParkRefused::Remote);
+        }
         // Wait for the calls already admitted; a call arriving meanwhile waits behind the hold
         // and then finds the browser locked.
         let deadline = tokio::time::Instant::now() + HOLD_WAIT;

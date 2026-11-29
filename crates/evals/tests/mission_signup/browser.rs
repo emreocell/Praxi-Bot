@@ -286,6 +286,13 @@ fn render(p: &Page, typed: &HashMap<String, String>) -> String {
 
 #[async_trait]
 impl BrowserDriver for SiteBrowser {
+    // The page the owner solves in the live view (`owner_solves_captcha`).
+    fn live_handover(&self) -> bool {
+        true
+    }
+    async fn show_to_owner(&self) -> Result<(), String> {
+        Ok(())
+    }
     async fn open(&self, url: &str, _profile: Option<&str>) -> Result<String, String> {
         let url = Url::parse(url).map_err(|e| e.to_string())?;
         self.load("GET", &url, None).await

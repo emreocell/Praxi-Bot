@@ -28,8 +28,9 @@ use crate::tests::{
 
 const FULL: &str = "[permissions]\npreset = \"full\"\n";
 
-/// A `browser_handover` that always reports a CAPTCHA on a sign-up page.
-struct CaptchaTool(ToolSpec);
+/// A `browser_handover` that always reports a CAPTCHA on a sign-up page; `true`: the page is in
+/// a paired computer's browser.
+struct CaptchaTool(ToolSpec, bool);
 
 #[async_trait]
 impl Tool for CaptchaTool {
@@ -50,7 +51,7 @@ impl Tool for CaptchaTool {
         // As the real tool: the page is checked and the request armed for the run.
         builtin_tools::handover_hub().arm(
             &ctx.run_id,
-            Arc::new(CaptchaPage),
+            Arc::new(CaptchaPage(self.1)),
             builtin_tools::HandoverKind::Captcha,
             "https://signup.example",
             "heading \"Sign up\"\ncheckbox \"I'm not a robot\"",
@@ -69,11 +70,22 @@ impl Tool for CaptchaTool {
 }
 
 /// The page the CAPTCHA is on. A parked CAPTCHA locks the bot's whole browser (see
-/// `HandoverHub::park`).
-struct CaptchaPage;
+/// `HandoverHub::park`). `true`: a page of a paired computer's browser, which the app can
+/// neither show in its live view nor lock there (as `RemoteBrowserDriver`).
+struct CaptchaPage(bool);
 
 #[async_trait]
 impl builtin_tools::BrowserDriver for CaptchaPage {
+    fn live_handover(&self) -> bool {
+        !self.0
+    }
+    async fn show_to_owner(&self) -> Result<(), String> {
+        if self.0 {
+            Err("this browser cannot show a page in the live view".into())
+        } else {
+            Ok(())
+        }
+    }
     async fn open(&self, _: &str, _: Option<&str>) -> Result<String, String> {
         Err("fake".into())
     }
@@ -124,16 +136,23 @@ impl builtin_tools::BrowserDriver for CaptchaPage {
 }
 
 fn captcha_tool() -> Arc<CaptchaTool> {
-    Arc::new(CaptchaTool(ToolSpec {
-        name: "browser_handover".into(),
-        description: "hand a CAPTCHA to the owner".into(),
-        input_schema: json!({"type": "object"}),
-        effect: Effect::Read,
-        // As the real tool: a Meta tool, so the loop reads its card.
-        category: PermissionCategory::Meta,
-        platforms: vec![Platform::All],
-        content: ContentClass::none(),
-    }))
+    captcha_tool_on(false)
+}
+
+fn captcha_tool_on(remote: bool) -> Arc<CaptchaTool> {
+    Arc::new(CaptchaTool(
+        ToolSpec {
+            name: "browser_handover".into(),
+            description: "hand a CAPTCHA to the owner".into(),
+            input_schema: json!({"type": "object"}),
+            effect: Effect::Read,
+            // As the real tool: a Meta tool, so the loop reads its card.
+            category: PermissionCategory::Meta,
+            platforms: vec![Platform::All],
+            content: ContentClass::none(),
+        },
+        remote,
+    ))
 }
 
 pub(crate) struct World {
@@ -1407,6 +1426,47 @@ async fn a_captcha_parks_only_that_item_and_the_session_carries_on() {
         lp.finish_parked_handover(id, &info, true).unwrap(),
         missions::Settle::Lost
     );
+}
+
+/// Review fix (#1057 round 5): a CAPTCHA on a page of a paired computer's browser is never
+/// parked. The app could neither show that tab in its live view nor keep that computer's other
+/// tools (its desktop, its other bots) off it, so the item fails with a plain reason instead,
+/// nothing is locked and no hand-over row is written.
+#[tokio::test]
+async fn a_captcha_in_a_remote_browser_is_refused_with_a_plain_reason_and_locks_nothing() {
+    let w = world(&["a.example", "b.example"]);
+    let fake = Fake::new(vec![
+        calls(&[(
+            "c0",
+            "mission_item",
+            json!({"key": "a.example", "status": "doing"}),
+        )]),
+        calls(&[("c1", "browser_handover", json!({"kind": "captcha"}))]),
+        text("ok"),
+    ]);
+    let lp = lp(&w, &fake);
+    assert!(lp.sh.tools.unregister("browser_handover"));
+    assert!(lp.sh.tools.register(captcha_tool_on(true)));
+    let run = lp
+        .run_mission_session(w.env.chat, &w.mission, "brief")
+        .unwrap();
+    assert_eq!(lp.wait(run).await.unwrap(), RunState::Succeeded);
+    assert!(!builtin_tools::handover_hub().browser_locked(&w.env.bot.to_string()));
+    let a = w
+        .store
+        .items(&w.mission, None)
+        .unwrap()
+        .into_iter()
+        .find(|i| i.key == "a.example")
+        .unwrap();
+    assert_eq!(a.status, ItemStatus::Failed);
+    assert!(!a.live_only);
+    let error = a.last_error.unwrap_or_default();
+    assert!(error.contains("another computer"), "{error}");
+    let audit = w.env.storage.list_audit(w.env.user).unwrap();
+    assert!(!audit.iter().any(|e| e.action == "handover.parked"));
+    assert!(audit.iter().any(|e| e.action == "handover.given_up"));
+    assert_eq!(w.store.open_live_handovers().unwrap(), Vec::<String>::new());
 }
 
 #[tokio::test]

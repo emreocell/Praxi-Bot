@@ -118,6 +118,11 @@ ends, the browser is unlocked too. A restart of Praxi loses the kept page: the
 item is then given up ("the page was lost when Praxi restarted"); move it back
 to the list yourself if you still want it.
 
+A CAPTCHA in a browser on **another computer** (a paired computer the bot works
+on) is not kept: Praxi cannot show that page in Live view or keep that
+computer's other tools away from it. The item is given up with that reason;
+solve the check on that computer yourself and move the item back to the list.
+
 Limits, kept across restarts: one page per bot, at most four in the app, two
 hand-overs per item, six per mission and twelve in a day for all missions
 together. A CAPTCHA over a limit gives its item up without asking you again.
