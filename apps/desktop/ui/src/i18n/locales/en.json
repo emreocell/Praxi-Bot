@@ -2298,6 +2298,9 @@
         "read": "This run read: {{list}}",
         "reviewFull": "Read everything that will be sent"
       },
+      "image": {
+        "cost": "Paid image: up to ${{cost}} with {{model}} at {{host}}"
+      },
       "input": {
         "label": "Full input (check before you allow)",
         "shortened": "Shortened: only the first {{shown}} characters are shown."

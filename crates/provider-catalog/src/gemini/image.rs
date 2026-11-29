@@ -1,10 +1,9 @@
 use async_trait::async_trait;
-use base64::Engine;
 use serde_json::{Value, json};
 
 use super::{GeminiProvider, classify};
 use crate::embedding::client;
-use crate::embedding::{invalid, json_response};
+use crate::embedding::{invalid, json_response_limited};
 use crate::image::{ImageGenerateRequest, ImageGenerateResponse, ImageProvider, ImageWireFormat};
 use crate::{ProviderError, util::map_reqwest_error};
 
@@ -27,6 +26,9 @@ impl ImageProvider for GeminiProvider {
         request: ImageGenerateRequest,
     ) -> Result<ImageGenerateResponse, ProviderError> {
         request.validate()?;
+        if request.size.is_some() || request.quality.is_some() {
+            return Err(invalid("Imagen takes no size or quality setting"));
+        }
         if request.format != ImageWireFormat::GeminiImagen {
             return Err(invalid(
                 "Gemini image generation requires the Imagen wire format",
@@ -55,7 +57,9 @@ impl ImageProvider for GeminiProvider {
             req = req.header("x-goog-api-key", &key.0);
         }
         let response = req.send().await.map_err(map_reqwest_error)?;
-        let value = json_response(response, classify).await?;
+        let value =
+            json_response_limited(response, classify, crate::image::MAX_IMAGE_RESPONSE_BYTES)
+                .await?;
         decode_gemini_image(&value)
     }
 }
@@ -71,12 +75,7 @@ fn decode_gemini_image(value: &Value) -> Result<ImageGenerateResponse, ProviderE
         .or_else(|| pred.pointer("/image/bytesBase64Encoded"))
         .and_then(Value::as_str)
         .ok_or_else(|| invalid("Gemini image response missing image bytes"))?;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(b64.trim())
-        .map_err(|_| invalid("Gemini image response is not valid base64"))?;
-    if bytes.is_empty() || bytes.len() > crate::image::MAX_IMAGE_BYTES {
-        return Err(invalid("image payload is empty or too large"));
-    }
+    let bytes = crate::image::decode_base64_image(b64)?;
     Ok(ImageGenerateResponse {
         bytes,
         mime_type: "image/png".into(),

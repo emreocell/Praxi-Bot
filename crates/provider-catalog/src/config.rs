@@ -299,8 +299,12 @@ impl ProviderSettings {
 
     /// Build an image-generation adapter using this provider's endpoint and key.
     ///
+    /// The key of a paid image call comes only from the secret store (the
+    /// provider's saved key reference), never from an environment variable.
+    ///
     /// # Errors
-    /// Disabled/session providers, missing credentials, or unsupported adapters.
+    /// Disabled/session providers, a key not saved in the secret store, or
+    /// unsupported adapters.
     pub fn build_image_provider(
         &self,
         entry: &ProviderEntry,
@@ -313,6 +317,11 @@ impl ProviderSettings {
             ));
         }
         crate::embedding::endpoint_identity(&entry.base_url)?;
+        if self.key.is_none() {
+            return Err(ProviderError::Auth(
+                "image generation needs this provider's API key saved in the app".into(),
+            ));
+        }
         let key = self.resolve_key(entry, store)?;
         crate::factory::build_image_provider(entry, config, key)
     }

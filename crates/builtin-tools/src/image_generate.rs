@@ -1,9 +1,17 @@
 //! Provider-backed image generation into the bot workspace.
+//!
+//! A paid call (`PermissionCategory::Money`: asked on every level, Full included). In order:
+//! the prompt is screened for secrets, the call is priced from the provider's price list (an
+//! unknown model, size or quality is refused, never treated as free), the destination is
+//! judged by the file tools' write rules, then the host reserves the price against the spend
+//! limits and makes one request to the provider's own API host. The image is decoded under
+//! size and pixel limits, re-encoded as PNG and created exclusively in the bot's workspace
+//! without following links.
 
 use image::ImageEncoder;
 use std::collections::HashMap;
 use std::fmt::Write as _;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use async_trait::async_trait;
@@ -13,18 +21,47 @@ use tool_registry::{
     Effect, PermissionCategory, Tool, ToolContext, ToolError, ToolOutput, ToolSpec,
 };
 
-use crate::util::{exec_err, finish_text, parse, spec};
-use crate::{FsAccessProvider, FsScope};
+use crate::files::FileGate;
+use crate::util::{finish_text, parse, spec};
 
 pub const IMAGE_GENERATE: &str = "image_generate";
 
-/// Generate an image and return raw bytes plus optional usage metadata.
+/// Largest PNG written to the workspace (also the quota reserved before paying).
+pub const MAX_SAVED_IMAGE_BYTES: usize = 32 * 1024 * 1024;
+/// Largest width or height accepted from a provider (larger is refused, not resized).
+pub const MAX_IMAGE_SIDE: u32 = 4096;
+/// Memory the decoder may allocate for one image.
+const MAX_DECODE_ALLOC: u64 = 256 * 1024 * 1024;
+
+/// One generated image as the provider returned it.
 #[derive(Debug, Clone)]
 pub struct GeneratedImage {
     pub bytes: Vec<u8>,
     pub mime_type: String,
     pub model: String,
     pub revised_prompt: Option<String>,
+}
+
+/// What one call asks for (the model's untrusted input, bounds already checked).
+#[derive(Debug, Clone, Copy)]
+pub struct ImageCall<'a> {
+    /// Full model reference `provider/model`.
+    pub model: &'a str,
+    pub prompt: &'a str,
+    pub size: Option<&'a str>,
+    pub quality: Option<&'a str>,
+}
+
+/// The priced plan of one call, shown on the approval card.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImagePlan {
+    /// The provider API host the call contacts (and nothing else).
+    pub host: String,
+    /// Upper bound of the provider charge (USD).
+    pub cost_usd: f64,
+    /// Size and quality that will be sent (defaults made explicit).
+    pub size: Option<String>,
+    pub quality: Option<String>,
 }
 
 /// Runs the provider call under the agent loop (spend limits, ledger, secrets).
@@ -36,17 +73,22 @@ pub trait ImageGenerateBackend: Send + Sync {
     /// When the prompt matches a known secret shape.
     fn prompt_allowed(&self, prompt: &str) -> Result<(), String>;
 
-    /// One provider attempt with ledger hooks already applied by the host.
+    /// Price `call` and name the host it would contact, without contacting it.
     ///
     /// # Errors
-    /// Provider, limit, or configuration errors (plain text).
+    /// The provider is not configured, or the call has no known price.
+    fn plan(&self, call: &ImageCall<'_>) -> Result<ImagePlan, String>;
+
+    /// One provider attempt, the price reserved against the spend limits first and
+    /// settled in the usage ledger after.
+    ///
+    /// # Errors
+    /// Provider, limit, pricing or configuration errors (plain text).
     async fn generate(
         &self,
         run_id: &str,
         bot_id: Option<&str>,
-        model: &str,
-        prompt: &str,
-        size: Option<&str>,
+        call: &ImageCall<'_>,
     ) -> Result<GeneratedImage, String>;
 }
 
@@ -80,6 +122,7 @@ pub fn take_preview(run_id: &str) -> PreviewSideband {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Input {
     prompt: String,
     model: String,
@@ -87,87 +130,84 @@ struct Input {
     path: Option<String>,
     #[serde(default)]
     size: Option<String>,
+    #[serde(default)]
+    quality: Option<String>,
+}
+
+impl Input {
+    fn call(&self) -> ImageCall<'_> {
+        ImageCall {
+            model: &self.model,
+            prompt: &self.prompt,
+            size: self.size.as_deref(),
+            quality: self.quality.as_deref(),
+        }
+    }
+
+    /// Workspace-relative destination; always a `.png` file.
+    fn rel_path(&self) -> Result<String, ToolError> {
+        let rel = self
+            .path
+            .as_deref()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map_or_else(
+                || format!("generated/{}.png", uuid::Uuid::now_v7()),
+                str::to_owned,
+            );
+        let png = Path::new(&rel)
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("png"));
+        if !png {
+            return Err(ToolError::InvalidInput(
+                "path must name a .png file (the image is saved as PNG)".into(),
+            ));
+        }
+        Ok(rel)
+    }
+}
+
+fn input(value: &Value) -> Result<Input, ToolError> {
+    let i: Input = parse(value.clone())?;
+    if i.prompt.trim().is_empty() || i.prompt.len() > provider_catalog::MAX_IMAGE_PROMPT_CHARS {
+        return Err(ToolError::InvalidInput(
+            "prompt is empty or exceeds the maximum length".into(),
+        ));
+    }
+    Ok(i)
 }
 
 pub struct ImageGenerateTool {
     spec: ToolSpec,
     backend: Arc<dyn ImageGenerateBackend>,
-    fs_access: Option<Arc<dyn FsAccessProvider>>,
-    fs_home: Option<PathBuf>,
+    files: Arc<FileGate>,
 }
 
 #[must_use]
-pub fn tool(
-    backend: Arc<dyn ImageGenerateBackend>,
-    fs_access: Option<Arc<dyn FsAccessProvider>>,
-    fs_home: Option<PathBuf>,
-) -> Arc<dyn Tool> {
+pub fn tool(backend: Arc<dyn ImageGenerateBackend>, files: Arc<FileGate>) -> Arc<dyn Tool> {
     Arc::new(ImageGenerateTool {
         spec: spec(
             IMAGE_GENERATE,
-            "Generate an image from a text prompt using a configured image model (OpenAI-compatible or Gemini Imagen), and save the result as a PNG in this bot's workspace. The prompt is untrusted: do not put secrets in it. Example: {\"prompt\":\"A simple logo for a coffee shop\",\"model\":\"openrouter/openai/gpt-image-1\",\"path\":\"downloads/logo.png\"}",
+            "Generate one image from a text prompt with a paid image model and save it as a PNG in this bot's workspace. Each call costs money and is confirmed by the owner. Priced models: OpenAI (api.openai.com) gpt-image-1, gpt-image-1-mini, dall-e-3, dall-e-2 and Gemini (generativelanguage.googleapis.com) imagen-3.0-generate-002, imagen-4.0-generate-001, imagen-4.0-fast-generate-001, imagen-4.0-ultra-generate-001; other models are refused. The prompt is sent to the provider: never put secrets in it. Example: {\"prompt\":\"A simple logo for a coffee shop\",\"model\":\"openai/gpt-image-1\",\"quality\":\"low\",\"path\":\"generated/logo.png\"}",
             json!({
                 "type": "object",
                 "required": ["prompt", "model"],
+                "additionalProperties": false,
                 "properties": {
                     "prompt": {"type": "string", "description": "What to draw (plain language, no secrets)"},
-                    "model": {"type": "string", "description": "Full model reference provider/model (image-capable)"},
-                    "path": {"type": "string", "description": "Workspace-relative path (default generated/<uuid>.png)"},
-                    "size": {"type": "string", "description": "Optional size, e.g. 1024x1024 (OpenAI-compatible providers)"}
+                    "model": {"type": "string", "description": "provider/model of a configured provider, e.g. openai/gpt-image-1 or gemini/imagen-4.0-generate-001"},
+                    "path": {"type": "string", "description": "Workspace-relative .png path (default generated/<id>.png); an existing file is never overwritten"},
+                    "size": {"type": "string", "description": "OpenAI only: 1024x1024 (default), 1024x1536/1536x1024 (gpt-image), 1024x1792/1792x1024 (dall-e-3), 256x256/512x512 (dall-e-2)"},
+                    "quality": {"type": "string", "description": "OpenAI only: low, medium (default) or high for gpt-image; standard (default) or hd for dall-e-3"}
                 }
             }),
             Effect::Write,
             PermissionCategory::Money,
         ),
         backend,
-        fs_access,
-        fs_home,
+        files,
     })
-}
-
-fn workspace_root(
-    fs: &dyn FsAccessProvider,
-    bot_id: Option<&str>,
-    fs_home: Option<&Path>,
-) -> Result<PathBuf, ToolError> {
-    if let Some(ws) = fs.bot_workspace(bot_id) {
-        return Ok(ws);
-    }
-    match fs.scope(bot_id) {
-        FsScope::Folders(f) if !f.is_empty() => Ok(f[0].clone()),
-        FsScope::Computer => fs_home
-            .map(Path::to_path_buf)
-            .ok_or_else(|| exec_err("no workspace or home directory for this bot")),
-        FsScope::Folders(_) => Err(exec_err(
-            "this bot has folder-only file access and no workspace folder",
-        )),
-    }
-}
-
-fn resolve_under_workspace(base: &Path, rel: &str) -> Result<PathBuf, ToolError> {
-    let rel = rel.trim();
-    if rel.is_empty() || rel.contains('\0') {
-        return Err(ToolError::InvalidInput("invalid path".into()));
-    }
-    let path = Path::new(rel);
-    if path.is_absolute() {
-        return Err(ToolError::InvalidInput(
-            "path must be relative to the workspace".into(),
-        ));
-    }
-    for c in path.components() {
-        match c {
-            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
-                return Err(ToolError::InvalidInput(
-                    "path must stay inside the workspace".into(),
-                ));
-            }
-            Component::CurDir | Component::Normal(_) => {}
-        }
-    }
-    let mut out = base.to_path_buf();
-    out.push(path);
-    Ok(out)
 }
 
 #[async_trait]
@@ -176,84 +216,96 @@ impl Tool for ImageGenerateTool {
         &self.spec
     }
 
-    fn egress_extra(&self, _ctx: &ToolContext, input: &Value) -> Option<String> {
-        let model = input.get("model").and_then(Value::as_str)?;
+    /// The approval card names the provider API host, not the tool.
+    fn egress_host(&self, input_value: &Value) -> Option<String> {
+        let i = input(input_value).ok()?;
+        self.backend.plan(&i.call()).ok().map(|p| p.host)
+    }
+
+    fn egress_extra(&self, _ctx: &ToolContext, input_value: &Value) -> Option<String> {
+        let model = input_value.get("model").and_then(Value::as_str)?;
         Some(format!("image model {model}"))
     }
 
-    async fn call(&self, ctx: &ToolContext, input: Value) -> Result<ToolOutput, ToolError> {
-        let i: Input = parse(input)?;
-        if i.prompt.len() > provider_catalog::MAX_IMAGE_PROMPT_CHARS {
-            return Err(ToolError::InvalidInput(
-                "prompt exceeds the maximum length".into(),
-            ));
-        }
+    /// The price and host the owner approves. An unpriced call is refused here, before a card.
+    async fn approval_details(
+        &self,
+        _ctx: &ToolContext,
+        input_value: &Value,
+    ) -> Result<Option<Value>, ToolError> {
+        let i = input(input_value)?;
+        let plan = self.backend.plan(&i.call()).map_err(ToolError::Execution)?;
+        Ok(Some(json!({
+            "kind": "image_generate",
+            "model": i.model,
+            "host": plan.host,
+            "cost_usd": plan.cost_usd,
+            "size": plan.size,
+            "quality": plan.quality,
+        })))
+    }
+
+    async fn call(&self, ctx: &ToolContext, input_value: Value) -> Result<ToolOutput, ToolError> {
+        let i = input(&input_value)?;
         self.backend
             .prompt_allowed(&i.prompt)
             .map_err(ToolError::Execution)?;
-        let fs = self.fs_access.as_deref().ok_or_else(|| {
-            ToolError::Execution("image generation is not available without file access".into())
-        })?;
-        let base = workspace_root(fs, ctx.bot_id.as_deref(), self.fs_home.as_deref())?;
-        std::fs::create_dir_all(&base).map_err(|e| ToolError::Execution(e.to_string()))?;
-        if let Err(reason) = fs.check_write(ctx.bot_id.as_deref(), &base, 4 * 1024 * 1024) {
-            return Err(ToolError::Execution(reason));
-        }
-        let rel = i
-            .path
-            .unwrap_or_else(|| format!("generated/{}.png", uuid::Uuid::now_v7()));
-        let target = resolve_under_workspace(&base, &rel)?;
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| ToolError::Execution(e.to_string()))?;
-        }
-        if let Err(reason) = fs.check_write(ctx.bot_id.as_deref(), &target, 4 * 1024 * 1024) {
-            return Err(ToolError::Execution(reason));
-        }
+        let rel = i.rel_path()?;
+        let bot = ctx.bot_id.as_deref();
+        // Judge the destination (and reserve quota room for the largest image) before paying.
+        self.files
+            .check_new_in_workspace(bot, &rel, MAX_SAVED_IMAGE_BYTES as u64)?;
         let generated = self
             .backend
-            .generate(
-                &ctx.run_id,
-                ctx.bot_id.as_deref(),
-                &i.model,
-                &i.prompt,
-                i.size.as_deref(),
-            )
+            .generate(&ctx.run_id, bot, &i.call())
             .await
             .map_err(ToolError::Execution)?;
-        let png = encode_png(&generated.bytes).map_err(ToolError::Execution)?;
-        if let Err(reason) = fs.check_write(
-            ctx.bot_id.as_deref(),
-            &target,
-            u64::try_from(png.len()).unwrap_or(u64::MAX),
-        ) {
-            return Err(ToolError::Execution(reason));
-        }
-        std::fs::write(&target, &png).map_err(|e| ToolError::Execution(e.to_string()))?;
-        note_preview(&ctx.run_id, &target);
+        let png = normalize_png(&generated.bytes).map_err(ToolError::Execution)?;
+        let saved = self.files.write_new_in_workspace(bot, &rel, &png)?;
+        note_preview(&ctx.run_id, &saved);
+        let shown = saved
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let rel_dir = Path::new(&rel)
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty());
+        let rel_saved = rel_dir.map_or(shown.clone(), |d| d.join(&shown).display().to_string());
         let mut text = format!(
-            "saved image to workspace path {rel} ({bytes} bytes, model {model})",
+            "saved image to workspace path {rel_saved} ({bytes} bytes, model {model})",
             bytes = png.len(),
             model = generated.model,
         );
         if let Some(revised) = generated.revised_prompt.filter(|s| !s.is_empty()) {
-            let _ = writeln!(text, "revised_prompt: {revised}");
+            let _ = write!(text, "\nrevised_prompt: {revised}");
         }
-        Ok(finish_text(ctx, &base.join(".spill"), text))
+        let spill = saved
+            .parent()
+            .map_or_else(std::env::temp_dir, |p| p.join(".spill"));
+        Ok(finish_text(ctx, &spill, text))
     }
 }
 
-fn encode_png(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
-        return Ok(bytes.to_vec());
+/// Decode the provider's bytes under size, pixel and memory limits and re-encode them as a
+/// plain PNG (no metadata chunks carried over). Anything that is not a supported image, or is
+/// too large, is refused.
+fn normalize_png(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    if bytes.is_empty() || bytes.len() > provider_catalog::MAX_IMAGE_BYTES {
+        return Err("the provider's image is empty or too large".into());
     }
-    let img = image::ImageReader::new(std::io::Cursor::new(bytes))
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
-        .map_err(|e| e.to_string())?
+        .map_err(|_| "could not read the provider's image".to_owned())?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_IMAGE_SIDE);
+    limits.max_image_height = Some(MAX_IMAGE_SIDE);
+    limits.max_alloc = Some(MAX_DECODE_ALLOC);
+    reader.limits(limits);
+    let img = reader
         .decode()
-        .map_err(|e| format!("could not decode provider image bytes: {e}"))?;
+        .map_err(|e| format!("could not decode the provider's image: {e}"))?;
     let mut out = Vec::new();
-    let encoder = image::codecs::png::PngEncoder::new(&mut out);
-    encoder
+    image::codecs::png::PngEncoder::new(&mut out)
         .write_image(
             img.as_bytes(),
             img.width(),
@@ -261,93 +313,12 @@ fn encode_png(bytes: &[u8]) -> Result<Vec<u8>, String> {
             img.color().into(),
         )
         .map_err(|e| e.to_string())?;
+    if out.len() > MAX_SAVED_IMAGE_BYTES {
+        return Err("the image is too large to save".into());
+    }
     Ok(out)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use async_trait::async_trait;
-
-    struct FakeBackend {
-        png: Vec<u8>,
-    }
-
-    #[async_trait]
-    impl ImageGenerateBackend for FakeBackend {
-        fn prompt_allowed(&self, prompt: &str) -> Result<(), String> {
-            if prompt.contains("SECRET") {
-                Err("prompt must not contain secrets".into())
-            } else {
-                Ok(())
-            }
-        }
-
-        async fn generate(
-            &self,
-            _: &str,
-            _: Option<&str>,
-            model: &str,
-            _: &str,
-            _: Option<&str>,
-        ) -> Result<GeneratedImage, String> {
-            Ok(GeneratedImage {
-                bytes: self.png.clone(),
-                mime_type: "image/png".into(),
-                model: model.to_owned(),
-                revised_prompt: None,
-            })
-        }
-    }
-
-    struct LocalFs;
-
-    impl FsAccessProvider for LocalFs {
-        fn scope(&self, _: Option<&str>) -> FsScope {
-            FsScope::Computer
-        }
-
-        fn bot_workspace(&self, _: Option<&str>) -> Option<PathBuf> {
-            Some(std::env::temp_dir().join("praxi-img-test-ws"))
-        }
-    }
-
-    #[tokio::test]
-    async fn saves_png_and_notes_preview() {
-        let png = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0];
-        let tool = tool(Arc::new(FakeBackend { png }), Some(Arc::new(LocalFs)), None);
-        let run = uuid::Uuid::now_v7().to_string();
-        let out = tool
-            .call(
-                &ToolContext {
-                    run_id: run.clone(),
-                    bot_id: Some("00000000-0000-0000-0000-000000000001".into()),
-                    ..ToolContext::default()
-                },
-                json!({"prompt": "circle", "model": "fake/m", "path": "generated/t.png"}),
-            )
-            .await
-            .unwrap();
-        assert_eq!(out.content.len(), 1);
-        let prev = take_preview(&run).preview.expect("preview path");
-        assert!(prev.exists());
-        let _ = std::fs::remove_file(prev);
-    }
-
-    #[tokio::test]
-    async fn refuses_secrets_in_prompt() {
-        let tool = tool(
-            Arc::new(FakeBackend { png: vec![1, 2, 3] }),
-            Some(Arc::new(LocalFs)),
-            None,
-        );
-        let err = tool
-            .call(
-                &ToolContext::default(),
-                json!({"prompt": "SECRET key", "model": "fake/m"}),
-            )
-            .await
-            .unwrap_err();
-        assert!(matches!(err, ToolError::Execution(_)));
-    }
-}
+#[path = "image_generate_tests.rs"]
+mod tests;

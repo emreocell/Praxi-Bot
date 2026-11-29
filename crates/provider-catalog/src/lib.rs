@@ -53,8 +53,9 @@ pub use factory::{build_chat_provider, build_embedding_provider, build_image_pro
 pub use gemini::GeminiProvider;
 pub use hardware::{GpuInfo, HardwareInfo, probe_hardware};
 pub use image::{
-    ImageGenerateRequest, ImageGenerateResponse, ImageProvider, ImageWireFormat,
-    MAX_IMAGE_PROMPT_CHARS,
+    GEMINI_IMAGE_HOST, ImageGenerateRequest, ImageGenerateResponse, ImageProvider, ImageQuote,
+    ImageWireFormat, MAX_IMAGE_BYTES, MAX_IMAGE_PROMPT_CHARS, MAX_IMAGE_RESPONSE_BYTES,
+    OPENAI_IMAGE_HOST, quote_image,
 };
 pub use local_advice::{LocalAdvice, Recommendation, catalog_candidates, recommend};
 pub use local_detect::{LocalServer, detect_local_servers};

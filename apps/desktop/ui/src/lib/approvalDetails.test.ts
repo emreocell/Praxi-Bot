@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { botDetails, computerDetails, controlGrantDetails, egressDetails, formatFiring, memoryOffer, payloadReviewComplete, scheduleDetails } from "./approvalDetails.ts";
+import { botDetails, computerDetails, controlGrantDetails, egressDetails, formatFiring, imageGenerateDetails, memoryOffer, payloadReviewComplete, scheduleDetails } from "./approvalDetails.ts";
 
 test("a control grant block is parsed and its text is made plain", () => {
   const d = controlGrantDetails({
@@ -256,4 +256,25 @@ test("a memory target is parsed, and a disguised or oversized one is not offered
   assert.equal(memoryOffer({ memory: { kind: "tool", pattern: "x" } }), null);
   assert.equal(memoryOffer({ memory: { kind: "command", pattern: "x".repeat(401) } }), null);
   assert.equal(memoryOffer({ why: "policy" }), null);
+});
+
+test("an image generation card shows its price and host, and only with a known price", () => {
+  const d = imageGenerateDetails({
+    kind: "image_generate",
+    model: "openai/gpt-image-1",
+    host: "api.openai.com",
+    cost_usd: 0.042,
+    size: "1024x1024",
+    quality: "medium"
+  });
+  assert.deepEqual(d, {
+    model: "openai/gpt-image-1",
+    host: "api.openai.com",
+    costUsd: 0.042,
+    size: "1024x1024",
+    quality: "medium"
+  });
+  assert.equal(imageGenerateDetails({ kind: "image_generate", model: "m", host: "h" }), null);
+  assert.equal(imageGenerateDetails({ kind: "image_generate", model: "m", host: "h", cost_usd: Number.NaN }), null);
+  assert.equal(imageGenerateDetails({ kind: "egress", cost_usd: 1, model: "m", host: "h" }), null);
 });

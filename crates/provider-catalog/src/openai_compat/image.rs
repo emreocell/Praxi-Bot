@@ -1,10 +1,9 @@
 use async_trait::async_trait;
-use base64::Engine;
 use serde_json::{Value, json};
 
 use super::{OpenAiCompatProvider, classify};
 use crate::embedding::client;
-use crate::embedding::{invalid, json_response};
+use crate::embedding::{invalid, json_response_limited};
 use crate::image::{ImageGenerateRequest, ImageGenerateResponse, ImageProvider, ImageWireFormat};
 use crate::{ProviderError, util::map_reqwest_error};
 
@@ -36,10 +35,18 @@ impl ImageProvider for OpenAiCompatProvider {
         let mut body = json!({
             "model": model,
             "prompt": request.prompt.trim(),
-            "response_format": "b64_json",
+            "n": 1,
         });
+        // GPT image models always answer in base64 and reject `response_format`;
+        // DALL-E must be told, or it answers with a URL we would have to fetch.
+        if !model.starts_with("gpt-image-") {
+            body["response_format"] = json!("b64_json");
+        }
         if let Some(size) = &request.size {
             body["size"] = json!(size);
+        }
+        if let Some(quality) = &request.quality {
+            body["quality"] = json!(quality);
         }
         let url = format!(
             "{}/images/generations",
@@ -51,7 +58,9 @@ impl ImageProvider for OpenAiCompatProvider {
             req = req.bearer_auth(&key.0);
         }
         let response = req.send().await.map_err(map_reqwest_error)?;
-        let value = json_response(response, classify).await?;
+        let value =
+            json_response_limited(response, classify, crate::image::MAX_IMAGE_RESPONSE_BYTES)
+                .await?;
         decode_openai_image(&value)
     }
 }
@@ -66,12 +75,7 @@ fn decode_openai_image(value: &Value) -> Result<ImageGenerateResponse, ProviderE
         .get("b64_json")
         .and_then(Value::as_str)
         .ok_or_else(|| invalid("image response missing b64_json"))?;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(b64.trim())
-        .map_err(|_| invalid("image response is not valid base64"))?;
-    if bytes.is_empty() || bytes.len() > crate::image::MAX_IMAGE_BYTES {
-        return Err(invalid("image payload is empty or too large"));
-    }
+    let bytes = crate::image::decode_base64_image(b64)?;
     Ok(ImageGenerateResponse {
         bytes,
         mime_type: "image/png".into(),

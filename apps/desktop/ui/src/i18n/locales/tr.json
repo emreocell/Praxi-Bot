@@ -2298,6 +2298,9 @@
         "read": "Bu çalışma şunu okudu: {{list}}",
         "reviewFull": "Gönderilecek her şeyi oku"
       },
+      "image": {
+        "cost": "Ücretli görsel: {{host}} üzerinde {{model}} ile en fazla ${{cost}}"
+      },
       "input": {
         "label": "Tam veri (izin vermeden önce kontrol et)",
         "shortened": "Kısaltıldı: yalnızca ilk {{shown}} karakter gösteriliyor."
