@@ -114,6 +114,10 @@ pub(crate) struct PhoneBook {
     /// Test clock offset.
     #[cfg(test)]
     pub(crate) skew_ms: i64,
+    /// Test: let bound-checkout asks of the fake payment tool be eligible for a link
+    /// ([`phone_eligible`]). Off by default; it does not exist in a release build.
+    #[cfg(test)]
+    pub(crate) test_eligible: bool,
     /// Test: a decision stops right before its final check and commit, says so on the first
     /// channel and waits for the second, so a test can change the settings in between.
     #[cfg(test)]
@@ -268,10 +272,26 @@ fn ask_digest(a: &ApprovalDto) -> [u8; 32] {
     .as_bytes())
 }
 
-/// No current ask has a trusted boundary that authorizes its exact payment amount.
-fn phone_eligible(_a: &ApprovalDto) -> bool {
-    // No current integration can authorize the exact amount at a trusted payment boundary.
+/// No current ask has a trusted boundary that authorizes its exact payment amount, so no ask is
+/// eligible for a phone link. This is the only eligibility decision in a release build and it
+/// is a constant `false`.
+#[cfg(not(test))]
+fn phone_eligible(_s: &AppState, _a: &ApprovalDto) -> bool {
     false
+}
+
+/// Test builds only: a test may switch on [`PhoneBook::test_eligible`] to exercise the retained
+/// infrastructure (PIN, budget, single-use nonce, expiry, revocation) over a fake payment tool.
+/// Even then only an ask whose card says its checkout is bound to the payment the tool
+/// re-checks qualifies, and by default (switch off) nothing does, as in a release build.
+#[cfg(test)]
+fn phone_eligible(s: &AppState, a: &ApprovalDto) -> bool {
+    s.phone_book().lock().test_eligible
+        && a.details
+            .as_ref()
+            .and_then(|d| d.pointer("/checkout/bound"))
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
 }
 
 /// The pending money ask `call`, if it still waits.
@@ -557,7 +577,7 @@ pub(crate) async fn create_phone_link(
             "only a payment can be approved from the phone",
         ));
     };
-    if !phone_eligible(&ask) {
+    if !phone_eligible(&s, &ask) {
         return Err(ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             codes::UNBOUND,
@@ -662,7 +682,7 @@ fn bound_ask(
 ) -> Option<ApprovalDto> {
     let ask = pending_money_ask(s, call).ok().flatten();
     match ask {
-        Some(a) if ct_eq(&ask_digest(&a), digest) && phone_eligible(&a) => Some(a),
+        Some(a) if ct_eq(&ask_digest(&a), digest) && phone_eligible(s, &a) => Some(a),
         _ => {
             s.phone_book().lock().links.remove(key);
             None

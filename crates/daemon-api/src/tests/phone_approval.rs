@@ -172,6 +172,17 @@ async fn turn_on(t: &T) {
     assert_eq!(r.json()["address"], ADDRESS);
 }
 
+/// Like [`turn_on`], and lets the fake payment tool's bound-checkout asks be eligible for a
+/// phone link. No ask is eligible in production (`phone_approval::phone_eligible` is a constant
+/// `false`; `no_checkout_gets_a_phone_link` pins that, and uses plain [`turn_on`]). The switch is
+/// test-only state of the daemon's `PhoneBook`, so these tests can exercise the retained
+/// machinery (PIN and budget, single-use nonce, expiry, revocation) without any production path
+/// that can mint a link.
+async fn turn_on_with_links(t: &T) {
+    turn_on(t).await;
+    t.state.phone_book().lock().test_eligible = true;
+}
+
 /// Start a run whose tool call asks; returns `(call_id, run_id)`.
 async fn ask(t: &T, tool: &str) -> (String, String) {
     let (_, chat) = make_chat(t).await;
@@ -272,7 +283,7 @@ async fn approval_state(t: &T, run: &str, call_id: &str) -> Value {
 #[tokio::test]
 async fn a_payment_is_approved_from_the_phone_once_with_the_pin() {
     let (t, checkout) = setup_checkout(true);
-    turn_on(&t).await;
+    turn_on_with_links(&t).await;
     let (call_id, run) = ask(&t, "pay_now").await;
     let nonce = mint(&t, &call_id).await;
 
@@ -325,7 +336,7 @@ async fn a_payment_is_approved_from_the_phone_once_with_the_pin() {
 #[tokio::test]
 async fn the_phone_can_deny_a_payment() {
     let t = setup_money();
-    turn_on(&t).await;
+    turn_on_with_links(&t).await;
     let (call_id, run) = ask(&t, "pay_now").await;
     let nonce = mint(&t, &call_id).await;
     let confirm = confirm_of(&unlock(&t, &nonce, PIN).await);
@@ -339,7 +350,7 @@ async fn the_phone_can_deny_a_payment() {
 #[tokio::test]
 async fn a_chat_channel_alone_can_never_approve_money() {
     let t = setup_money();
-    turn_on(&t).await;
+    turn_on_with_links(&t).await;
     let (call_id, run) = ask(&t, "pay_now").await;
     let (k, v) = auth();
     // The Telegram bridge holds the owner key and marks its requests: approving money is refused.
@@ -411,7 +422,7 @@ async fn a_channel_still_decides_an_ordinary_card() {
 #[tokio::test]
 async fn wrong_nonces_wrong_pins_and_expired_links_are_refused() {
     let t = setup_money();
-    turn_on(&t).await;
+    turn_on_with_links(&t).await;
     let (call_id, run) = ask(&t, "pay_now").await;
     // A nonce nobody minted, and malformed ones.
     let fake = "B".repeat(43);
@@ -487,7 +498,7 @@ async fn wrong_nonces_wrong_pins_and_expired_links_are_refused() {
 #[tokio::test]
 async fn five_wrong_pins_lock_phone_approval() {
     let t = setup_money();
-    turn_on(&t).await;
+    turn_on_with_links(&t).await;
     let (call_id, _) = ask(&t, "pay_now").await;
     let a = mint(&t, &call_id).await;
     for _ in 0..3 {
@@ -555,7 +566,7 @@ async fn links_are_minted_only_for_pending_money_asks_by_the_owner() {
 #[tokio::test]
 async fn a_link_dies_with_its_ask_and_with_a_new_pin() {
     let t = setup_money();
-    turn_on(&t).await;
+    turn_on_with_links(&t).await;
     let (call_id, _) = ask(&t, "pay_now").await;
     // Changing the PIN drops every open link.
     let nonce = mint(&t, &call_id).await;
@@ -597,7 +608,7 @@ async fn a_link_dies_with_its_ask_and_with_a_new_pin() {
 #[tokio::test]
 async fn the_page_accepts_only_its_own_origin_and_the_pin_is_never_shown() {
     let t = setup_money();
-    turn_on(&t).await;
+    turn_on_with_links(&t).await;
     let stored = std::fs::read_to_string(t.state.data_dir().join("phone-approval.json")).unwrap();
     assert!(
         stored.contains("$argon2id$") && !stored.contains(PIN),
@@ -640,7 +651,7 @@ async fn the_page_accepts_only_its_own_origin_and_the_pin_is_never_shown() {
 async fn the_checkout_shows_its_facts_and_the_screenshot_only_after_the_pin() {
     use base64::Engine as _;
     let t = setup_money();
-    turn_on(&t).await;
+    turn_on_with_links(&t).await;
     let (call_id, run) = ask(&t, "pay_now").await;
     let cid = protocol::ToolCallId(call_id.parse().unwrap());
     // The card carries the facts (the app shows them too); the screenshot stays in memory.
@@ -706,7 +717,7 @@ async fn the_checkout_shows_its_facts_and_the_screenshot_only_after_the_pin() {
 #[tokio::test]
 async fn a_link_is_bound_to_its_own_ask() {
     let t = setup_money();
-    turn_on(&t).await;
+    turn_on_with_links(&t).await;
     let (_, chat) = make_chat(&t).await;
     send_msg(&t, &chat, "call:pay_now {}", "queue").await;
     let (first, first_run) = pending_call(&t).await;
@@ -755,7 +766,7 @@ async fn a_link_is_bound_to_its_own_ask() {
 #[tokio::test]
 async fn a_checkout_that_changes_after_the_phone_approval_is_not_paid() {
     let (t, checkout) = setup_checkout(true);
-    turn_on(&t).await;
+    turn_on_with_links(&t).await;
     let (call_id, run) = ask(&t, "pay_now").await;
     let nonce = mint(&t, &call_id).await;
     let r = unlock(&t, &nonce, PIN).await;
@@ -799,8 +810,64 @@ async fn a_checkout_that_changes_after_the_phone_approval_is_not_paid() {
     assert_eq!(checkout.paid.load(Ordering::SeqCst), 1);
 }
 
-/// Finding 2, second half: when the card cannot be bound to the payment the tool re-checks,
-/// phone approval is not offered for it (the app still decides as before).
+/// Even with the test-only eligibility switch on, an ask whose card is not bound to the payment
+/// the tool re-checks never gets a link: the switch is not a blanket "yes".
+#[tokio::test]
+async fn the_test_switch_still_refuses_unbound_asks() {
+    let (t, checkout) = setup_checkout(true);
+    turn_on_with_links(&t).await;
+    let refused = |call_id: String| {
+        let t = &t;
+        async move {
+            let r = call(
+                t,
+                Method::POST,
+                "/v1/phone-approval/links",
+                Some(json!({"call_id": call_id})),
+            )
+            .await;
+            assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{:?}", r.json());
+            assert_eq!(r.json()["error"]["code"], "phone_approval_unbound");
+        }
+    };
+    let deny = |call_id: String, run: String| {
+        let t = &t;
+        async move {
+            call(
+                t,
+                Method::POST,
+                &format!("/v1/approvals/{call_id}"),
+                Some(json!({"decision": "deny"})),
+            )
+            .await;
+            wait_state(t, &run, "succeeded").await;
+        }
+    };
+    // A payment program: money, no checkout to bind.
+    let (call_id, run) = ask(&t, "pay_cli").await;
+    refused(call_id.clone()).await;
+    deny(call_id, run).await;
+    // A page that changed between the payment check and reading its facts.
+    checkout.drift.store(true, Ordering::SeqCst);
+    let (call_id, run) = ask(&t, "pay_now").await;
+    refused(call_id.clone()).await;
+    deny(call_id, run).await;
+    // Below the Full level a browser click is not bound to a payment token either.
+    let (t, _) = setup_checkout(false);
+    turn_on_with_links(&t).await;
+    let (call_id, _) = ask(&t, "pay_now").await;
+    let r = call(
+        &t,
+        Method::POST,
+        "/v1/phone-approval/links",
+        Some(json!({"call_id": call_id})),
+    )
+    .await;
+    assert_eq!(r.json()["error"]["code"], "phone_approval_unbound");
+}
+
+/// Production eligibility: no ask can mint a phone link, whatever the checkout looks like (the
+/// app still decides). Uses plain [`turn_on`], without the test-only eligibility switch.
 #[tokio::test]
 async fn no_checkout_gets_a_phone_link() {
     let (t, checkout) = setup_checkout(true);
@@ -892,7 +959,7 @@ async fn no_checkout_gets_a_phone_link() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn parallel_wrong_pins_over_many_links_never_exceed_the_budget() {
     let t = setup_money();
-    turn_on(&t).await;
+    turn_on_with_links(&t).await;
     for _ in 0..3 {
         let (_, chat) = make_chat(&t).await;
         send_msg(&t, &chat, "call:pay_now {}", "queue").await;
@@ -947,13 +1014,13 @@ async fn parallel_wrong_pins_over_many_links_never_exceed_the_budget() {
 #[tokio::test]
 async fn a_settings_change_kills_links_minted_before_or_during_it() {
     let t = setup_money();
-    turn_on(&t).await;
+    turn_on_with_links(&t).await;
     let (call_id, _) = ask(&t, "pay_now").await;
     let nonce = mint(&t, &call_id).await;
     // Off and on again with the same PIN: the old link stays dead.
     let r = call(&t, Method::DELETE, "/v1/phone-approval", None).await;
     assert_eq!(r.status, StatusCode::OK);
-    turn_on(&t).await;
+    turn_on_with_links(&t).await;
     assert_eq!(unlock(&t, &nonce, PIN).await.status, StatusCode::NOT_FOUND);
     // Mint and change at once, many times: whichever wins, no link of the old settings
     // survives the change.
@@ -997,7 +1064,7 @@ async fn a_settings_change_kills_links_minted_before_or_during_it() {
 async fn a_settings_change_during_a_phone_decision_revokes_it() {
     for change in ["off", "new_pin", "new_address"] {
         let (t, checkout) = setup_checkout(true);
-        turn_on(&t).await;
+        turn_on_with_links(&t).await;
         let (call_id, run) = ask(&t, "pay_now").await;
         let nonce = mint(&t, &call_id).await;
         let confirm = confirm_of(&unlock(&t, &nonce, PIN).await);
