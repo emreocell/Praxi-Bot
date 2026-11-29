@@ -489,6 +489,7 @@
     "headings": [
       "Logs",
       "Start, stop, and restart",
+      "When something inside the daemon breaks",
       "Upgrade and repair",
       "Roll back",
       "Backup and restore",

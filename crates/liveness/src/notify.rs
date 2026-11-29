@@ -17,7 +17,17 @@ use tokio_util::sync::CancellationToken;
 /// The socket named by `NOTIFY_SOCKET` could not be written.
 pub fn send(state: &str) -> io::Result<()> {
     match std::env::var("NOTIFY_SOCKET") {
-        Ok(socket) if !socket.is_empty() => send_to(&socket, state),
+        Ok(socket) if !socket.is_empty() => {
+            #[cfg(unix)]
+            {
+                send_to(&socket, state)
+            }
+            #[cfg(not(unix))]
+            {
+                send_to(&socket, state);
+                Ok(())
+            }
+        }
         _ => Ok(()),
     }
 }
@@ -46,9 +56,7 @@ fn send_to(socket: &str, state: &str) -> io::Result<()> {
 }
 
 #[cfg(not(unix))]
-fn send_to(_socket: &str, _state: &str) -> io::Result<()> {
-    Ok(())
-}
+fn send_to(_socket: &str, _state: &str) {}
 
 /// Whether systemd listens for notifications (`NOTIFY_SOCKET` is set). Outside systemd it is not,
 /// and everything in this module does nothing.
