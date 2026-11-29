@@ -59,7 +59,9 @@ Ctrl-C'ye kadar açık tutar ([bağlantı ölçüm kılavuzu](../../design/live-
 ### `bot setup`
 
 Etkileşimli ilk çalıştırma kurulumu (dil, sağlayıcı, anahtar, model, ilk bot,
-izin hazır ayarı). `--provider` verilirse betikle çalışır.
+izin hazır ayarı). `--provider` verilirse betikle çalışır. `bot serve` zaten
+çalışıyorsa kurulumdan sonra yeniden başlat ya da sahip anahtarıyla
+`POST /v1/providers/reload` çağır; yoksa sohbet `setup_required` bildirir.
 
 | Seçenek | Anlamı |
 | --- | --- |
@@ -120,8 +122,11 @@ Sağlama toplamı doğrulanmış bir Chrome for Testing'i veri klasörüne indir
 görmek için bir kez başlatır. Botun kullanabileceği tarayıcısı olmayan bir Linux bilgisayar için
 (bir sunucu ya da tek Chromium'u, sertleştirilmiş servisin çalıştıramadığı snap paketi olan
 Ubuntu). Arşiv, `storage.googleapis.com` adresinden https üzerinden gelir; sürümü ve SHA-256
-değeri sabitlenmiştir, eşleşmeden hiçbir şey açılmaz. Yaklaşık 1 GB boş disk alanı gerekir, root
-gerekmez. Bot bu tarayıcıyı yalnızca sistemde Chrome, Chromium ya da Edge yoksa kullanır. Chrome
+değeri sabitlenmiştir, eşleşmeden hiçbir şey açılmaz. Yaklaşık 1 GB boş disk alanı gerekir.
+Stok Ubuntu 23.10 ve sonrasında Chrome sandbox'ı, veri klasörü tarayıcısı için kullanıcı
+ad alanına izin veren bir AppArmor kuralı ister (`install-linux.sh --with-desktop` ile
+`/opt/praxi-browser` içindeki tarayıcı bu kuralla gelir). Kural yoksa indirme başarılı olsa
+bile açılış sandbox hatasıyla düşer; düzeltmek sunucuda root gerektirir. Bot bu tarayıcıyı yalnızca sistemde Chrome, Chromium ya da Edge yoksa kullanır. Chrome
 for Testing kendini güncellemez; yeni bir Praxi yeni sabitlenmiş sürümü getirir.
 `install-linux.sh` ile kurulmuş bir sunucuda servisin kullanıcısıyla çalıştır:
 `sudo praxi browser install`. Ayarlar > Tanılama'da aynı işlem **Tarayıcıyı kur** düğmesidir.
@@ -181,6 +186,8 @@ reddeder. Şifreli yedekler için `bot backup restore` kullanılır. Bkz.
 Daemon'un sağlığını ve sürümünü, çalışma süresini ve bekleyen onayların sayısını gösterir ve
 API token'ını doğrular. Sağlayıcı ayarlanmadan önce `bot status`, `setup required` bildirir ve
 çalıştırılacak sonraki komutu yazdırır (`bot setup` ya da `bot providers add <id>`).
+Daemon durmuşsa komut hata verir: önce aynı veri klasöründe `bot serve` çalıştır
+(bkz. [Sorun giderme](troubleshooting.md)).
 
 ### `bot proxy`
 
@@ -200,7 +207,9 @@ komut satırı argümanıyla değil `BOT_API_TOKEN` ile ver ve işin biter bitme
 
 ### `bot chat <BOT_ID> <MESSAGE>`
 
-Bir ileti gönderir ve yanıtı akıtarak gösterir.
+Bir ileti gönderir ve yanıtı akıtarak gösterir. `BOT_ID`, `bot bots list` ya da
+`bot bots list --json` çıktısındaki depolama UUID'sidir (bugün görünen ad ya da
+yapılandırma kısa adı değil).
 
 | Seçenek | Anlamı |
 | --- | --- |
@@ -245,9 +254,12 @@ Bir botu gizli bilgi içermeyen tek bir dosya olarak paylaş (bkz.
 
 Claude Desktop ve Claude Code, Cursor, VS Code, Codex, OpenClaw, Hermes ya da beceri ve komut istemi
 içeren düz bir markdown klasöründen MCP sunucularını, becerileri ve yönergeleri getirir.
-Önce her zaman bir önizleme gelir (içe aktarılacaklar / atlananlar ve nedenleri). Sunucular kapalı gelir.
-Gizli bir değer ancak o değeri onayladıktan sonra gizli bilgi deposuna gider (terminalde her değer için sorulur,
-ya da `--move-secrets`) ve hiçbir zaman düz metin olarak bir yapılandırmaya yazılmaz. Yalnızca tarayıcının düşük
+Önce her zaman bir önizleme gelir (içe aktarılacaklar / atlananlar ve nedenleri).
+`detect` senin `HOME` klasörünü tarar; `run --yes` daemon üzerinden içe aktarır ve
+**o** kullanıcının ana klasörünü tarar (bkz. [Diğer asistanlardan içe aktarma](import-from-assistants.md)).
+Sunucular kapalı gelir. Gizli bir değer, terminalde onayladığında ya da TTY olmayan betiklerde
+`--move-secrets` ile gizli bilgi deposuna gider; aksi halde listede atlanır. Hiçbir zaman düz metin
+olarak yapılandırmaya yazılmaz. Yalnızca tarayıcının düşük
 riskli bulduğu beceriler içe aktarılır, diğerleri `bot skills install` için bırakılır. `CLAUDE.md` / `AGENTS.md`
 yalnızca `--bot` ile bir botun yönergelerine eklenir. Sohbetler, notlar, API anahtarları ve oturum açma bilgileri
 hiçbir zaman kopyalanmaz. Masaüstü uygulamasında aynı akış Ayarlar altındadır. `run` işini daemon yapar;
@@ -571,3 +583,14 @@ OpenAPI açıklaması [`docs/api/openapi.json`](../../api/openapi.json) dosyası
 önemli yollar: politika (`/v1/policy`), kullanım ve maliyet (`/v1/usage`), çalışma denetimi
 (`/v1/runs/{id}/cancel`, `/resume`, `/remember`), sağlayıcı yeniden yükleme, bot güncelleme/silme
 ve zamanlama güncelleme.
+
+Çoğu okuma yolu `<veri klasörü>/api-token` dosyasındaki API anahtarını kabul eder.
+Güveni değiştiren yollar (politika, bot oluşturma/silme, motor kipi, hafıza ve bilgi yazma,
+gizli bilgiler, zamanlamalar, MCP sunucuları, gömmeler, denetim dışa aktarımı vb.) ayrıca
+`<veri klasörü>/owner-key` dosyasındaki **sahip anahtarını** ister. Yalnızca API anahtarı
+olan eşleşmiş bir telefon `403 owner_key_required` alır. Masaüstü uygulaması ve `bot`, daemon'u
+çalıştıran bilgisayarda sahip anahtar dosyasını senin yerine okur.
+
+`GET /v1/providers/cli`, algılanan CLI motorlarını listeler. Mevcut sürümlerde yeni algılanan
+motorları da etkinleştirip varsayılan sağlayıcıyı değiştirebilir; bunu pasif bir sağlık
+kontrolü gibi değil, kurulum adımı gibi ele al.

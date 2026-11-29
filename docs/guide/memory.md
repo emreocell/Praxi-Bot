@@ -74,3 +74,10 @@ Only you, on the computer that runs the bot, can change these settings; a paired
 * **Smart (meaning)** uses an embedding model you already set up for a bot's knowledge (see [Knowledge embeddings](knowledge-embeddings.md)), so "car" can find "drives an automobile". Switching on re-indexes your notes in the background and shows progress; until it is done, Basic is used. If the model fails, Praxi falls back to Basic and nothing is lost.
 
 Use **Settings → AI and memory → How memories are found** to switch.
+
+## HTTP API
+
+List, search, add, edit, forget and change memory settings with `/v1/memory*`
+and `/v1/bots/{id}/memory/*` (see [`docs/api/openapi.json`](../api/openapi.json)).
+**Every write** needs the owner key on the computer that runs the daemon, not
+the API token alone. There is no `bot memory` command in this release.

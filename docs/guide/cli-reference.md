@@ -60,7 +60,9 @@ Documented in `bot --help` and stable across client commands:
 ### `bot setup`
 
 Interactive first-run setup (language, provider, key, model, first bot,
-permission preset), or scripted when `--provider` is given.
+permission preset), or scripted when `--provider` is given. If `bot serve` is
+already running, restart it or call `POST /v1/providers/reload` with the owner
+key after setup so chat stops reporting `setup_required`.
 
 | Option | Meaning |
 | --- | --- |
@@ -121,7 +123,11 @@ Download a checksum-verified Chrome for Testing into the data directory and star
 prove it runs. For a Linux computer with no browser the bot can use (a server, or Ubuntu where the
 only Chromium is the snap package, which cannot run under the hardened service). The archive comes
 from `storage.googleapis.com` over https and is pinned by version and SHA-256; nothing is unpacked
-before it matches. It needs about 1 GB of free disk space and no root. The bot uses this browser
+before it matches. It needs about 1 GB of free disk space. On stock Ubuntu 23.10
+and later, Chrome's sandbox needs an AppArmor rule that allows user namespaces for
+the data-directory browser (the `install-linux.sh --with-desktop` browser in
+`/opt/praxi-browser` carries that rule). Without it the download can succeed but
+launch fails with a sandbox error; fixing that needs root on the host. The bot uses this browser
 only when no Chrome, Chromium or Edge is installed on the system. Chrome for Testing does not
 update itself; a newer Praxi ships a newer pin. On a host set up with `install-linux.sh`, run it as
 the service's user: `sudo praxi browser install`. Settings > Diagnostics has the same action as an
@@ -183,7 +189,8 @@ it refuses while `bot serve` holds the data directory or a daemon answers on
 Show daemon health and version, uptime, and the number of pending approvals, and
 verify the API token. Before a provider is configured, `bot status` reports
 `setup required` and prints the next command to run (`bot setup` or
-`bot providers add <id>`).
+`bot providers add <id>`). When the daemon is not running, the command fails;
+start `bot serve` first (see [Troubleshooting](troubleshooting.md)).
 
 ### `bot proxy`
 
@@ -204,7 +211,9 @@ command-line argument, and press `Ctrl-C` as soon as you finish. Used by the
 
 ### `bot chat <BOT_ID> <MESSAGE>`
 
-Send a message and stream the answer.
+Send a message and stream the answer. `BOT_ID` is the bot's storage UUID from
+`bot bots list` or `bot bots list --json` (not the display name or config slug
+today).
 
 | Option | Meaning |
 | --- | --- |
@@ -250,9 +259,11 @@ Share a bot as one file without secrets (see
 
 Bring MCP servers, skills and instructions from Claude Desktop and Claude Code, Cursor, VS Code,
 Codex, OpenClaw, Hermes or a plain folder of skill and prompt markdown. A preview (will import /
-skipped and why) always comes first. Servers arrive switched off; a secret value goes to the
-secret store only after you confirm that one value (asked per value on a terminal, or
-`--move-secrets`), and is never written as plaintext into a config. Only skills the scanner rates
+skipped and why) always comes first. `detect` scans your `HOME`; `run --yes` imports through the
+daemon and scans **that** user's home (see [Import from other assistants](import-from-assistants.md)).
+Servers arrive switched off; a secret value goes to the secret store only after you confirm that
+one value (asked per value on a terminal, or `--move-secrets` on scripts with no TTY), and is never
+written as plaintext into a config. Only skills the scanner rates
 low-risk are imported; others are left for `bot skills install`. `CLAUDE.md` / `AGENTS.md` are
 added to a bot's instructions only with `--bot`. Chats, notes, API keys and sign-ins are never
 copied. The desktop app has the same flow under Settings. `run` is done by the daemon, so with
@@ -583,3 +594,15 @@ OpenAPI description is in [`docs/api/openapi.json`](../api/openapi.json). Notabl
 routes without a CLI command: policy (`/v1/policy`), usage and cost
 (`/v1/usage`), run control (`/v1/runs/{id}/cancel`, `/resume`, `/remember`),
 provider reload, bot update/delete, and schedule update.
+
+Most read routes accept the API token from `<data dir>/api-token`. Routes that
+change trust (policy, bot create/delete, engine mode, memory and knowledge writes,
+secrets, schedules, MCP servers, embeddings, audit export, and similar) need the
+**owner key** from `<data dir>/owner-key` in addition to the token. A paired phone
+or another computer with only the API token gets `403 owner_key_required`. The
+desktop app and `bot` read the owner key file for you on the machine that runs the
+daemon.
+
+`GET /v1/providers/cli` lists detected CLI engines. In current builds it can also
+enable newly detected engines and change the default provider; treat it like a
+setup action, not a passive health check.

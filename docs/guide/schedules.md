@@ -23,8 +23,9 @@ runs by itself. (The technical reference is [Scheduled tasks](scheduled-tasks.md
 ### Typing it in words
 
 Choose **Other** to describe the timing yourself. English and Turkish work, for
-example `every weekday at 9`, `her gün 09:00`, `hafta içi her sabah 8`,
-`in 30 minutes`. Nothing is guessed by an AI model: a fixed set of rules reads your
+example `every weekday at 9`, `every monday at 8`, `her gün 09:00`,
+`in 30 minutes`. (Compound Turkish phrases such as `hafta içi her sabah 8` are not
+in the parser table; use `every weekday at 8` or `her gün 09:00` instead.) Nothing is guessed by an AI model: a fixed set of rules reads your
 words. You always see what was understood and the next run times first; press
 **Create** again to confirm. If the words are not understood, you get a message
 saying so; use the chips instead.

@@ -163,6 +163,9 @@ Kategoriler: `fs` (dosyalar), `shell` (komutlar), `desktop` (uygulamalarda tıkl
 Bunlar, hazır ayar, izin ya da profil ne derse desin geçerlidir:
 
 1. **Para her zaman sorar.** Bir `money` işlemi asla kendiliğinden izinli olmaz.
+   **Tam** hazır ayarında `GET /v1/policy` ve saklanan kategori tablosu `money` için de
+   diğerleri gibi **Allow** gösterir (satır, hazır ayarın şeklidir). Çalışma sırasında
+   motor bu tabanı yine de uygular; para benzeri araçlar JSON ne derse desin kart alır.
 2. **Asla listesi her zaman sorar.** Yıkıcı ve geri alınamaz kabuk komutları, komutun ayrıştırılmasıyla tanınır (gevşek metin eşleştirmesiyle değil). Bu `sh -c`, `powershell -Command`, `sudo` ve boru hatları içindekileri de kapsar: disk biçimlendirme, `diskpart clean`, `mkfs`, bir aygıta `dd`, `bcdedit`, önyükleyici kurucuları ve korunan bir konumu hedefleyen yinelemeli silmeler (dosya sistemi ya da sürücü kökü, ana klasörün, `C:\Windows`, `Program Files`, `/etc`, `/usr` gibi sistem klasörleri). `/tmp/x` klasörünü yinelemeli silmek listede değildir.
 3. **Alt ajanlar asla üst botlarını aşamaz.**
 

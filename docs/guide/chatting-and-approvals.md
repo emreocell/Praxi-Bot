@@ -250,7 +250,11 @@ apps), `browser`, `accounts` (connector accounts), `messaging` (email, chat),
 
 These hold no matter what preset, grant or profile says:
 
-1. **Money always asks.** A `money` action is never auto-allowed.
+1. **Money always asks.** A `money` action is never auto-allowed. On the
+   **Full** preset, `GET /v1/policy` and the stored category table still list
+   `money` as **Allow** like the other categories (that row is the preset shape).
+   At run time the engine applies this floor anyway, so money-like tools always
+   get a card regardless of what the JSON shows.
 2. **The never-list always asks.** Shell commands that are catastrophic and
    irreversible are recognized by parsing the command (not by loose string
    matching), including inside `sh -c`, `powershell -Command`, `sudo` and

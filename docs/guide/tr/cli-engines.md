@@ -64,9 +64,15 @@ Praxi PR #97'nin `fix/c244a-mcp-start-and-tool-availability` dalındaki `crates/
 Her botun bir motor kipi vardır. Bunu yalnızca yerel sahip ayarlayabilir (bot ayarlarında **Motor**):
 
 - **Praxi yönetir** (varsayılan): Praxi dosyaları ve komutları kendi araçları ve izin motoruyla yürütür; CLI'nin yerleşik araçları kapalıdır (bugün yalnızca Claude Code için).
-- **Kendi araçlarıyla**: CLI, senin seçtiğin bir çalışma klasöründe kendi dosya ve komut araçlarını korur. Botun onay düzeyi CLI'nin kendi izin kipine eşlenir ve CLI'nin ilettiği her izin isteği normal bir Praxi onay kartına dönüşür. Praxi'nin kendi araçları (tarayıcı, uygulamalar, gizli bilgiler, hafıza) CLI'ye çalışma başına bir yerel MCP uç noktasıyla sunulur ve Praxi onaylarını korur. Kimi Code CLI'nin sorduğu çoktan seçmeli bir soru (izin isteği olarak gelir) her düzeyde, CLI'nin kendi cevaplarını gösteren bir soru kartıdır ve seçtiğin cevap CLI'ye aynen gider. Praxi senin yerine cevap seçmez: ekranda kimse yoksa (zamanlama, tetikleyici, e-posta), kartı reddedersen ya da cevaplardan biri olmayan bir şey yazarsan CLI'ye sorunun atlandığı söylenir ve soru, sonra cevaplayabilmen için çalışmanın yanıtına yazılır.
+- **Kendi araçlarıyla**: CLI, senin seçtiğin bir çalışma klasöründe kendi dosya ve komut araçlarını korur. Botun onay düzeyi CLI'nin kendi izin kipine eşlenir ve CLI'nin ilettiği her izin isteği normal bir Praxi onay kartına dönüşür. Praxi'nin kendi araçları (tarayıcı, uygulamalar, gizli bilgiler, hafıza) CLI'nin bu köprüyü kabul ettiğinde çalışma başına bir yerel MCP uç noktasıyla sunulur ve Praxi onaylarını korur (bazı sürümlerde yalnızca motor MCP-over-HTTP özelliğini ilan ediyorsa). Köprü yoksa CLI yalnızca kendi araçlarını kullanır: Praxi hafıza, web ve tarayıcı korumaları devreye girmez ve bot `memory_save` ya da `web_search`'ü Praxi üzerinden çağıramaz. Ayarlar ve `bot doctor`, seçilen motorun köprüyü alamadığını gösterir. Kimi Code CLI'nin sorduğu çoktan seçmeli bir soru (izin isteği olarak gelir) her düzeyde, CLI'nin kendi cevaplarını gösteren bir soru kartıdır ve seçtiğin cevap CLI'ye aynen gider. Praxi senin yerine cevap seçmez: ekranda kimse yoksa (zamanlama, tetikleyici, e-posta), kartı reddedersen ya da cevaplardan biri olmayan bir şey yazarsan CLI'ye sorunun atlandığı söylenir ve soru, sonra cevaplayabilmen için çalışmanın yanıtına yazılır.
 
 Varsayılan düzey **Sor**'dur. **Tam erişim** için her bot başına ayrı bir onay gerekir. Bir botu kendi araçlarıyla çalışmaya geçirmek de onay ister; ikisi de denetim günlüğüne yazılır.
+
+**Tam** bot hazır ayarında Praxi'nin kendi araçları çoğu kartı atlar; **kendi araçlarıyla**
+kipinde CLI yine izin isteklerini iletir. Motor onayı **Sor** iken iletilen her kabuk veya
+düzenleme çağrısı için kart çıkar (zararsız komutlar dahil). Aşağıdaki tablo daha geniş CLI
+kiplerine eşlenir. Praxi tabanları (para, asla listesi, gizli bilgiler ve ötekiler) CLI
+seçiminin üstünde kalır.
 
 | CLI | Sor | Düzenlemeleri kabul et | Otomatik | Tam erişim |
 | --- | --- | --- | --- | --- |

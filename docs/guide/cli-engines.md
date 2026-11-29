@@ -158,7 +158,12 @@ Each bot has an engine mode, set by the local owner only (bot settings, "Engine"
   you choose. The bot's approval level maps to the CLI's own permission mode, and
   every permission request the CLI forwards becomes a normal Praxi approval card.
   Praxi's own tools (browser, apps, secrets, memory) are offered to the CLI over a
-  per-run local MCP endpoint and keep Praxi's approvals.
+  per-run local MCP endpoint and keep Praxi's approvals when the CLI accepts that
+  bridge (some builds only attach it when the engine advertises MCP-over-HTTP
+  capability). If the bridge is missing, the CLI keeps only its own tools: Praxi
+  memory, web and browser guards do not run, and the bot cannot call `memory_save` or
+  `web_search` through Praxi. Settings and `bot doctor` show when the chosen engine
+  cannot take the bridge.
   A multiple-choice question the Kimi Code CLI asks (it arrives as a permission request)
   is a question card with the CLI's own answers, at every level, and the answer you pick is
   the one the CLI gets. Praxi never picks an answer for you: when nobody is at the screen
@@ -168,6 +173,12 @@ Each bot has an engine mode, set by the local owner only (bot settings, "Engine"
 
 The default level is **Ask**. **Full access** needs its own consent per bot. Switching
 a bot to native tools needs a consent too; both are recorded in the audit log.
+
+On the **Full** bot preset, Praxi's own tools skip most cards, but **native tools**
+still forward the CLI's permission requests. With engine approval **Ask**, every
+forwarded shell or edit call gets a card (even harmless commands). Wider CLI modes
+map to the table below. Praxi's floors (money, the never-list, secrets, and the
+rest) still apply above the CLI's choice.
 
 Praxi makes the work folder for the bot, so picking a model never asks for one:
 `<Documents>/Praxi/<bot>` on a desktop and `/var/lib/praxi-work/<bot>` on an always-on

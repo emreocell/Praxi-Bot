@@ -15,6 +15,15 @@ Bir madde hemen devam edemezse bot `mission_wait` ile park eder. Görevi uyandı
 
 Beklemeler veritabanında saklanır; daemon kapansa bile kayıt kalır.
 
+## HTTP API (`bot` alt komutu henüz yok)
+
+Görevleri oluşturma ve yönetme **sahip anahtarı** ile yerel HTTP API üzerinden yapılır
+(`POST`/`GET /v1/missions`, duraklatma, sürdürme, iptal, yanıtlar;
+`docs/api/openapi.json`). Bu sürümde `bot missions` komutu yok; masaüstü uygulaması,
+Telegram/Discord komutları ya da `127.0.0.1` üzerinde token + sahip anahtarıyla
+`curl` kullan. Durum `missions.db` dosyasında tutulur (şifreli yedekte henüz yok;
+bkz. [Şifreli yedekleme](backup.md)).
+
 ## Bu sürümün sınırları
 
 Bugün çalışanlar arasında zamanlayıcı, posta, webhook, **yinelenen uyandırma** ve **yardımcı çalışması bitince uyandırma** da var. **Henüz yok:** posta yanıtı sınıflandırması (bounce, STOP), görev başına ayrı izin kapsamı, dışa ulaşım hızı ve opt-out kuralları ile yardımcı botlar için alt görevler.

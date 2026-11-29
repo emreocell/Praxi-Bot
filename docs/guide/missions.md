@@ -235,6 +235,15 @@ who writes a fake "delivery report" can only speak for their own address. Replie
 cannot match (an alias, a forwarded mail, a reply with its headers stripped) change nothing:
 read them and use the opt-out list yourself.
 
+## HTTP API (no `bot` subcommand yet)
+
+Missions are created and steered over the local HTTP API with the **owner key**
+(`POST`/`GET /v1/missions`, pause, resume, cancel, answers, and related routes in
+[`docs/api/openapi.json`](../api/openapi.json)). There is no `bot missions`
+command in this release; use the desktop app, Telegram/Discord commands above, or
+`curl` on `127.0.0.1` with the token and owner key. State lives in `missions.db` in
+the data directory (not in encrypted backups yet; see [Encrypted backup](backup.md)).
+
 ## Limits of this first version
 
 Missions are delivered in waves (see the [design](../design/missions-adr.md)).
