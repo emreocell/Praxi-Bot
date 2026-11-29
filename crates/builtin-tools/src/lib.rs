@@ -469,13 +469,8 @@ pub fn build_builtin_tools(cfg: BuiltinConfig, registry: &ToolRegistry) -> Vec<A
             Err(e) => tracing::warn!("web tools not available: {e}"),
         }
     }
-    if let Some(backend) = &cfg.image_generate {
-        all.push(image_generate::tool(
-            Arc::clone(backend),
-            cfg.fs_access.clone(),
-            fs_home.clone(),
-        ));
-    }
+    // Fail closed until image pricing, egress policy, and workspace writes are
+    // enforced end-to-end. A configured backend must not expose the tool yet.
     all
 }
 
@@ -521,6 +516,36 @@ mod tests {
         async fn authorize(&self, _req: &GateRequest) -> Result<(), String> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn image_generation_is_not_registered_even_with_a_backend() {
+        struct Backend;
+        #[async_trait]
+        impl ImageGenerateBackend for Backend {
+            fn prompt_allowed(&self, _: &str) -> Result<(), String> {
+                Ok(())
+            }
+            async fn generate(
+                &self,
+                _: &str,
+                _: Option<&str>,
+                _: &str,
+                _: &str,
+                _: Option<&str>,
+            ) -> Result<GeneratedImage, String> {
+                panic!("unregistered backend must not be called")
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = BuiltinConfig::new(dir.path().into(), Arc::new(AllowAll));
+        cfg.image_generate = Some(Arc::new(Backend));
+        let tools = build_builtin_tools(cfg, &ToolRegistry::new());
+        assert!(
+            !tools
+                .iter()
+                .any(|tool| tool.spec().name == "image_generate")
+        );
     }
 
     #[test]

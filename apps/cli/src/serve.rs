@@ -85,8 +85,7 @@ pub fn builtin_provider_catalog() -> Catalog {
     Catalog::from_entries(
         BUILTIN_CATALOG_SOURCES
             .iter()
-            .filter_map(|src| toml::from_str(src).ok())
-            .collect(),
+            .filter_map(|src| toml::from_str(src).ok()),
     )
 }
 

@@ -3052,6 +3052,11 @@
         "failed": "Kod deposuna bakılamadı",
         "running": "Kod deposuna bakılıyor"
       },
+      "image_generate": {
+        "done": "Görsel oluşturuldu",
+        "failed": "Görsel oluşturulamadı",
+        "running": "Görsel oluşturuluyor"
+      },
       "knowledge_search": {
         "done": "Bilgi kaynaklarında arandı",
         "failed": "Bilgi kaynaklarında aranamadı",
@@ -3176,11 +3181,6 @@
         "done": "Web'de arandı",
         "failed": "Web'de aranamadı",
         "running": "Web'de aranıyor"
-      },
-      "image_generate": {
-        "done": "Görsel oluşturuldu",
-        "failed": "Görsel oluşturulamadı",
-        "running": "Görsel oluşturuluyor"
       },
       "workflow": {
         "done": "İş akışı çalıştırıldı",

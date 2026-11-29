@@ -117,7 +117,7 @@ pub fn tool(
                 }
             }),
             Effect::Write,
-            PermissionCategory::Fs,
+            PermissionCategory::Money,
         ),
         backend,
         fs_access,

@@ -3052,6 +3052,11 @@
         "failed": "Couldn't look at a code repository",
         "running": "Looking at a code repository"
       },
+      "image_generate": {
+        "done": "Generated an image",
+        "failed": "Couldn't generate an image",
+        "running": "Generating an image"
+      },
       "knowledge_search": {
         "done": "Searched knowledge sources",
         "failed": "Couldn't search knowledge sources",
@@ -3176,11 +3181,6 @@
         "done": "Searched the web",
         "failed": "Couldn't search the web",
         "running": "Searching the web"
-      },
-      "image_generate": {
-        "done": "Generated an image",
-        "failed": "Couldn't generate an image",
-        "running": "Generating an image"
       },
       "workflow": {
         "done": "Ran a workflow",

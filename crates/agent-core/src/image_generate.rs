@@ -26,11 +26,15 @@ impl ImageGenerateBackend for LoopImageGenerate {
         let Some(sh) = self.sh.upgrade() else {
             return Err("agent loop is not available".into());
         };
-        if let Some(redactor) = &sh.cfg.redactor
-            && redactor.contains_secret(prompt)
+        if secret_store::screen_inbound(prompt).is_some()
+            || sh
+                .cfg
+                .redactor
+                .as_ref()
+                .is_some_and(|redactor| redactor.contains_secret(prompt))
         {
             return Err(
-                "prompt was refused because it looks like a stored secret; describe the image without secrets"
+                "prompt was refused because it looks like a secret; describe the image without secrets"
                     .into(),
             );
         }
