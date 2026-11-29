@@ -259,11 +259,14 @@ Every call goes through Praxi's normal checks: the bot's approval level and perm
 the never-list, spending limits and the egress check, and it is in the run's history and audit
 like any other tool call. Where the CLI asks before an MCP call (Codex, Cursor), that question
 goes to Praxi's permission engine for that Praxi tool, so one call gets at most one Praxi card.
+Codex and Antigravity also start the MCP servers listed in your own settings for that CLI (for
+example in `~/.codex/config.toml`). Those are not Praxi's tools: a call to one of them is a card
+for the CLI's action, like its shell commands.
 
 | CLI | How it gets Praxi's tools | Checked |
 | --- | --- | --- |
 | Claude Code | `--mcp-config` with a private temporary file (deleted after the run) and `--strict-mcp-config` | hermetic tests |
-| Codex | in the `thread/start` request of `codex app-server` (no file) | hermetic tests |
+| Codex | in the `thread/start` request of `codex app-server` (no file) | hermetic tests and codex-cli 0.172.0 on Linux |
 | Cursor (`agent acp`) | in ACP `session/new` (HTTP server) | hermetic tests and Cursor Agent 2026.11.22 on Linux |
 | Antigravity (`agy acp`) | in ACP `session/new` (HTTP server); the turn stops before the prompt if agy did not load the list | hermetic tests |
 | OpenCode, Kimi Code, Qoder, Kiro and the other ACP engines | in ACP `session/new` (HTTP server) when the CLI says it supports HTTP MCP servers | hermetic tests |

@@ -124,12 +124,15 @@ Her çağrı Praxi'nin olağan denetimlerinden geçer: botun onay düzeyi ve izi
 listesi, harcama sınırları ve dışarı veri gönderme denetimi. Çağrı, her araç çağrısı gibi
 çalışmanın geçmişinde ve denetim kaydında yer alır. CLI bir MCP çağrısından önce izin
 soruyorsa (Codex, Cursor) bu soru o Praxi aracı için Praxi'nin izin motoruna gider; böylece
-bir çağrı için en fazla bir Praxi kartı çıkar.
+bir çağrı için en fazla bir Praxi kartı çıkar. Codex ve Antigravity, o CLI için kendi
+ayarlarınızda tanımlı MCP sunucularını da başlatır (örneğin `~/.codex/config.toml` içindekiler).
+Bunlar Praxi'nin araçları değildir: onlardan birine yapılan çağrı, CLI'nin komutları gibi
+CLI'nin kendi işlemi için bir karttır.
 
 | CLI | Praxi'nin araçlarını nasıl alır | Nasıl denendi |
 | --- | --- | --- |
 | Claude Code | `--mcp-config` ile özel bir geçici dosya (çalışmadan sonra silinir) ve `--strict-mcp-config` | yalıtılmış testler |
-| Codex | `codex app-server`'ın `thread/start` isteğinde (dosya yok) | yalıtılmış testler |
+| Codex | `codex app-server`'ın `thread/start` isteğinde (dosya yok) | yalıtılmış testler ve Linux'ta codex-cli 0.172.0 |
 | Cursor (`agent acp`) | ACP `session/new` içinde (HTTP sunucusu) | yalıtılmış testler ve Linux'ta Cursor Agent 2026.11.22 |
 | Antigravity (`agy acp`) | ACP `session/new` içinde (HTTP sunucusu); agy listeyi yüklemezse tur, istem gönderilmeden durur | yalıtılmış testler |
 | OpenCode, Kimi Code, Qoder, Kiro ve diğer ACP motorları | CLI HTTP MCP sunucularını desteklediğini söylüyorsa ACP `session/new` içinde (HTTP sunucusu) | yalıtılmış testler |
