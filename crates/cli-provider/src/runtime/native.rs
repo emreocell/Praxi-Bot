@@ -9,7 +9,7 @@
 // A child module of `runtime`: it shares the bridge and frame helpers.
 use super::*;
 use crate::levels::{
-    ApprovalLevel, CLAUDE_READ_ONLY_DENY, Driver, LevelPlan, Transport, acp_args, level_plan,
+    ApprovalLevel, CLAUDE_CHANGE_TOOLS, Driver, LevelPlan, Transport, acp_args, level_plan,
     read_only_plan,
 };
 use std::path::PathBuf;
@@ -153,16 +153,22 @@ fn claude_native_args(
         "--allowedTools".into(),
         "mcp__praxi".into(),
     ]);
-    if plan.applied != ApprovalLevel::Full {
-        // Prompts for the CLI's own tools come to Praxi as approval cards.
-        args.extend([
-            "--permission-prompt-tool".into(),
-            "mcp__praxi__approve".into(),
-        ]);
-    }
+    // Every prompt for the CLI's own tools comes to Praxi, at every level: a card, or at Full an
+    // audited allow that still stops at the never-list and money.
+    args.extend([
+        "--permission-prompt-tool".into(),
+        "mcp__praxi__approve".into(),
+    ]);
     if plan.read_only {
-        // A deny rule wins over the user's own allow rules: no shell, no file edits.
-        args.extend(["--disallowedTools".into(), CLAUDE_READ_ONLY_DENY.into()]);
+        // A deny rule wins over the user's own allow rules: no shell, no edits, no subagents.
+        args.extend(["--disallowedTools".into(), CLAUDE_CHANGE_TOOLS.join(",")]);
+    } else if plan.applied == ApprovalLevel::Full {
+        // An ask rule wins over an allow rule in any settings file (the user's, or one the bot
+        // wrote into the workspace), so no change tool runs without the prompt to Praxi.
+        args.extend([
+            "--settings".into(),
+            json!({"permissions": {"ask": CLAUDE_CHANGE_TOOLS}}).to_string(),
+        ]);
     }
     if let Some(model) = &turn.model {
         args.extend(["--model".into(), model.clone()]);
@@ -181,8 +187,10 @@ fn codex_native_args(turn: &Turn) -> Vec<String> {
     args
 }
 
-fn exposes_approve(driver: Driver, plan: &LevelPlan) -> bool {
-    driver == Driver::Claude && plan.applied != ApprovalLevel::Full
+/// Claude Code's `--permission-prompt-tool` (`approve`), at every level, Full included: at Full
+/// Praxi allows each request itself, except the never-list and money.
+fn exposes_approve(driver: Driver) -> bool {
+    driver == Driver::Claude
 }
 
 #[allow(clippy::too_many_lines)] // Mirrors `session`: one linear, security-critical launch.
@@ -235,7 +243,8 @@ async fn session(
         tools: Arc::new(nt.turn.tools.clone()),
         host: host.clone(),
         stop: stop.clone(),
-        expose_approve: exposes_approve(driver, &plan),
+        expose_approve: exposes_approve(driver),
+        full_access: plan.applied == ApprovalLevel::Full && !plan.read_only,
         #[cfg(not(windows))]
         child_pid: Arc::new(AtomicU32::new(0)),
         #[cfg(windows)]
@@ -261,8 +270,14 @@ async fn session(
             .await
             .ok_or(CliError::NativeToolsOpen)?;
         claude_mode_arg = claude_mode(&plan, &help)?;
-        if (plan.applied != ApprovalLevel::Full && !help.contains("--permission-prompt-tool"))
-            || (plan.read_only && !help.contains("--disallowedTools"))
+        if plan.read_only && !help.contains("--disallowedTools") {
+            // Without a deny list nothing keeps this Claude from changing files itself.
+            return Err(CliError::ReadOnlyUnsupported);
+        }
+        if !help.contains("--permission-prompt-tool")
+            || (plan.applied == ApprovalLevel::Full
+                && !plan.read_only
+                && !help.contains("--settings"))
         {
             return Err(CliError::NativeToolsOpen);
         }
@@ -1124,18 +1139,50 @@ mod tests {
 
     #[test]
     fn approve_is_only_exposed_for_claude_permission_prompts() {
-        for (driver, level, expected) in [
-            (Driver::Claude, ApprovalLevel::Ask, true),
-            (Driver::Claude, ApprovalLevel::AcceptEdits, true),
-            (Driver::Claude, ApprovalLevel::Full, false),
-            (Driver::Agy, ApprovalLevel::Ask, false),
-            (Driver::Agy, ApprovalLevel::Full, false),
-            (Driver::Cursor, ApprovalLevel::Ask, false),
-            (Driver::Codex, ApprovalLevel::Ask, false),
-        ] {
+        for driver in Driver::all() {
             assert_eq!(
-                exposes_approve(driver, &level_plan(driver, level)),
-                expected
+                exposes_approve(driver),
+                driver == Driver::Claude,
+                "{driver:?}"
+            );
+        }
+    }
+
+    /// Every Claude Code launch names Praxi's prompt tool. Full is never `bypassPermissions` (no
+    /// prompt would reach Praxi) and forces every change tool to ask; a read-only launch denies
+    /// them outright.
+    #[test]
+    fn claude_launch_always_sends_its_changes_to_praxi() {
+        let turn = Turn {
+            prompt: String::new(),
+            system: String::new(),
+            model: None,
+            tools: vec![],
+        };
+        let config = std::path::Path::new("mcp.json");
+        let ask = json!({"permissions": {"ask": CLAUDE_CHANGE_TOOLS}}).to_string();
+        let deny = CLAUDE_CHANGE_TOOLS.join(",");
+        let mut plans: Vec<_> = ApprovalLevel::ALL
+            .into_iter()
+            .map(|level| level_plan(Driver::Claude, level))
+            .collect();
+        plans.push(read_only_plan(Driver::Claude).unwrap());
+        for plan in plans {
+            let mode = plan.claude_mode.unwrap();
+            assert_ne!(mode, "bypassPermissions", "{:?}", plan.requested);
+            let args = claude_native_args(&turn, &plan, mode, config);
+            let at = |flag: &str| {
+                args.iter()
+                    .position(|a| a == flag)
+                    .map(|i| args[i + 1].as_str())
+            };
+            assert_eq!(at("--permission-prompt-tool"), Some("mcp__praxi__approve"));
+            let full = plan.applied == ApprovalLevel::Full && !plan.read_only;
+            assert_eq!(at("--settings"), full.then_some(ask.as_str()), "{plan:?}");
+            assert_eq!(
+                at("--disallowedTools"),
+                plan.read_only.then_some(deny.as_str()),
+                "{plan:?}"
             );
         }
     }

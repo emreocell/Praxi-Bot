@@ -35,16 +35,17 @@ impl ChatProvider for NoHttp {
 }
 
 /// What the consent step starts on and stores for a fresh bot: Ask when offered, else the first
-/// offered level.
-fn level_picker_starts_on(driver: Driver) -> ApprovalLevel {
+/// offered level. `None` when no level is offered (Cursor applies edits without asking at every
+/// level): the desktop shows such an engine as unsupported, and a stored level is refused.
+fn level_picker_starts_on(driver: Driver) -> Option<ApprovalLevel> {
     let offered: Vec<_> = ApprovalLevel::ALL
         .into_iter()
         .filter(|l| cli_provider::level_plan(driver, *l).offered)
         .collect();
     if offered.contains(&ApprovalLevel::Ask) {
-        ApprovalLevel::Ask
+        Some(ApprovalLevel::Ask)
     } else {
-        offered[0]
+        offered.first().copied()
     }
 }
 
@@ -55,57 +56,89 @@ fn every_engine_runs_the_first_message_once_the_owner_agreed_in_the_picker() {
         return;
     }
     for driver in Driver::all() {
-        let dir = tempfile::tempdir().unwrap();
-        let bin = dir.path().join("bin");
-        std::fs::create_dir(&bin).unwrap();
-        std::fs::create_dir(dir.path().join("work")).unwrap();
-        // `vibe-acp` is its own entry point; the fixture tells it by its name.
-        let name = if driver == Driver::Vibe {
-            "vibe-acp"
-        } else {
-            "fixture"
-        };
-        std::fs::copy(
-            env!("CARGO_BIN_EXE_native-cli-fixture"),
-            bin.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)),
-        )
-        .unwrap();
-        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-        command
-            .env_clear()
-            .env("HOME", dir.path())
-            .env("USERPROFILE", dir.path())
-            .env("APPDATA", dir.path().join("roaming"))
-            .env("LOCALAPPDATA", dir.path().join("local"));
-        for key in ["SYSTEMROOT", "WINDIR", "TEMP", "TMP"] {
-            if let Some(value) = std::env::var_os(key) {
-                command.env(key, value);
-            }
-        }
-        let out = command
-            .args([
-                "--exact",
-                "every_engine_runs_the_first_message_once_the_owner_agreed_in_the_picker",
-                "--nocapture",
-            ])
-            .env("NATIVE_FIRST_ENGINE", driver.id())
-            .env("NATIVE_FIRST_ROOT", dir.path())
-            .env("PATH", &bin)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}:\n{}\n{}",
-            driver.id(),
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
+        fork(
+            "every_engine_runs_the_first_message_once_the_owner_agreed_in_the_picker",
+            driver,
         );
     }
 }
 
-#[allow(clippy::too_many_lines)] // One harness: setup, refused default, then the consented first message.
-async fn child(id: &str) {
-    let driver = Driver::from_id(id).unwrap();
+/// Claude Code at the engine's Full level, end to end (the fake CLI's transcript through the real
+/// bridge and host): its own commands and writes run without a card and are audited as
+/// `engine.full.native`, while a never-list command and a payment still raise a card.
+#[test]
+fn claude_at_full_keeps_the_never_list_and_money_cards() {
+    if std::env::var("NATIVE_FIRST_ENGINE").is_ok() {
+        tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(claude_floors_child());
+        return;
+    }
+    fork(
+        "claude_at_full_keeps_the_never_list_and_money_cards",
+        Driver::Claude,
+    );
+}
+
+/// Run `test` again in a child process for `driver`, with a private PATH holding the fake CLI.
+fn fork(test: &str, driver: Driver) {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    std::fs::create_dir(dir.path().join("work")).unwrap();
+    // `vibe-acp` is its own entry point; the fixture tells it by its name.
+    let name = if driver == Driver::Vibe {
+        "vibe-acp"
+    } else {
+        "fixture"
+    };
+    std::fs::copy(
+        env!("CARGO_BIN_EXE_native-cli-fixture"),
+        bin.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)),
+    )
+    .unwrap();
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command
+        .env_clear()
+        .env("HOME", dir.path())
+        .env("USERPROFILE", dir.path())
+        .env("APPDATA", dir.path().join("roaming"))
+        .env("LOCALAPPDATA", dir.path().join("local"));
+    for key in ["SYSTEMROOT", "WINDIR", "TEMP", "TMP"] {
+        if let Some(value) = std::env::var_os(key) {
+            command.env(key, value);
+        }
+    }
+    let out = command
+        .args(["--exact", test, "--nocapture"])
+        .env("NATIVE_FIRST_ENGINE", driver.id())
+        .env("NATIVE_FIRST_ROOT", dir.path())
+        .env("PATH", &bin)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}:\n{}\n{}",
+        driver.id(),
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+struct Harness {
+    root: std::path::PathBuf,
+    store: Arc<Storage>,
+    lp: AgentLoop,
+    rx: tokio::sync::broadcast::Receiver<agent_core::StreamItem>,
+    user: UserId,
+    bot: BotId,
+    chat: ChatId,
+    provider_id: String,
+}
+
+/// A store with one bot and chat, the fake CLI configured as `cli:<id>`, and a loop.
+fn harness(driver: Driver) -> Harness {
+    let id = driver.id();
     let root = std::path::PathBuf::from(std::env::var("NATIVE_FIRST_ROOT").unwrap());
     let store = Arc::new(Storage::open(root.join("store")).unwrap());
     let (user, bot, chat) = (UserId::new(), BotId::new(), ChatId::new());
@@ -165,10 +198,22 @@ async fn child(id: &str) {
             ..LoopConfig::default()
         },
     );
-    let mut rx = lp.subscribe();
-    let level = level_picker_starts_on(driver);
-    let workspace = root.join("work");
-    let native = format!(
+    let rx = lp.subscribe();
+    Harness {
+        root,
+        store,
+        lp,
+        rx,
+        user,
+        bot,
+        chat,
+        provider_id,
+    }
+}
+
+/// The engine settings the consent step stores, at `level`.
+fn native_profile(provider_id: &str, level: ApprovalLevel, workspace: &std::path::Path) -> String {
+    format!(
         "[bot]\nid='fixture'\nname='Fixture'\n[models]\nexecutor='{provider_id}/default'\n\
          [engine]\nmode='native_tools'\napproval_level='{}'\nworkspace='{}'\n\
          [engine.consent]\nnative_tools_at_ms=1\n{}",
@@ -179,7 +224,101 @@ async fn child(id: &str) {
         } else {
             ""
         }
+    )
+}
+
+async fn claude_floors_child() {
+    let Harness {
+        root,
+        store,
+        lp,
+        mut rx,
+        user,
+        bot,
+        chat,
+        provider_id,
+    } = harness(Driver::Claude);
+    let native = format!(
+        "{}[permissions]\npreset='approve-destructive'\n",
+        native_profile(&provider_id, ApprovalLevel::Full, &root.join("work"))
     );
+    lp.add_profile(bot, BotProfile::from_toml_str(&native).unwrap());
+    let run = lp.run_turn(chat, "[claude-floors] hello").unwrap();
+    let mut cards = Vec::new();
+    let mut done = Box::pin(tokio::time::timeout(Duration::from_secs(30), lp.wait(run)));
+    let state = loop {
+        tokio::select! {
+            state = &mut done => break state.unwrap().unwrap(),
+            event = rx.recv() => {
+                if let Ok(envelope) = event
+                    && let Event::ApprovalNeeded(a) = envelope.envelope.event
+                {
+                    cards.push(format!("{} {}", a.summary, a.input));
+                    lp.deny(a.call_id, user, Some("no".into())).unwrap();
+                }
+            }
+        }
+    };
+    let events = format!(
+        "{:?}",
+        storage::read_event_log(root.join("store").as_path(), run).unwrap()
+    );
+    assert_eq!(state, RunState::Succeeded, "{events}");
+    assert_eq!(cards.len(), 2, "{cards:?}");
+    assert!(cards[0].contains("rm -rf ~"), "{cards:?}");
+    assert!(cards[1].contains("stripe charges create"), "{cards:?}");
+    let waived: Vec<String> = store
+        .list_audit_for_run(user, run)
+        .unwrap()
+        .into_iter()
+        .filter(|a| {
+            a.action == "approval.auto_allowed" && a.detail["reason"] == "engine.full.native"
+        })
+        .map(|a| a.detail["tool"].as_str().unwrap_or("").to_lowercase())
+        .collect();
+    assert_eq!(waived, ["cli.native.bash", "cli.native.write"], "{events}");
+    lp.shutdown(Duration::ZERO).await;
+}
+
+#[allow(clippy::too_many_lines)] // One harness: refused default, then the consented first message.
+async fn child(id: &str) {
+    let driver = Driver::from_id(id).unwrap();
+    let Harness {
+        root,
+        store,
+        lp,
+        mut rx,
+        user,
+        bot,
+        chat,
+        provider_id,
+    } = harness(driver);
+    let workspace = root.join("work");
+    let level = level_picker_starts_on(driver);
+    let Some(level) = level else {
+        // No level to agree to: a stored one is refused before anything starts, in words that
+        // say why.
+        for level in ApprovalLevel::ALL {
+            lp.add_profile(
+                bot,
+                BotProfile::from_toml_str(&native_profile(&provider_id, level, &workspace))
+                    .unwrap(),
+            );
+            let run = lp.run_turn(chat, "hello").unwrap();
+            assert_eq!(wait(&lp, &mut rx, user, run).await, RunState::Failed);
+            let events = format!(
+                "{:?}",
+                storage::read_event_log(root.join("store").as_path(), run).unwrap()
+            );
+            assert!(
+                events.contains("native_level_unenforceable"),
+                "{id}: {events}"
+            );
+        }
+        lp.shutdown(Duration::ZERO).await;
+        return;
+    };
+    let native = native_profile(&provider_id, level, &workspace);
     let governed = format!(
         "[bot]\nid='fixture'\nname='Fixture'\n[models]\nexecutor='{provider_id}/default'\n"
     );

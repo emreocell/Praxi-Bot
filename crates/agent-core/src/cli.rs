@@ -742,7 +742,8 @@ fn cli_provider_error(
         | CliError::PraxiBridgeUnavailable
         | CliError::CodexUnconfinable
         | CliError::BinaryChanged
-        | CliError::WorkspaceUnavailable => FailureClass::Configuration,
+        | CliError::WorkspaceUnavailable
+        | CliError::ReadOnlyUnsupported => FailureClass::Configuration,
     };
     ProviderError::CliTurn {
         class,
@@ -794,6 +795,9 @@ fn cli_exec_error_for(
         CliError::CodexUnconfinable => engine_needs_native_message(name, bot),
         CliError::WorkspaceUnavailable => format!(
             "The workspace folder chosen for this bot is missing. Choose it again in the bot's engine settings. ({code})"
+        ),
+        CliError::ReadOnlyUnsupported => format!(
+            "{name} was not started: this bot may not change files or run commands, and this version of {name} has no `--disallowedTools` option, so Praxi cannot keep it from doing so. Update {name}, or switch the bot's engine to Praxi's own tools. ({code})"
         ),
     };
     ExecError(msg)

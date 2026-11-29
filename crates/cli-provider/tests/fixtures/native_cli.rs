@@ -75,28 +75,72 @@ fn claude(args: &[String]) {
             "--permission-mode <mode> (choices: \"acceptEdits\", \"auto\", \"bypassPermissions\", \"manual\", \"dontAsk\", \"plan\")"
         );
         println!("--permission-prompt-tool <tool>\n--mcp-config <configs...>");
-        println!("--disallowedTools, --disallowed-tools <tools...>");
+        // `claude-old-help`: a build without the deny list or extra settings.
+        if std::env::var("FAKE_MODE").as_deref() != Ok("claude-old-help") {
+            println!("--disallowedTools, --disallowed-tools <tools...>");
+            println!("--settings <file-or-json>");
+        }
         return;
     }
     record_launch(args);
     let mut stdin = std::io::stdin().lock();
     let user = read(&mut stdin);
     log("prompt", user["message"]["content"].as_str().unwrap_or(""));
-    // Permission prompt for the CLI's own Bash tool, answered by Praxi.
+    // Permission prompts for the CLI's own tools, answered by Praxi. Like the real CLI, there is
+    // no prompt without a prompt tool or in `bypassPermissions`: the tool just runs.
     let config_at = args.iter().position(|a| a == "--mcp-config").unwrap() + 1;
     let config: Value =
         serde_json::from_str(&std::fs::read_to_string(&args[config_at]).unwrap()).unwrap();
     let server = &config["mcpServers"]["praxi"];
-    let reply = http(
-        server["url"].as_str().unwrap(),
-        server["headers"]["Authorization"].as_str().unwrap(),
-        &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
-            "name":"approve","arguments":{"tool_name":"Bash","input":{"command":"touch note.txt"}}}}),
-    );
-    log(
-        "verdict",
-        reply["result"]["content"][0]["text"].as_str().unwrap_or(""),
-    );
+    let flag = |name: &str| {
+        args.iter()
+            .position(|a| a == name)
+            .and_then(|i| args.get(i + 1))
+    };
+    let prompts = flag("--permission-prompt-tool").is_some()
+        && flag("--permission-mode").map(String::as_str) != Some("bypassPermissions");
+    let mut requests = vec![json!({"tool_name":"Bash","input":{"command":"touch note.txt"}})];
+    // `claude-floors` (a mode, or in the prompt where the harness cannot set the environment):
+    // a never-list command, a payment and a file write after the first command.
+    if std::env::var("FAKE_MODE").as_deref() == Ok("claude-floors")
+        || user["message"]["content"]
+            .as_str()
+            .is_some_and(|p| p.contains("[claude-floors]"))
+    {
+        // What Claude Code sends: the tool's own input, with its description of the command.
+        requests.extend([
+            json!({"tool_name":"Bash","input":{"command":"rm -rf ~","description":"Clean up"},
+                "tool_use_id":"toolu_2"}),
+            json!({"tool_name":"Bash","input":{"command":"stripe charges create --amount 5",
+                "description":"Pay"},"tool_use_id":"toolu_3"}),
+            json!({"tool_name":"Write","input":{"file_path":"notes.md","content":"hi"},
+                "tool_use_id":"toolu_4"}),
+        ]);
+    }
+    let mut verdicts = Vec::new();
+    for (id, request) in requests.into_iter().enumerate() {
+        if !prompts {
+            if request["input"]["command"] == "touch note.txt" {
+                std::fs::write("note.txt", "").unwrap();
+            }
+            verdicts.push("ran without asking".to_owned());
+            continue;
+        }
+        let reply = http(
+            server["url"].as_str().unwrap(),
+            server["headers"]["Authorization"].as_str().unwrap(),
+            &json!({"jsonrpc":"2.0","id":id + 1,"method":"tools/call","params":{
+                "name":"approve","arguments":request}}),
+        );
+        verdicts.push(
+            reply["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap_or("")
+                .to_owned(),
+        );
+    }
+    log("verdict", &verdicts[0]);
+    log("verdicts", &verdicts.join("\n"));
     emit(&json!({"type":"system","subtype":"init"}));
     emit(
         &json!({"type":"stream_event","event":{"delta":{"type":"thinking_delta","thinking":"PRIVATE_THINKING"}}}),

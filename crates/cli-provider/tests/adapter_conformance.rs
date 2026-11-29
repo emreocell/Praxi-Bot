@@ -159,6 +159,11 @@ fn level(driver: Driver) -> ApprovalLevel {
     }
 }
 
+/// A CLI held at no level (Cursor) runs the contract in its read-only launch.
+fn read_only(driver: Driver) -> bool {
+    !cli_provider::level_plan(driver, level(driver)).enforced
+}
+
 #[tokio::test]
 async fn codex_usage_reaches_the_host_before_an_unfinished_native_turn_fails() {
     let driver = Driver::Codex;
@@ -373,7 +378,7 @@ async fn every_adapter_spawns_streams_and_confines_launch_data() {
                 turn(),
                 workspace.path().into(),
                 level(driver),
-                false,
+                read_only(driver),
                 host.clone(),
                 CancellationToken::new(),
             ),
@@ -415,7 +420,7 @@ async fn every_adapter_cancels_and_cleans_up_after_a_caller_timeout() {
                 turn(),
                 workspace.path().into(),
                 level(driver),
-                false,
+                read_only(driver),
                 Arc::new(Host::default()),
                 cancel.clone(),
             ));
@@ -459,7 +464,7 @@ async fn every_adapter_rejects_bad_output_and_workspace_executables() {
                     turn(),
                     workspace.path().into(),
                     level(driver),
-                    false,
+                    read_only(driver),
                     host.clone(),
                     CancellationToken::new(),
                 ),
@@ -479,7 +484,7 @@ async fn every_adapter_rejects_bad_output_and_workspace_executables() {
                 turn(),
                 bin.path().into(),
                 level(driver),
-                false,
+                read_only(driver),
                 Arc::new(Host::default()),
                 CancellationToken::new(),
             )

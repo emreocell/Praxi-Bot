@@ -166,7 +166,7 @@ async fn acp_agent_permissions_follow_the_level_and_fs_is_refused() {
     // Full access: the request still reaches Praxi, marked as waived by the engine level, so the
     // bot's own deny and the floors still apply; Praxi's answer is the one the CLI gets.
     for allow in [false, true] {
-        let (dir, _w, host) = run(Driver::Cursor, ApprovalLevel::Full, allow).await;
+        let (dir, _w, host) = run(Driver::Qwen, ApprovalLevel::Full, allow).await;
         assert_eq!(host.permissions.lock().len(), 1);
         assert!(host.permissions.lock()[0].full_access);
         let picked = if allow { "yes" } else { "no" };
@@ -177,11 +177,13 @@ async fn acp_agent_permissions_follow_the_level_and_fs_is_refused() {
     }
 }
 
-/// A host that answers every request of the CLI's own tools the same way, and remembers them.
+/// A host that answers every request of the CLI's own tools the same way (except a request whose
+/// summary contains `deny_containing`, which it refuses), and remembers them.
 #[derive(Default)]
 struct Judge {
     allow: bool,
     reason: Option<String>,
+    deny_containing: Vec<&'static str>,
     seen: Mutex<Vec<NativePermission>>,
 }
 #[async_trait]
@@ -194,9 +196,13 @@ impl TurnHost for Judge {
         panic!("no Praxi tool approval in this test")
     }
     async fn permission(&self, request: NativePermission) -> NativeVerdict {
+        let refused = self
+            .deny_containing
+            .iter()
+            .any(|text| request.summary.contains(text));
         self.seen.lock().push(request);
         NativeVerdict {
-            allow: self.allow,
+            allow: self.allow && !refused,
             reason: self.reason.clone(),
         }
     }
@@ -243,13 +249,15 @@ const LEVELS: [ApprovalLevel; 4] = [
 ];
 
 /// Cursor's `agent` mode applies a file edit without asking Praxi (the read-only bot that wrote a
-/// file in the alpha.10 test). Below Auto such a launch is never started; a read-only bot runs in
-/// Cursor's own `ask` mode at every level, where no edit lands, and every request Cursor still
-/// forwards is Praxi's to refuse.
+/// file in the alpha.10 test), at every level: `--auto-review` and `--force` only change what
+/// happens to commands. A silent edit can write a script that a later command runs, so the
+/// never-list could be bypassed: a bot that may change files never starts Cursor, at any level. A
+/// read-only bot runs in Cursor's own `ask` mode at every level, where no edit lands, and every
+/// request Cursor still forwards is Praxi's to refuse.
 #[tokio::test]
 async fn cursor_never_runs_where_its_edits_would_skip_the_card() {
     use cli_provider::runtime::CliError;
-    for level in [ApprovalLevel::Ask, ApprovalLevel::AcceptEdits] {
+    for level in LEVELS {
         let (dir, workspace, judge, result) =
             judged(Driver::Cursor, level, false, "acp-cursor", Judge::default()).await;
         assert_eq!(result, Err(CliError::NativeToolsOpen), "{level:?}");
@@ -257,7 +265,9 @@ async fn cursor_never_runs_where_its_edits_would_skip_the_card() {
             !dir.path().join("argv").exists(),
             "{level:?}: Cursor started"
         );
-        assert!(!workspace.path().join("silent_edit.txt").exists());
+        for file in ["silent_edit.txt", "asked_edit.txt", "note.txt"] {
+            assert!(!workspace.path().join(file).exists(), "{level:?}: {file}");
+        }
         assert!(judge.seen.lock().is_empty());
     }
     for level in LEVELS {
@@ -279,24 +289,6 @@ async fn cursor_never_runs_where_its_edits_would_skip_the_card() {
         assert!(seen.iter().all(|r| !r.full_access), "{level:?}");
         assert!(log(&dir, "edit_answer").contains("\"optionId\":\"no\""));
         assert!(log(&dir, "permission_answer").contains("\"optionId\":\"no\""));
-    }
-    // Auto (Cursor's own reviewer) and Full start in `agent` mode, as the owner chose, and a
-    // forwarded edit is still Praxi's decision.
-    for (level, flag) in [
-        (ApprovalLevel::Auto, "--auto-review"),
-        (ApprovalLevel::Full, "--force"),
-    ] {
-        let (dir, workspace, judge, result) =
-            judged(Driver::Cursor, level, false, "acp-cursor", Judge::default()).await;
-        result.unwrap();
-        assert_eq!(log(&dir, "argv"), format!("{flag}\nacp"));
-        assert!(!dir.path().join("set_mode").exists());
-        assert!(!workspace.path().join("asked_edit.txt").exists());
-        assert_eq!(judge.seen.lock()[0].tool, "edit");
-        assert_eq!(
-            judge.seen.lock()[0].full_access,
-            level == ApprovalLevel::Full
-        );
     }
 }
 
@@ -390,11 +382,20 @@ async fn claude_read_only_disallows_shell_and_edits_and_passes_the_reason_on() {
         let argv = log(&dir, "argv");
         let flags: Vec<&str> = argv.lines().collect();
         let at = |flag: &str| flags.iter().position(|a| *a == flag).map(|i| flags[i + 1]);
-        assert_eq!(
-            at("--disallowedTools"),
-            Some("Bash,Edit,Write,MultiEdit,NotebookEdit"),
-            "{level:?}"
-        );
+        let deny = cli_provider::levels::CLAUDE_CHANGE_TOOLS.join(",");
+        assert_eq!(at("--disallowedTools"), Some(deny.as_str()), "{level:?}");
+        for tool in [
+            "Bash",
+            "Edit",
+            "Write",
+            "NotebookEdit",
+            "Agent",
+            "Task",
+            "Monitor",
+        ] {
+            assert!(deny.split(',').any(|t| t == tool), "{tool}");
+        }
+        assert!(!flags.contains(&"--settings"), "{level:?}");
         assert_eq!(at("--permission-mode"), Some("manual"), "{level:?}");
         assert_eq!(at("--permission-prompt-tool"), Some("mcp__praxi__approve"));
         assert!(!judge.seen.lock()[0].full_access);
@@ -402,6 +403,124 @@ async fn claude_read_only_disallows_shell_and_edits_and_passes_the_reason_on() {
         assert!(verdict.contains("\"deny\""), "{verdict}");
         assert!(verdict.contains("Reason: not in this folder"), "{verdict}");
     }
+}
+
+/// Claude Code at the engine's Full level: not `bypassPermissions` (where Claude never calls the
+/// prompt tool), but a mode that asks, with every change tool forced to ask, so each of its own
+/// Bash, Write, ... calls reaches Praxi marked as Full. The host's answer is the one the CLI gets:
+/// the fake transcript's never-list command and payment are refused while the rest is allowed.
+#[tokio::test]
+async fn claude_at_full_still_sends_every_change_to_praxi() {
+    let (dir, workspace, judge, result) = judged(
+        Driver::Claude,
+        ApprovalLevel::Full,
+        false,
+        "claude-floors",
+        Judge {
+            allow: true,
+            deny_containing: vec!["rm -rf", "stripe"],
+            ..Judge::default()
+        },
+    )
+    .await;
+    result.unwrap();
+    let argv = log(&dir, "argv");
+    let flags: Vec<&str> = argv.lines().collect();
+    let at = |flag: &str| flags.iter().position(|a| *a == flag).map(|i| flags[i + 1]);
+    assert_eq!(at("--permission-mode"), Some("manual"));
+    assert!(!argv.contains("bypassPermissions") && !argv.contains("dangerously"));
+    assert_eq!(at("--permission-prompt-tool"), Some("mcp__praxi__approve"));
+    assert!(!flags.contains(&"--disallowedTools"));
+    let settings: Value = serde_json::from_str(at("--settings").unwrap()).unwrap();
+    assert_eq!(
+        settings,
+        json!({"permissions": {"ask": cli_provider::levels::CLAUDE_CHANGE_TOOLS}})
+    );
+    let summaries: Vec<String> = judge
+        .seen
+        .lock()
+        .iter()
+        .map(|r| r.summary.clone())
+        .collect();
+    assert_eq!(
+        summaries,
+        [
+            "Bash touch note.txt",
+            "Bash rm -rf ~",
+            "Bash stripe charges create --amount 5",
+            "Write notes.md"
+        ]
+    );
+    assert!(judge.seen.lock().iter().all(|r| r.full_access));
+    let verdicts: Vec<Value> = log(&dir, "verdicts")
+        .lines()
+        .map(|v| serde_json::from_str(v).unwrap())
+        .collect();
+    let behavior: Vec<&str> = verdicts
+        .iter()
+        .map(|v| v["behavior"].as_str().unwrap())
+        .collect();
+    assert_eq!(behavior, ["allow", "deny", "deny", "allow"]);
+    // An allow passes the input on unchanged.
+    assert_eq!(verdicts[3]["updatedInput"]["file_path"], "notes.md");
+    assert!(!workspace.path().join("note.txt").exists());
+    // Below Full the same requests are not marked, so each is a card.
+    let (_dir, _w, judge, result) = judged(
+        Driver::Claude,
+        ApprovalLevel::Ask,
+        false,
+        "claude-floors",
+        Judge::default(),
+    )
+    .await;
+    result.unwrap();
+    let seen = judge.seen.lock();
+    assert_eq!(seen.len(), 4);
+    assert!(seen.iter().all(|r| !r.full_access));
+}
+
+/// A Claude Code without `--disallowedTools` never runs a read-only bot, with an error that says
+/// why; without `--settings` it does not run at Full (its change tools could skip the prompt).
+#[tokio::test]
+async fn claude_without_the_deny_list_or_settings_is_not_started() {
+    use cli_provider::runtime::CliError;
+    for level in LEVELS {
+        let (dir, _w, judge, result) = judged(
+            Driver::Claude,
+            level,
+            true,
+            "claude-old-help",
+            Judge::default(),
+        )
+        .await;
+        assert_eq!(result, Err(CliError::ReadOnlyUnsupported), "{level:?}");
+        assert_eq!(
+            CliError::ReadOnlyUnsupported.code(),
+            "native_read_only_unsupported"
+        );
+        assert!(!dir.path().join("argv").exists(), "{level:?}: started");
+        assert!(judge.seen.lock().is_empty());
+    }
+    let (dir, _w, _judge, result) = judged(
+        Driver::Claude,
+        ApprovalLevel::Full,
+        false,
+        "claude-old-help",
+        Judge::default(),
+    )
+    .await;
+    assert_eq!(result, Err(CliError::NativeToolsOpen));
+    assert!(!dir.path().join("argv").exists());
+    // Ask needs neither: it starts.
+    let (_dir, _w, _judge, result) = judged(
+        Driver::Claude,
+        ApprovalLevel::Ask,
+        false,
+        "claude-old-help",
+        Judge::default(),
+    )
+    .await;
+    result.unwrap();
 }
 
 /// A CLI with no read-only mode Praxi has checked never runs a read-only bot.
@@ -505,7 +624,7 @@ async fn missing_bridge_capability_stops_before_prompt_for_other_agents() {
     });
     let nt = NativeTurn {
         turn: turn(),
-        driver: Driver::Cursor,
+        driver: Driver::Qwen,
         level: ApprovalLevel::Full,
         read_only: false,
         workspace: workspace.path().to_owned(),
@@ -619,7 +738,7 @@ async fn kimi_questions_reach_the_host_with_the_real_options_and_are_never_answe
 #[tokio::test]
 async fn kimi_gets_the_answer_the_owner_chose() {
     // Kimi cannot be held at Ask on Linux and macOS: use the level the picker starts on.
-    let level = level_picker_starts_on(Driver::Kimi);
+    let level = level_picker_starts_on(Driver::Kimi).expect("Kimi offers a level");
     let (dir, host) = kimi_questions(level, false, Some(1)).await;
     assert!(host.permissions.lock().is_empty());
     // The second option of each question, not the first.
@@ -631,23 +750,27 @@ async fn kimi_gets_the_answer_the_owner_chose() {
 }
 
 /// The level the desktop's one consent step starts on: Ask when the engine offers it, else its first
-/// offered level (`OpenCode`, and Kimi on Linux and macOS, cannot be held at Ask).
-fn level_picker_starts_on(driver: Driver) -> ApprovalLevel {
+/// offered level (`OpenCode`, and Kimi on Linux and macOS, cannot be held at Ask). `None` when no
+/// level is offered (Cursor): the desktop shows the engine as unsupported for such a bot.
+fn level_picker_starts_on(driver: Driver) -> Option<ApprovalLevel> {
     let offered: Vec<_> = ApprovalLevel::ALL
         .into_iter()
         .filter(|l| cli_provider::level_plan(driver, *l).offered)
         .collect();
     if offered.contains(&ApprovalLevel::Ask) {
-        ApprovalLevel::Ask
+        Some(ApprovalLevel::Ask)
     } else {
-        offered[0]
+        offered.first().copied()
     }
 }
 
 #[tokio::test]
 async fn every_engine_runs_its_first_message_with_the_settings_the_picker_gives_it() {
     for driver in Driver::all() {
-        let level = level_picker_starts_on(driver);
+        let Some(level) = level_picker_starts_on(driver) else {
+            assert_eq!(driver, Driver::Cursor, "{} offers no level", driver.id());
+            continue;
+        };
         let (dir, workspace, env) = setup();
         let env = match driver {
             Driver::Agy => env.with_env_var("FAKE_MODE", "acp-list"),

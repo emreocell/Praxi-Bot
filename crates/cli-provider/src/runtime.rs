@@ -79,6 +79,10 @@ pub enum CliError {
     /// The workspace folder chosen for a native-tools bot is gone.
     #[error("workspace_unavailable")]
     WorkspaceUnavailable,
+    /// A read-only bot's CLI has no way Praxi checks to keep it from changing files itself (a
+    /// Claude Code without `--disallowedTools`), so it is not started.
+    #[error("native_read_only_unsupported")]
+    ReadOnlyUnsupported,
 }
 
 impl CliError {
@@ -103,6 +107,7 @@ impl CliError {
             Self::CodexUnconfinable => "codex_unconfinable",
             Self::BinaryChanged => "binary_changed",
             Self::WorkspaceUnavailable => "workspace_unavailable",
+            Self::ReadOnlyUnsupported => "native_read_only_unsupported",
         }
     }
 }
@@ -269,8 +274,11 @@ struct Bridge {
     tools: Arc<Vec<ToolSpec>>,
     host: Arc<dyn TurnHost>,
     stop: CancellationToken,
-    /// Only Claude sessions requiring a permission prompt expose `approve`.
+    /// Only Claude Code's native sessions expose `approve` (its permission prompt tool).
     expose_approve: bool,
+    /// The bot's engine runs at Full access: each `approve` request is marked so, and the host
+    /// allows it without a card unless a floor or the bot's deny applies.
+    full_access: bool,
     /// `0` until the turn's CLI process exists. Connections are refused until then.
     #[cfg(not(windows))]
     child_pid: Arc<AtomicU32>,
@@ -355,8 +363,7 @@ impl Bridge {
                         summary: native::describe(&tool, &input),
                         tool,
                         input: input.clone(),
-                        // Only exposed below Full (`exposes_approve`).
-                        full_access: false,
+                        full_access: self.full_access,
                     }) => verdict,
                 };
                 let verdict = if verdict.allow {
@@ -894,6 +901,7 @@ async fn session(
         host: host.clone(),
         stop: stop.clone(),
         expose_approve: false,
+        full_access: false,
         #[cfg(not(windows))]
         child_pid: Arc::new(AtomicU32::new(0)),
         #[cfg(windows)]
@@ -1702,6 +1710,7 @@ mod tests {
             host: Arc::new(NoCalls),
             stop: CancellationToken::new(),
             expose_approve: false,
+            full_access: false,
             #[cfg(not(windows))]
             child_pid: Arc::new(AtomicU32::new(std::process::id())),
             #[cfg(windows)]
