@@ -39,7 +39,9 @@ fn layout() -> Layout {
     );
     let token = home.join(".gemini/antigravity-cli");
     std::fs::create_dir_all(&token).unwrap();
-    std::fs::write(token.join("antigravity-oauth-token"), "SENTINEL_TOKEN").unwrap();
+    let token_file = token.join("antigravity-oauth-token");
+    std::fs::write(&token_file, "SENTINEL_TOKEN").unwrap();
+    std::fs::set_permissions(&token_file, std::fs::Permissions::from_mode(0o600)).unwrap();
     // Private, like the service's own home: nobody but the owner can write any folder of it
     // (the temp directory and what `create_dir_all` makes may be group-writable here).
     for dir in [
