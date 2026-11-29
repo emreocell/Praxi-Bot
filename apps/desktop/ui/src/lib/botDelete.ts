@@ -1,4 +1,15 @@
+import { ApiError } from "../api/client.ts";
 import type { BotDeletePreview, BotDeleteReport, Run } from "../api/types.ts";
+
+/** Daemon refusal while a mission CAPTCHA/phone hand-over is open (`HANDOVER_OPEN` in `bot_delete_routes.rs`). */
+export const HANDOVER_OPEN_MESSAGE =
+  /CAPTCHA of the bot's mission is waiting for you on its page|finish or cancel that hand-over/i;
+
+export function isHandoverOpenConflict(err: unknown): boolean {
+  if (!(err instanceof ApiError) || err.status !== 409) return false;
+  if (err.code === "handover_open") return true;
+  return HANDOVER_OPEN_MESSAGE.test(err.message);
+}
 
 // Deleting a bot for good: two steps (what goes, then type the name) and the numbers they show.
 

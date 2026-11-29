@@ -207,12 +207,15 @@ fn main() {
             }
         }
         "login status" => {
+            // The real Codex writes this one line to stderr and leaves stdout empty.
             if std::env::var("FAKE_CODEX_GARBAGE_STDERR").is_ok() {
                 eprintln!("some garbage traceback without login status");
-            } else if std::env::var("FAKE_SIGNED_OUT").is_ok() {
-                println!("Not logged in");
-            } else {
+            } else if std::env::var("FAKE_CODEX_STDOUT").is_ok() {
                 println!("Logged in using ChatGPT");
+            } else if std::env::var("FAKE_SIGNED_OUT").is_ok() {
+                eprintln!("Not logged in");
+            } else {
+                eprintln!("Logged in using ChatGPT");
             }
         }
         "status --format json" => {

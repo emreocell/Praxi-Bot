@@ -230,10 +230,14 @@ fn safe_output(bytes: &[u8]) -> String {
         regex::Regex::new(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]+").expect("valid pattern")
     });
     let text = String::from_utf8_lossy(bytes);
-    let text = redactor.redact(&text);
-    let text = userinfo.replace_all(&text, "${1}[REDACTED]@");
-    let text = bearer.replace_all(&text, "${1}[REDACTED]");
-    let text = keyed.replace_all(&text, "${1}[REDACTED]");
+    // Invisible characters and full-width letters must not hide a keyword: the
+    // masks run on the text and on each of its folded spellings.
+    let text = secret_store::mask_folded(&text, |t| {
+        let t = redactor.redact(t);
+        let t = userinfo.replace_all(&t, "${1}[REDACTED]@");
+        let t = bearer.replace_all(&t, "${1}[REDACTED]");
+        keyed.replace_all(&t, "${1}[REDACTED]").into_owned()
+    });
     text.chars()
         .filter(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))
         .collect()
@@ -253,6 +257,31 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn installer_output_is_redacted_through_hidden_characters() {
+        for line in [
+            "to\u{200B}ken=hunter2",
+            "pass\u{00AD}word: hunter2",
+            "\u{202E}api_key\u{202C}=hunter2",
+            "ｔｏｋｅｎ=hunter2",
+            "Bea\u{200B}rer abcdefghijklmnopqrstuvwx",
+            // A hidden character that stands for the space: only the spaced copy reads it.
+            "Bearer\u{200B}abcdefghijklmnopqrstuvwx",
+            "to\u{000B}ken=hunter2",
+        ] {
+            let out = safe_output(line.as_bytes());
+            assert!(out.contains("[REDACTED]"), "{line:?}: {out:?}");
+            assert!(
+                !out.contains("hunter2") && !out.contains("abcdefghij"),
+                "{line:?}: {out:?}"
+            );
+        }
+        let plain = "npm warn deprecated: Türkçe 中文 😀";
+        assert_eq!(safe_output(plain.as_bytes()), plain);
+        // Hidden characters in a log line are dropped from the shown copy.
+        assert_eq!(safe_output("zero\u{200B}width".as_bytes()), "zerowidth");
+    }
+
     #[test]
     fn output_is_untrusted_and_bounded_by_runner() {
         assert_eq!(safe_output(b"token=secret"), "token=[REDACTED]");

@@ -97,6 +97,73 @@ pub fn read_owner_key(data_dir: &Path) -> std::io::Result<String> {
     }
 }
 
+/// Read the owner key file the way a client may trust it: a regular file (no symlink, no extra
+/// hard links) owned by the current user that nobody else can read, in a data directory nobody
+/// else can write. Nothing is repaired here (the daemon does that when it starts): a file that
+/// fails the check is an error, never a key a stranger could have planted or read.
+///
+/// # Errors
+/// `NotFound` when there is no file, `PermissionDenied` when it fails the check, `InvalidData`
+/// for a malformed key, other I/O errors as they are.
+pub fn read_owner_key_checked(data_dir: &Path) -> std::io::Result<String> {
+    let content = read_private_file(data_dir, &data_dir.join(OWNER_KEY_FILE_NAME))?;
+    let s = content.trim();
+    if valid_token(s) {
+        Ok(s.to_owned())
+    } else {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "owner-key file is malformed",
+        ))
+    }
+}
+
+#[cfg(unix)]
+fn read_private_file(data_dir: &Path, path: &Path) -> std::io::Result<String> {
+    use std::io::Read;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let deny = |m: &str| std::io::Error::new(std::io::ErrorKind::PermissionDenied, m.to_owned());
+    if std::fs::metadata(data_dir)?.mode() & 0o002 != 0 {
+        return Err(deny("data directory is world writable"));
+    }
+    let flags =
+        rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK | rustix::fs::OFlags::CLOEXEC;
+    let mut f = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(checked_open_flags(flags.bits())?)
+        .open(path)?;
+    let meta = f.metadata()?;
+    if !meta.is_file() {
+        return Err(deny("owner-key is not a regular file"));
+    }
+    if meta.nlink() != 1 {
+        return Err(deny("owner-key has more than one hard link"));
+    }
+    if meta.uid() != rustix::process::geteuid().as_raw() {
+        return Err(deny("owner-key is not owned by the current user"));
+    }
+    if meta.mode() & 0o077 != 0 {
+        return Err(deny("owner-key is readable by other users"));
+    }
+    let mut s = String::new();
+    f.read_to_string(&mut s)?;
+    Ok(s)
+}
+
+/// Windows: the daemon restricts the file's ACL when it creates it; a client cannot cheaply
+/// re-verify that, so it only refuses a symlink or a non-file.
+#[cfg(not(unix))]
+fn read_private_file(_data_dir: &Path, path: &Path) -> std::io::Result<String> {
+    let meta = std::fs::symlink_metadata(path)?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "owner-key is not a regular file",
+        ));
+    }
+    std::fs::read_to_string(path)
+}
+
 fn load_or_create_named(data_dir: &Path, name: &str) -> std::io::Result<TokenInfo> {
     if let Some(info) = existing_token(data_dir, name)? {
         return Ok(info);
@@ -582,6 +649,57 @@ mod tests {
         assert_eq!(
             u32::try_from(checked_open_flags(flags.bits()).unwrap()).unwrap(),
             flags.bits()
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_checked_owner_key_reader_accepts_only_a_private_regular_file() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        std::fs::set_permissions(data, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let path = data.join(OWNER_KEY_FILE_NAME);
+        let key = "ab".repeat(32);
+        assert_eq!(
+            read_owner_key_checked(data).unwrap_err().kind(),
+            std::io::ErrorKind::NotFound
+        );
+        std::fs::write(&path, format!("{key}\n")).unwrap();
+        // readable by the group or others: refused, and NOT silently repaired
+        for mode in [0o640, 0o604, 0o644] {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+            assert_eq!(
+                read_owner_key_checked(data).unwrap_err().kind(),
+                std::io::ErrorKind::PermissionDenied,
+                "{mode:o}"
+            );
+            let after = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(after, mode, "reading must not change the file");
+        }
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(read_owner_key_checked(data).unwrap(), key);
+        // a malformed key
+        std::fs::write(&path, "short").unwrap();
+        assert_eq!(
+            read_owner_key_checked(data).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidData
+        );
+        // a symlink is never followed
+        let target = data.join("elsewhere");
+        std::fs::write(&target, &key).unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        symlink(&target, &path).unwrap();
+        assert!(read_owner_key_checked(data).is_err());
+        // a world-writable data directory could have the file swapped
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&path, &key).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::set_permissions(data, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert_eq!(
+            read_owner_key_checked(data).unwrap_err().kind(),
+            std::io::ErrorKind::PermissionDenied
         );
     }
 

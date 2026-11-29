@@ -85,6 +85,31 @@
    "kind": "digitalocean_token",
    "prefix": "dop",
    "body": "_v1_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  },
+  {
+   "kind": "openai_style_key",
+   "prefix": "s\u200bk-",
+   "body": "proj-Ab12Cd34Ef56Gh78Ij90Kl12Mn34"
+  },
+  {
+   "kind": "openai_style_key",
+   "prefix": "sk\u00ad-",
+   "body": "ant-api03-Zx98Yw76Vu54Ts32Rq10Po98"
+  },
+  {
+   "kind": "openai_style_key",
+   "prefix": "\uff53\uff4b-",
+   "body": "proj-Ab12Cd34Ef56Gh78Ij90Kl12Mn34"
+  },
+  {
+   "kind": "github_token",
+   "prefix": "g\u2060h",
+   "body": "p_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+  },
+  {
+   "kind": "aws_access_key_id",
+   "prefix": "AK\u200dIA",
+   "body": "IOSFODNN7EXAMPLE"
   }
  ],
  "labelled": [
@@ -217,6 +242,61 @@
    "kind": "labelled_password",
    "text": "passphrase = Tr0ub4dor&3",
    "value": "Tr0ub4dor&3"
+  },
+  {
+   "kind": "labelled_password",
+   "text": "my pass\u200bword: Tr0ub4dor&3x!",
+   "value": "Tr0ub4dor&3x!"
+  },
+  {
+   "kind": "labelled_password",
+   "text": "pass\u00adword = Tr0ub4dor&3x!",
+   "value": "Tr0ub4dor&3x!"
+  },
+  {
+   "kind": "labelled_password",
+   "text": "\u202epassword\u202c: Tr0ub4dor&3x!",
+   "value": "Tr0ub4dor&3x!"
+  },
+  {
+   "kind": "labelled_password",
+   "text": "\uff50\uff41\uff53\uff53\uff57\uff4f\uff52\uff44: Tr0ub4dor&3x!",
+   "value": "Tr0ub4dor&3x!"
+  },
+  {
+   "kind": "labelled_password",
+   "text": "\ud835\udc29\ud835\udc1a\ud835\udc2c\ud835\udc2c\ud835\udc30\ud835\udc28\ud835\udc2b\ud835\udc1d is Tr0ub4dor&3x!",
+   "value": "Tr0ub4dor&3x!"
+  },
+  {
+   "kind": "labelled_password",
+   "text": "password\uff1a Tr0ub4dor&3x!",
+   "value": "Tr0ub4dor&3x!"
+  },
+  {
+   "kind": "labelled_password",
+   "text": "password\u3000is\u3000Tr0ub4dor&3x!",
+   "value": "Tr0ub4dor&3x!"
+  },
+  {
+   "kind": "labelled_password",
+   "text": "\u015fifre\u200b: Tr0ub4dor&3x!",
+   "value": "Tr0ub4dor&3x!"
+  },
+  {
+   "kind": "labelled_api_key",
+   "text": "my api\u200b key is Zk3fQ9xLm2Pv7RtYb4Wn8HsJc6Ud1Ae0",
+   "value": "Zk3fQ9xLm2Pv7RtYb4Wn8HsJc6Ud1Ae0"
+  },
+  {
+   "kind": "labelled_token",
+   "text": "to\u00adken: Zk3fQ9xLm2Pv7RtYb4Wn8HsJc6Ud1Ae0",
+   "value": "Zk3fQ9xLm2Pv7RtYb4Wn8HsJc6Ud1Ae0"
+  },
+  {
+   "kind": "labelled_password",
+   "text": "password: Tr0ub4\u200bdor&3x!",
+   "value": "Tr0ub4\u200bdor&3x!"
   }
  ],
  "cards": [
@@ -363,6 +443,14 @@
   {
    "text": "Kart No: 378282246310005",
    "value": "378282246310005"
+  },
+  {
+   "text": "card 4111\u200b 1111 1111 1111",
+   "value": "4111\u200b 1111 1111 1111"
+  },
+  {
+   "text": "card \uff14\uff11\uff11\uff11 \uff11\uff11\uff11\uff11 \uff11\uff11\uff11\uff11 \uff11\uff11\uff11\uff11",
+   "value": "\uff14\uff11\uff11\uff11 \uff11\uff11\uff11\uff11 \uff11\uff11\uff11\uff11 \uff11\uff11\uff11\uff11"
   }
  ],
  "negatives": [
@@ -464,7 +552,15 @@
   "How do I store a token safely? Should I use the vault or an env file?",
   "AKIA is the prefix AWS uses for access key ids",
   "the ghp_ prefix and sk- prefix are known token shapes",
-  "BEGIN PRIVATE KEY blocks should never be pasted"
+  "BEGIN PRIVATE KEY blocks should never be pasted",
+  "T\u00fcrk\u00e7e: \u015fifre de\u011fi\u015ftirme ekran\u0131 nerede? \u00c7\u011e\u0130\u00d6\u015e\u00dc \u00e7\u011f\u0131\u00f6\u015f\u00fc",
+  "\u5bc6\u7801\u8bbe\u7f6e\u5728\u54ea\u91cc\uff1f\u8bf7\u544a\u8bc9\u6211\u3002\u4f60\u597d\uff0c\u4e16\u754c",
+  "\u30d1\u30b9\u30ef\u30fc\u30c9\u3092\u5909\u66f4\u3057\u305f\u3044",
+  "emoji \ud83d\ude00\ud83c\udf89 family \ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67 flag \ud83c\uddf9\ud83c\uddf7",
+  "\uff46\uff55\uff4c\uff4c \uff57\uff49\uff44\uff54\uff48 \uff54\uff45\uff58\uff54 and ligature \ufb01nal",
+  "zero\u200bwidth space and soft\u00adhyphen in a sentence",
+  "\u202ereversed\u202c display text",
+  "password reset page, token ring network"
  ],
  "stress": [
   {

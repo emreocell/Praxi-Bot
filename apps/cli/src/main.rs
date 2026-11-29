@@ -2,6 +2,7 @@
 
 mod backup_cmd;
 mod backup_crypto;
+mod bot_ref;
 mod browser_cmd;
 mod calendar_host;
 mod catalog_cmd;
@@ -12,6 +13,7 @@ mod channels_tests;
 mod chats_cmd;
 mod cli_artifacts;
 mod cli_cmd;
+mod cli_detect;
 mod client;
 mod commands;
 mod components_host;
@@ -21,6 +23,7 @@ mod doctor;
 mod email_channel_host;
 mod email_cmd;
 mod email_host;
+mod engine_cmd;
 mod ha_cmd;
 mod homeassistant_host;
 mod host;
@@ -261,7 +264,7 @@ enum Command {
     Proxy,
     /// Send a message to a bot and stream the answer.
     Chat {
-        /// Bot ID (see `bot bots list`).
+        /// Bot id or exact name (see `bot bots list`).
         bot_id: String,
         /// Message text to send.
         message: String,
@@ -331,6 +334,8 @@ enum Command {
         #[command(subcommand)]
         action: ChannelsCmd,
     },
+    /// List pending tool approvals (`id`, bot, tool, summary).
+    Approvals,
     /// Approve or deny a pending tool call.
     Approve {
         /// Tool call ID shown in the chat stream or `approval_needed` event.
@@ -376,12 +381,12 @@ enum McpCmd {
 enum GrantsCmd {
     /// List persisted grants for a bot.
     List {
-        /// Bot ID (see `bot bots list`).
+        /// Bot id or exact name (see `bot bots list`).
         bot_id: String,
     },
     /// Revoke one persisted grant so future calls ask again.
     Revoke {
-        /// Bot ID (see `bot bots list`).
+        /// Bot id or exact name (see `bot bots list`).
         bot_id: String,
         /// Revoke the grant for this tool name.
         #[arg(long, group = "target")]
@@ -400,7 +405,7 @@ enum SchedulesCmd {
     ///
     /// Example: `bot schedules add <bot-id> "every weekday at 9" "summarize my inbox"`.
     Add {
-        /// Bot ID (see `bot bots list`).
+        /// Bot id or exact name (see `bot bots list`).
         bot_id: String,
         /// Schedule phrase such as "every 15 minutes", "in 2 hours", or "her gün 09:00".
         when: String,
@@ -574,6 +579,28 @@ enum BotsCmd {
     Add {
         /// Path to the bot profile TOML file.
         file: PathBuf,
+    },
+    /// Choose who runs a bot's file and shell actions: Praxi (governed) or its coding CLI (native).
+    ///
+    /// Owner only: it needs this data directory's owner key, so run it on the machine
+    /// that hosts the daemon, as the account that runs `bot serve`. Native mode lets the CLI
+    /// change files and run commands itself, outside Praxi's per-action control; the command
+    /// shows the risk and needs `--yes`.
+    Engine {
+        /// Bot name or id (see `bot bots list`).
+        bot: String,
+        /// `native`: the coding CLI uses its own tools. `governed`: Praxi's tools, asked per action.
+        #[arg(long, value_enum)]
+        mode: engine_cmd::Mode,
+        /// How much the CLI may do without asking (native mode).
+        #[arg(long, value_parser = engine_cmd::LEVELS, default_value = "ask")]
+        level: String,
+        /// Folder the CLI works in (native mode); by default Praxi makes one for the bot.
+        #[arg(long)]
+        workspace: Option<String>,
+        /// Confirm that the CLI runs this bot's file and shell actions itself (native mode).
+        #[arg(long, short = 'y')]
+        yes: bool,
     },
 }
 
@@ -906,6 +933,7 @@ fn run() -> Result<()> {
                 | Command::Chat { .. }
                 | Command::Bots { .. }
                 | Command::Profile { .. }
+                | Command::Approvals
                 | Command::Approve { .. }
                 | Command::Answer { .. }
                 | Command::Schedules { .. }
@@ -923,7 +951,7 @@ fn run() -> Result<()> {
         )
     {
         return Err(
-            "`--remote` is not supported for this local command; supported remote commands are `status`, `proxy`, `bots`, `chat`, `approve`, `answer`, `grants`, `schedules`, `workflow`, `email`, `channels telegram pair`, `channels discord pair`, and `host status|devices|invite|revoke|standby|activate`".into(),
+            "`--remote` is not supported for this local command; supported remote commands are `status`, `proxy`, `bots`, `chat`, `approvals`, `approve`, `answer`, `grants`, `schedules`, `workflow`, `email`, `channels telegram pair`, `channels discord pair`, and `host status|devices|invite|revoke|standby|activate`".into(),
         );
     }
 
@@ -1010,6 +1038,7 @@ fn run() -> Result<()> {
         | Command::Bots { .. }
         | Command::Profile { .. }
         | Command::Import { .. }
+        | Command::Approvals
         | Command::Approve { .. }
         | Command::Answer { .. }
         | Command::Schedules { .. }
@@ -1159,6 +1188,7 @@ fn run() -> Result<()> {
         | Command::Bots { .. }
         | Command::Profile { .. }
         | Command::Import { .. }
+        | Command::Approvals
         | Command::Approve { .. }
         | Command::Answer { .. }
         | Command::Schedules { .. }
@@ -1214,16 +1244,10 @@ fn run() -> Result<()> {
 }
 
 /// Coding CLIs on this machine, for `bot doctor` (one probe, at most 10 s).
-fn detect_cli_accounts() -> Option<Vec<cli_provider::DetectedCli>> {
+fn detect_cli_accounts(data_dir: &std::path::Path) -> Option<Vec<cli_provider::DetectedCli>> {
     let rt = current_thread_runtime().ok()?;
-    rt.block_on(async {
-        tokio::time::timeout(
-            std::time::Duration::from_secs(10),
-            cli_provider::Detector::new().detect(true),
-        )
-        .await
+    rt.block_on(crate::cli_detect::detect_coding_clis(data_dir))
         .ok()
-    })
 }
 
 /// `bot doctor`: never prompts, opens the secret store read-only.
@@ -1248,7 +1272,7 @@ fn run_doctor(cli: &Cli, c: &DoctorCmd, data_dir: &std::path::Path) -> Result<()
             browser_cdp::Error::BrowserNotFound => None,
             other => Some(other.to_string()),
         }),
-        detected: detect_cli_accounts(),
+        detected: detect_cli_accounts(data_dir),
         desktop: serve::local_desktop(&mut |_| {}).map(|d| d.capabilities()),
         time_url: c.time_url.as_deref(),
         headless: serve::is_headless(),
@@ -1501,12 +1525,16 @@ fn make_client(cli: &Cli, data_dir: &std::path::Path) -> Result<Client> {
     };
     // The owner key of this data dir: present when the daemon is a terminal
     // `bot serve` or a host, absent for a daemon the app started (memory only).
-    let owner_key = if is_verified {
-        daemon_api::read_owner_key(data_dir).ok()
+    // Only a file this user alone can read counts; why it is missing is kept for the
+    // message shown when the daemon asks for the owner key anyway.
+    let (owner_key, owner_access) = if is_verified {
+        client::load_owner_key(data_dir)
     } else {
-        None
+        (None, client::OwnerAccess::NotLocal)
     };
-    let mut client = Client::new(&base, token).with_owner_key(owner_key);
+    let mut client = Client::new(&base, token)
+        .with_owner_key(owner_key)
+        .with_owner_access(owner_access);
     if is_verified {
         // The proof above can go stale (the daemon may die and its port be rebound):
         // repeat it right before every request that carries the token or owner key.
@@ -1711,6 +1739,25 @@ fn run_client(cli: &Cli, command: &Command, data_dir: &std::path::Path) -> Resul
             Command::Bots {
                 action: BotsCmd::Add { file },
             } => remote::bots_add(&c, file, json, &mut out).await,
+            Command::Bots {
+                action:
+                    BotsCmd::Engine {
+                        bot,
+                        mode,
+                        level,
+                        workspace,
+                        yes,
+                    },
+            } => {
+                let args = engine_cmd::EngineArgs {
+                    bot,
+                    mode: *mode,
+                    level,
+                    workspace: workspace.as_deref(),
+                    yes: *yes,
+                };
+                engine_cmd::run(&c, &args, json, &mut out).await
+            }
             Command::Profile { action } => profile_cmd::run(&c, action, json, &mut out).await,
             Command::Import {
                 action:
@@ -1737,21 +1784,26 @@ fn run_client(cli: &Cli, command: &Command, data_dir: &std::path::Path) -> Resul
                 chat,
                 mode,
             } => {
+                let bot_id = bot_ref::resolve_bot(&c, bot_id).await?;
                 let opts = remote::ChatOpts {
-                    bot_id,
+                    bot_id: &bot_id,
                     message,
                     chat_id: chat.as_deref(),
                     mode,
                 };
                 remote::chat(&c, &opts, json, &mut out).await
             }
+            Command::Approvals => remote::approvals_list(&c, json, &mut out).await,
             Command::Chats { action } => chats_cmd::run(&c, action, json, &mut out).await,
             Command::Answer { call_id, text } => {
                 remote::answer(&c, call_id, text, json, &mut out).await
             }
             Command::Grants {
                 action: GrantsCmd::List { bot_id },
-            } => remote::grants_list(&c, bot_id, json, &mut out).await,
+            } => {
+                let bot_id = bot_ref::resolve_bot(&c, bot_id).await?;
+                remote::grants_list(&c, &bot_id, json, &mut out).await
+            }
             Command::Grants {
                 action:
                     GrantsCmd::Revoke {
@@ -1760,8 +1812,9 @@ fn run_client(cli: &Cli, command: &Command, data_dir: &std::path::Path) -> Resul
                         category,
                     },
             } => {
+                let bot_id = bot_ref::resolve_bot(&c, bot_id).await?;
                 let target = remote::grant_target_body(tool.as_deref(), category.as_deref())?;
-                remote::grants_revoke(&c, bot_id, target, json, &mut out).await
+                remote::grants_revoke(&c, &bot_id, target, json, &mut out).await
             }
             Command::Schedules { action } => run_schedules(&c, action, json, &mut out).await,
             Command::Workflow { action } => workflow::run(&c, action, &mut out).await,
@@ -1980,8 +2033,9 @@ async fn run_schedules(
             tz,
             chat,
         } => {
+            let bot_id = bot_ref::resolve_bot(c, bot_id).await?;
             let opts = remote::ScheduleAdd {
-                bot_id,
+                bot_id: &bot_id,
                 when,
                 prompt,
                 name: name.as_deref(),

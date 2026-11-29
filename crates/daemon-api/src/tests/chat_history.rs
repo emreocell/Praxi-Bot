@@ -113,6 +113,42 @@ async fn search_is_owner_only_scoped_bounded_and_never_matches_secrets() {
     );
 }
 
+/// A key written with an invisible character inside, or in full-width letters, does not
+/// get into an exported file; ordinary text in other scripts does.
+#[tokio::test]
+async fn export_redacts_keys_hidden_behind_invisible_characters() {
+    let t = setup();
+    let (_bot, chat) = make_chat(&t).await;
+    let body = "A1b2C3d4E5f6G7h8I9j0K1l2M3";
+    let hidden = [
+        format!("use s\u{200B}k-{body} now"),
+        "use sk-A1b2C3d4\u{00AD}E5f6G7h8I9j0K1l2M3 now".to_owned(),
+        format!("use \u{202E}sk-{body}\u{202C} now"),
+        format!("use ｓｋ-{body} now"),
+    ];
+    for text in &hidden {
+        message(&t, &chat, text, false, "user");
+    }
+    message(&t, &chat, "Şifre değişti 密码已更改 😀", false, "assistant");
+    for format in ["json", "markdown", "html"] {
+        let r = call(
+            &t,
+            Method::GET,
+            &format!("/v1/chats/{chat}/export?format={format}"),
+            None,
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::OK, "{format}");
+        let text = String::from_utf8(r.body).unwrap();
+        assert!(
+            !text.contains("A1b2C3d4") && !text.contains("E5f6G7h8"),
+            "{format}: leaked"
+        );
+        assert_eq!(text.matches("[REDACTED]").count(), hidden.len(), "{format}");
+        assert!(text.contains("Şifre değişti 密码已更改 😀"), "{format}");
+    }
+}
+
 #[tokio::test]
 #[allow(clippy::too_many_lines)]
 async fn export_redacts_credentials_and_private_content_and_only_summarizes_tools() {

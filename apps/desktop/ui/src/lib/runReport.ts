@@ -9,6 +9,7 @@
  */
 import { describeTool, isDiscoveryTool, stepPhase } from "./toolLabels.ts";
 import { detectSecrets } from "./secretDetect.ts";
+import { foldForRedaction } from "./secretFold.ts";
 import type { QuestionItem, RunState, SecretRequestItem, ToolItem } from "../state/timeline.ts";
 import type { Run } from "../api/types.ts";
 
@@ -38,7 +39,9 @@ export interface RunReport {
 const CLIP = 200;
 
 /** Credential shapes become `[hidden]`; the text is flattened to one clipped line. */
-export function scrubText(text: string, max = CLIP): string {
+export function scrubText(raw: string, max = CLIP): string {
+  // Invisible characters inside a keyword and full-width letters must not hide it from the masks below.
+  const text = foldForRedaction(raw);
   let out = "";
   let at = 0;
   for (const c of detectSecrets(text)) {

@@ -130,3 +130,55 @@ pub fn configure_provider(
     let settings = cfg.get(&id).cloned().ok_or(SetupError::Vanished)?;
     Ok((settings, cfg))
 }
+
+/// Enable a `cli:<engine>` row in `providers.toml` (no API key, no catalog entry).
+///
+/// # Errors
+/// Unknown id, invalid engine, or config I/O errors.
+pub fn configure_cli_provider(
+    data_dir: &Path,
+    provider_id: &str,
+    model: Option<&str>,
+    now_ms: i64,
+) -> Result<(ProviderSettings, ProviderConfig), SetupError> {
+    let Some(engine_id) = provider_id.strip_prefix("cli:") else {
+        return Err(SetupError::Unknown(provider_id.to_owned()));
+    };
+    let spec = cli_provider::engine_spec(engine_id).ok_or_else(|| {
+        let known: Vec<_> = cli_provider::CLI_ENGINES
+            .iter()
+            .map(|e| format!("cli:{}", e.id))
+            .collect();
+        SetupError::Unknown(format!(
+            "{provider_id:?} is not a supported coding CLI provider; enable one of: {}",
+            known.join(", ")
+        ))
+    })?;
+    let engine = crate::config::CliEngine::from_id(engine_id).ok_or_else(|| {
+        SetupError::Unknown(format!(
+            "{provider_id:?} is not a supported coding CLI provider"
+        ))
+    })?;
+    let path = config_path(data_dir);
+    let _guard = ProviderConfig::lock(&path)?;
+    let mut cfg = ProviderConfig::load(&path)?;
+    let existing = cfg.get(provider_id).cloned();
+    let mut settings = ProviderSettings::new(provider_id, now_ms);
+    settings.enabled = true;
+    if let Some(old) = existing {
+        settings.default_model = old.default_model;
+        settings.model_caps = old.model_caps;
+    }
+    settings.default_model = model
+        .map(str::to_string)
+        .or(settings.default_model)
+        .or_else(|| Some("default".to_owned()));
+    settings.cli = Some(crate::config::CliSettings::Cli {
+        engine,
+        command: spec.command.to_owned(),
+    });
+    cfg.upsert(settings);
+    cfg.save(&path)?;
+    let settings = cfg.get(provider_id).cloned().ok_or(SetupError::Vanished)?;
+    Ok((settings, cfg))
+}

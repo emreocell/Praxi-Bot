@@ -206,11 +206,30 @@ fn short_id(id: &str) -> &str {
     id.get(..8).unwrap_or(id)
 }
 
+const MAX_REVIEW_CHARS: usize = 40 * 3500;
+
+/// Whether the CLI can show enough of this approval to act on it here.
+fn cli_can_review_approval(details: Option<&serde_json::Value>) -> bool {
+    match details {
+        None => true,
+        Some(d) => protocol::approval_text::describe_details(d)
+            .is_some_and(|full| full.chars().count() <= MAX_REVIEW_CHARS),
+    }
+}
+
+/// What `bot approvals` prints when the full card cannot be reviewed in the terminal.
+fn approval_list_note(details: Option<&serde_json::Value>, summary: &str) -> String {
+    if cli_can_review_approval(details) {
+        printable(summary)
+    } else {
+        "review in the desktop app".to_owned()
+    }
+}
+
 /// What the CLI prints for an approval. Details (a schedule) are shown in full;
 /// if they cannot be shown, or they are too large to review here, the
 /// approval is left to the desktop app.
 fn approval_text(a: &protocol::event::ApprovalNeeded) -> String {
-    const MAX_REVIEW_CHARS: usize = 40 * 3500;
     match &a.details {
         None => format!(
             "\n[approval needed] {}\n  approve with: bot approve {}",
@@ -236,8 +255,8 @@ fn approval_text(a: &protocol::event::ApprovalNeeded) -> String {
                 )
             }
             None => format!(
-                "\n[approval needed: {}] this client cannot show what it would do; approve or deny it in the desktop app",
-                a.tool_name
+                "\n[approval needed: {}] id {}\n  this client cannot show what it would do; review and approve it in the desktop app",
+                a.tool_name, a.call_id
             ),
         },
     }
@@ -306,6 +325,76 @@ fn render(ev: &Event, out: &mut dyn Write) -> std::io::Result<()> {
         Event::RunFinished(_) => writeln!(out),
         _ => Ok(()),
     }
+}
+
+/// `bot approvals`: pending tool approvals (id, bot, tool, summary).
+///
+/// # Errors
+/// Daemon errors.
+#[allow(clippy::redundant_closure_for_method_calls)]
+pub async fn approvals_list(c: &Client, json_out: bool, out: &mut dyn Write) -> Result<()> {
+    let pending = c.request(Method::GET, "/v1/approvals", None).await?;
+    let list = pending.as_array().cloned().unwrap_or_default();
+    let runs = c.request(Method::GET, "/v1/runs", None).await?;
+    let bots = c.request(Method::GET, "/v1/bots", None).await?;
+    let bot_name = |id: &str| -> String {
+        bots.as_array()
+            .and_then(|l| {
+                l.iter()
+                    .find(|b| b["id"].as_str() == Some(id))
+                    .and_then(|b| b["name"].as_str())
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| id.to_owned())
+    };
+    let run_bot: std::collections::HashMap<String, String> = runs
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| {
+            let rid = r["id"].as_str()?;
+            let bid = r["bot_id"].as_str()?;
+            Some((rid.to_owned(), bid.to_owned()))
+        })
+        .collect();
+    let rows: Vec<_> = list
+        .iter()
+        .filter(|a| a.get("decision").is_none_or(serde_json::Value::is_null))
+        .map(|a| {
+            let call_id = a["call_id"].as_str().unwrap_or("?");
+            let tool = a["tool_name"].as_str().unwrap_or("?");
+            let summary = a["summary"].as_str().unwrap_or("");
+            let details = a.get("details");
+            let run_id = a["run_id"].as_str().unwrap_or("");
+            let bot_id = run_bot.get(run_id).map_or("?", String::as_str);
+            let note = approval_list_note(details, summary);
+            json!({
+                "id": call_id,
+                "bot_id": bot_id,
+                "bot": bot_name(bot_id),
+                "tool": tool,
+                "summary": note,
+            })
+        })
+        .collect();
+    if json_out {
+        return print_json(out, &json!(rows));
+    }
+    if rows.is_empty() {
+        writeln!(out, "(no pending approvals)")?;
+        return Ok(());
+    }
+    for row in &rows {
+        writeln!(
+            out,
+            "{}  bot={}  {}  {}",
+            row["id"].as_str().unwrap_or("?"),
+            row["bot"].as_str().unwrap_or("?"),
+            row["tool"].as_str().unwrap_or("?"),
+            row["summary"].as_str().unwrap_or(""),
+        )?;
+    }
+    Ok(())
 }
 
 /// `bot approve <tool-call-id> [--scope ..] [--deny]`.
@@ -674,7 +763,9 @@ mod tests {
     fn cli_refuses_to_approve_details_it_cannot_show() {
         let text = approval_text(&needed(Some(serde_json::json!({"kind": "mystery"}))));
         assert!(text.contains("desktop app"));
+        assert!(text.contains("schedule_create"));
         assert!(!text.contains("bot approve"));
+        assert!(!text.contains("cut at 300 bytes"));
         // Plain approvals are unchanged.
         assert!(approval_text(&needed(None)).contains("bot approve"));
     }
@@ -1159,6 +1250,142 @@ mod tests {
         assert!(lines[0].contains("Proje"), "{text:?}");
         assert!(lines[0].contains("notları"), "{text:?}");
         assert_eq!(lines[1], "bot-2  Türkçe başlık — üğışçö  model=fake/echo");
+    }
+
+    #[tokio::test]
+    async fn approvals_list_joins_runs_bots_and_marks_unreviewable_cards() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/approvals"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+                {
+                    "call_id": "call-1",
+                    "tool_name": "shell",
+                    "summary": "run ls",
+                    "run_id": "run-1",
+                    "decision": null,
+                },
+                {
+                    "call_id": "call-2",
+                    "tool_name": "mystery",
+                    "summary": "truncated summary only",
+                    "run_id": "run-1",
+                    "details": {"kind": "mystery"},
+                    "decision": null,
+                },
+            ])))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v1/runs"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+                {"id": "run-1", "bot_id": "bot-1"},
+            ])))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v1/bots"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+                {"id": "bot-1", "name": "Atlas"},
+            ])))
+            .mount(&server)
+            .await;
+        let c = Client::new(&server.uri(), TOKEN.to_owned());
+        let mut out = Vec::new();
+        approvals_list(&c, false, &mut out).await.unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            text.contains("call-1") && text.contains("bot=Atlas") && text.contains("run ls"),
+            "{text}"
+        );
+        assert!(
+            text.contains("review in the desktop app"),
+            "undescribable cards must not show a truncated summary: {text}"
+        );
+        assert!(!text.contains("truncated summary only"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn grants_list_receives_the_id_resolved_from_a_bot_name() {
+        let server = MockServer::start().await;
+        let bot_id = uuid::Uuid::from_u128(42);
+        Mock::given(method("GET"))
+            .and(path("/v1/bots"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+                {"id": bot_id.to_string(), "name": "Scout"},
+            ])))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path(format!("/v1/bots/{bot_id}/grants")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+                {"target": {"kind": "site", "name": "example.test"}},
+            ])))
+            .mount(&server)
+            .await;
+        let c = Client::new(&server.uri(), TOKEN.to_owned());
+        let id = crate::bot_ref::resolve_bot(&c, "Scout").await.unwrap();
+        assert_eq!(id, bot_id.to_string());
+        let mut out = Vec::new();
+        grants_list(&c, &id, false, &mut out).await.unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("site  example.test"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn schedules_add_posts_the_resolved_bot_id() {
+        use wiremock::matchers::body_json;
+
+        let server = MockServer::start().await;
+        let bot_id = uuid::Uuid::from_u128(99);
+        Mock::given(method("GET"))
+            .and(path("/v1/bots"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+                {"id": bot_id.to_string(), "name": "CronBot"},
+            ])))
+            .mount(&server)
+            .await;
+        let spec = json!({"cron": "0 9 * * *", "timezone": "UTC"});
+        Mock::given(method("POST"))
+            .and(path("/v1/schedules/parse"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "spec": spec,
+                "timezone": "UTC",
+                "preview": ["2026-01-02T09:00:00Z"],
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/schedules"))
+            .and(body_json(json!({
+                "bot_id": bot_id.to_string(),
+                "chat_id": null,
+                "name": "daily",
+                "spec": spec,
+                "payload": {"kind": "agent_prompt", "text": "ping"},
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "id": "sch-9",
+                "name": "daily",
+            })))
+            .mount(&server)
+            .await;
+        let c = Client::new(&server.uri(), TOKEN.to_owned());
+        let id = crate::bot_ref::resolve_bot(&c, "CronBot").await.unwrap();
+        let add = ScheduleAdd {
+            bot_id: &id,
+            when: "every day at 9",
+            prompt: "ping",
+            name: Some("daily"),
+            tz: None,
+            chat_id: None,
+        };
+        let mut out = Vec::new();
+        schedules_add(&c, &add, true, &mut out).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&out).unwrap()["id"],
+            "sch-9"
+        );
     }
 
     #[tokio::test]

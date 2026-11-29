@@ -1618,6 +1618,12 @@
       "settings": "Its settings, skills, app access, saved permissions and knowledge index",
       "title": "Will be deleted"
     },
+    "handover": {
+      "body": "{{name}} has a CAPTCHA or phone check waiting on its mission page. Open the live view to finish or cancel the hand-over—or cancel the mission—then try deleting again.",
+      "checkAgain": "Check again",
+      "openLive": "Open live view",
+      "title": "Finish the open hand-over first"
+    },
     "hint": "Removes the bot and everything only it owns, chats and runs included. You see what goes before anything is deleted.",
     "inbox": {
       "hint": "Off by default. This deletes the inbox at AgentMail and all the mail in it for good.",
@@ -2378,6 +2384,9 @@
         "read": "This run read: {{list}}",
         "reviewFull": "Read everything that will be sent"
       },
+      "image": {
+        "cost": "Paid image: up to ${{cost}} with {{model}} at {{host}}"
+      },
       "input": {
         "label": "Full input (check before you allow)",
         "shortened": "Shortened: only the first {{shown}} characters are shown."
@@ -3134,6 +3143,11 @@
         "done": "Looked at a code repository",
         "failed": "Couldn't look at a code repository",
         "running": "Looking at a code repository"
+      },
+      "image_generate": {
+        "done": "Generated an image",
+        "failed": "Couldn't generate an image",
+        "running": "Generating an image"
       },
       "knowledge_search": {
         "done": "Searched knowledge sources",

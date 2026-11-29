@@ -47,9 +47,23 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0006_wait_deferred_ids",
         include_str!("../migrations/0006_wait_deferred_ids.sql"),
     ),
+    (
+        "0007_handovers",
+        include_str!("../migrations/0007_handovers.sql"),
+    ),
+    (
+        "0008_handover_asks",
+        include_str!("../migrations/0008_handover_asks.sql"),
+    ),
 ];
 
+mod handovers;
 mod waits;
+
+pub use handovers::{
+    Claim, HANDOVER_LEASE_MS, LIVE_STEP_MS, MAX_HANDOVERS_PER_DAY, MAX_HANDOVERS_PER_ITEM,
+    MAX_HANDOVERS_PER_MISSION, NewHandover, Park, ParkedHandover, Settle, Unclaim,
+};
 
 /// A mission to create.
 #[derive(Debug, Clone)]
@@ -251,6 +265,25 @@ fn model_item_transition_ok(from: ItemStatus, to: ItemStatus) -> bool {
     }
 }
 
+/// Whether the bot (not the owner) may move `cur` to `to`.
+fn model_may_move(cur: &Item, to: ItemStatus) -> Result<()> {
+    let key = &cur.key;
+    // A step only the owner can do on the page (a CAPTCHA, a phone check, a code): the bot
+    // cannot take the item up again by itself, the owner's answer or edit releases it.
+    if cur.status == ItemStatus::Blocked && cur.live_only && to != cur.status {
+        return Err(MissionError::Invalid(format!(
+            "item {key:?} waits for the owner to finish a step on the site; only the owner can release it. Do not retry it: take the next item"
+        )));
+    }
+    if !model_item_transition_ok(cur.status, to) {
+        return Err(MissionError::Invalid(format!(
+            "item {key:?} is {} and cannot become {to}; finished items stay finished",
+            cur.status
+        )));
+    }
+    Ok(())
+}
+
 fn item_transition_cancels_waits(from: ItemStatus, to: ItemStatus) -> bool {
     from == ItemStatus::Waiting
         || matches!(
@@ -298,13 +331,18 @@ pub struct BotMissionCounts {
     pub waiting: u64,
     /// Those with a session in flight (a leased run), whatever their state says.
     pub leased: u64,
+    /// Open hand-overs of its missions (a CAPTCHA waiting for the owner on the bot's page),
+    /// whatever the mission's state: while one is open the bot's browser stays locked, and a
+    /// deleted row could never be found settled, so its lock would never be let go.
+    pub handovers: u64,
 }
 
 impl BotMissionCounts {
-    /// Something of the bot's missions is alive or can wake on its own: a delete must wait.
+    /// Something of the bot's missions is alive, can wake on its own or still holds a page for
+    /// the owner: a delete must wait.
     #[must_use]
     pub const fn alive(&self) -> bool {
-        self.running > 0 || self.waiting > 0 || self.leased > 0
+        self.running > 0 || self.waiting > 0 || self.leased > 0 || self.handovers > 0
     }
 }
 
@@ -336,12 +374,21 @@ fn bot_counts(conn: &Connection, bot_id: &str) -> Result<BotMissionCounts> {
         [bot_id],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
     )?;
+    let handovers: i64 = conn.query_row(
+        &format!(
+            "SELECT COUNT(*) FROM mission_handovers WHERE settled_at_ms IS NULL \
+             AND mission_id IN (SELECT id FROM missions WHERE {BOT_IS})"
+        ),
+        [bot_id],
+        |r| r.get(0),
+    )?;
     let n = |v: i64| u64::try_from(v).unwrap_or(0);
     Ok(BotMissionCounts {
         total: n(total),
         running: n(running),
         waiting: n(waiting),
         leased: n(leased),
+        handovers: n(handovers),
     })
 }
 
@@ -353,6 +400,7 @@ fn delete_bot_rows(tx: &Transaction<'_>, bot_id: &str) -> Result<u64> {
         "mission_events",
         "mission_waits",
         "mission_wakes",
+        "mission_handovers",
     ] {
         tx.execute(
             &format!(
@@ -686,8 +734,8 @@ impl MissionStore {
         Ok(())
     }
 
-    /// Delete every mission `bot_id` leads, with its items, notes, sessions, events, waits and
-    /// wakes, in one transaction. Returns the number of missions removed.
+    /// Delete every mission `bot_id` leads, with its items, notes, sessions, events, waits,
+    /// wakes and hand-overs, in one transaction. Returns the number of missions removed.
     ///
     /// # Errors
     /// SQLite failure.
@@ -767,11 +815,8 @@ impl MissionStore {
                 "an item is parked for a wake only through mission_wait (a timer, a mail or a webhook)".into(),
             ));
         }
-        if !by_owner && !model_item_transition_ok(cur.status, to) {
-            return Err(MissionError::Invalid(format!(
-                "item {key:?} is {} and cannot become {to}; finished items stay finished",
-                cur.status
-            )));
+        if !by_owner {
+            model_may_move(&cur, to)?;
         }
         if !by_owner
             && to == ItemStatus::Doing
@@ -812,9 +857,15 @@ impl MissionStore {
             cur.attempts + u32::from(to == ItemStatus::Doing && cur.status != ItemStatus::Doing);
         // The flag lives only while the item stays parked.
         let live_only = to == ItemStatus::Blocked && upd.live_only.unwrap_or(cur.live_only);
+        // A live step keeps the deadline it got when it was parked; a fresh one gets
+        // [`LIVE_STEP_MS`], so it can never stay blocked for ever.
         tx.execute(
             "UPDATE mission_items SET status = ?3, attempts = ?4, result = ?5, last_error = ?6, \
-             blocked_reason = ?7, live_only = ?8, updated_at_ms = ?9 WHERE mission_id = ?1 AND key = ?2",
+             blocked_reason = ?7, live_only = ?8, updated_at_ms = ?9, \
+             live_until_ms = CASE WHEN ?8 = 0 THEN NULL \
+               WHEN status = 'blocked' AND live_only = 1 AND live_until_ms IS NOT NULL THEN live_until_ms \
+               ELSE ?10 END \
+             WHERE mission_id = ?1 AND key = ?2",
             params![
                 id,
                 key,
@@ -824,7 +875,8 @@ impl MissionStore {
                 error,
                 reason,
                 i64::from(live_only),
-                now
+                now,
+                now.saturating_add(LIVE_STEP_MS)
             ],
         )?;
         if to != cur.status {
@@ -2375,6 +2427,484 @@ mod tests {
         assert_eq!(s.progress(&id).unwrap().total, 1);
     }
 
+    fn park(s: &MissionStore, id: &str, call: &str, expires: i64, cap: u32) -> Park {
+        park_at(s, id, call, expires, cap, 10)
+    }
+
+    fn park_at(s: &MissionStore, id: &str, call: &str, expires: i64, cap: u32, now: i64) -> Park {
+        s.park_live_handover(
+            id,
+            &NewHandover {
+                call_id: call,
+                bot_id: "b",
+                run_id: "00000000-0000-0000-0000-000000000001",
+                kind: "captcha",
+                reason: "needs you on this page: a CAPTCHA on https://a.com",
+                expires_at_ms: expires,
+            },
+            cap,
+            now,
+        )
+        .unwrap()
+    }
+
+    fn item(s: &MissionStore, id: &str, key: &str) -> Item {
+        s.items(id, None)
+            .unwrap()
+            .into_iter()
+            .find(|i| i.key == key)
+            .unwrap()
+    }
+
+    fn live_until(s: &MissionStore, id: &str, key: &str) -> Option<i64> {
+        s.conn()
+            .query_row(
+                "SELECT live_until_ms FROM mission_items WHERE mission_id = ?1 AND key = ?2",
+                params![id, key],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn a_handover_parked_long_ago_but_settled_now_is_kept_and_a_held_one_is_never_pruned() {
+        const DAY: i64 = 24 * 3_600_000;
+        let s = store();
+        let m = s.create(&new_mission(&[("a.com", "A")]), 1).unwrap();
+        status(&s, &m.id, "a.com", ItemStatus::Doing, false).unwrap();
+        // Parked 40 days ago with a long deadline; it runs out (is settled) only now.
+        let settled_at = 40 * DAY;
+        assert_eq!(
+            park_at(&s, &m.id, "call-old", settled_at - 1, 1, 10),
+            Park::Parked("a.com".into())
+        );
+        assert_eq!(s.expire_live_handovers(settled_at).unwrap().len(), 1);
+        s.set_state(&m.id, MissionState::Cancelled, None, settled_at)
+            .unwrap();
+        let rows = |s: &MissionStore| -> i64 {
+            s.conn()
+                .query_row("SELECT COUNT(*) FROM mission_handovers", [], |r| r.get(0))
+                .unwrap()
+        };
+        // Created 40 days ago, settled a moment ago: the age counts from the settlement.
+        assert_eq!(
+            s.prune_live_handovers(settled_at + 3_600_000, 30 * DAY, &[])
+                .unwrap(),
+            0
+        );
+        assert_eq!(rows(&s), 1);
+        assert_eq!(
+            s.settled_live_handovers(&["call-old".to_owned()]).unwrap(),
+            vec!["call-old".to_owned()],
+            "the sweep still finds it settled"
+        );
+        // Old enough, but the daemon still holds its browser: the row stays.
+        let later = settled_at + 31 * DAY;
+        assert_eq!(
+            s.prune_live_handovers(later, 30 * DAY, &["call-old".to_owned()])
+                .unwrap(),
+            0
+        );
+        assert_eq!(rows(&s), 1);
+        // Let go of: now it goes.
+        assert_eq!(s.prune_live_handovers(later, 30 * DAY, &[]).unwrap(), 1);
+        assert_eq!(rows(&s), 0);
+    }
+
+    #[test]
+    fn a_parked_handover_is_leased_once_and_only_the_owner_moves_its_item() {
+        let s = store();
+        let exp = 10 * HANDOVER_LEASE_MS;
+        let m = s
+            .create(&new_mission(&[("a.com", "A"), ("b.com", "B")]), 1)
+            .unwrap();
+        assert_eq!(park(&s, &m.id, "call-1", exp, 1), Park::NoSoleItem);
+        status(&s, &m.id, "a.com", ItemStatus::Doing, false).unwrap();
+        assert_eq!(
+            park(&s, &m.id, "call-1", exp, 1),
+            Park::Parked("a.com".into())
+        );
+        let a = item(&s, &m.id, "a.com");
+        assert_eq!(a.status, ItemStatus::Blocked);
+        assert!(a.live_only);
+        assert_eq!(live_until(&s, &m.id, "a.com"), Some(exp));
+        assert_eq!(s.open_live_handovers().unwrap(), vec!["call-1".to_owned()]);
+        // The bot cannot take the item up again, finish it or give it up by itself.
+        for to in [
+            ItemStatus::Todo,
+            ItemStatus::Doing,
+            ItemStatus::Done,
+            ItemStatus::Failed,
+            ItemStatus::Skipped,
+        ] {
+            let e = status(&s, &m.id, "a.com", to, false).unwrap_err();
+            assert!(e.to_string().contains("only the owner"), "{to}: {e}");
+        }
+        // One answer holds the lease; a second answer gets nothing while it holds.
+        let first = s.claim_live_handover("call-1", 20).unwrap().unwrap();
+        assert!(s.claim_live_handover("call-1", 21).unwrap().is_none());
+        // Expiry never takes a held lease, nor a row before its deadline.
+        assert_eq!(s.expire_live_handovers(exp - 1).unwrap().len(), 0);
+        assert_eq!(
+            s.unclaim_live_handover("call-1", first.token, 30).unwrap(),
+            Unclaim::Restored
+        );
+        // A lease that ran out is taken by the next answer; the old token is fenced off.
+        let stale = s.claim_live_handover("call-1", 40).unwrap().unwrap();
+        let fresh = s
+            .claim_live_handover("call-1", 40 + HANDOVER_LEASE_MS)
+            .unwrap()
+            .unwrap();
+        assert!(fresh.token > stale.token);
+        assert_eq!(
+            s.finish_live_handover("call-1", stale.token, true, "x", 41 + HANDOVER_LEASE_MS)
+                .unwrap(),
+            Settle::Lost
+        );
+        assert_eq!(
+            s.unclaim_live_handover("call-1", stale.token, 41 + HANDOVER_LEASE_MS)
+                .unwrap(),
+            Unclaim::Lost
+        );
+        assert_eq!(item(&s, &m.id, "a.com").status, ItemStatus::Blocked);
+        // Solved: the item goes back to todo with the note, the row is settled.
+        let Settle::Released(row) = s
+            .finish_live_handover(
+                "call-1",
+                fresh.token,
+                true,
+                "continue on that page",
+                50 + HANDOVER_LEASE_MS,
+            )
+            .unwrap()
+        else {
+            panic!("released");
+        };
+        assert_eq!(row.item, "a.com");
+        let a = item(&s, &m.id, "a.com");
+        assert_eq!(a.status, ItemStatus::Todo);
+        assert!(!a.live_only);
+        assert_eq!(live_until(&s, &m.id, "a.com"), None);
+        assert_eq!(a.owner_answer.as_deref(), Some("continue on that page"));
+        assert!(s.live_handover("call-1").unwrap().is_none());
+        assert_eq!(s.open_live_handovers().unwrap(), Vec::<String>::new());
+        assert_eq!(
+            s.finish_live_handover("call-1", fresh.token, true, "again", 60)
+                .unwrap(),
+            Settle::Lost
+        );
+        assert!(s.claim_live_handover("call-1", 70).unwrap().is_none());
+    }
+
+    #[test]
+    fn the_deadline_is_checked_when_an_answer_settles_and_never_moves() {
+        let s = store();
+        let m = s
+            .create(&new_mission(&[("a.com", "A"), ("b.com", "B")]), 1)
+            .unwrap();
+        status(&s, &m.id, "a.com", ItemStatus::Doing, false).unwrap();
+        park(&s, &m.id, "call-a", 100, 2);
+        status(&s, &m.id, "b.com", ItemStatus::Doing, false).unwrap();
+        park(&s, &m.id, "call-b", 100, 2);
+        // No claim at or after the deadline.
+        assert!(s.claim_live_handover("call-a", 100).unwrap().is_none());
+        // A claim taken in time but settled after the deadline: the item fails as timed out,
+        // whatever the answer said.
+        let b = s.claim_live_handover("call-b", 99).unwrap().unwrap();
+        let expired = s.expire_live_handovers(100).unwrap();
+        assert_eq!(expired.len(), 1, "the held lease is left to its answer");
+        assert_eq!(expired[0].call_id, "call-a");
+        let a = item(&s, &m.id, "a.com");
+        assert_eq!(a.status, ItemStatus::Failed);
+        assert!(a.last_error.as_deref().unwrap().contains("in time"));
+        assert!(matches!(
+            s.finish_live_handover("call-b", b.token, true, "solved", 120)
+                .unwrap(),
+            Settle::Expired(_)
+        ));
+        assert_eq!(item(&s, &m.id, "b.com").status, ItemStatus::Failed);
+        // An answer that died: its lease lapses and the expiry settles the row then.
+        status(&s, &m.id, "a.com", ItemStatus::Todo, true).unwrap();
+        status(&s, &m.id, "a.com", ItemStatus::Doing, false).unwrap();
+        park_at(&s, &m.id, "call-c", 1000, 2, 200);
+        assert!(s.claim_live_handover("call-c", 990).unwrap().is_some());
+        assert_eq!(s.expire_live_handovers(1000).unwrap().len(), 0);
+        assert_eq!(
+            s.expire_live_handovers(990 + HANDOVER_LEASE_MS)
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(item(&s, &m.id, "a.com").status, ItemStatus::Failed);
+    }
+
+    #[test]
+    fn a_mission_keeps_at_most_its_cap_of_pages_open_and_a_settled_item_frees_one() {
+        let s = store();
+        let m = s
+            .create(&new_mission(&[("a.com", "A"), ("b.com", "B")]), 1)
+            .unwrap();
+        status(&s, &m.id, "a.com", ItemStatus::Doing, false).unwrap();
+        park(&s, &m.id, "call-a", 1000, 1);
+        status(&s, &m.id, "b.com", ItemStatus::Doing, false).unwrap();
+        assert_eq!(park(&s, &m.id, "call-b", 1000, 1), Park::OverCap);
+        assert_eq!(
+            item(&s, &m.id, "b.com").status,
+            ItemStatus::Doing,
+            "untouched"
+        );
+        // The owner skips the waiting item by hand: the slot is free once the row is settled
+        // (until then the browser is still locked for it, so it still counts).
+        status(&s, &m.id, "a.com", ItemStatus::Skipped, true).unwrap();
+        assert_eq!(park(&s, &m.id, "call-b", 1000, 1), Park::OverCap);
+        assert_eq!(s.settle_orphan_live_handovers(20).unwrap().len(), 1);
+        assert_eq!(
+            park(&s, &m.id, "call-b", 1000, 1),
+            Park::Parked("b.com".into())
+        );
+    }
+
+    #[test]
+    fn handover_budgets_are_kept_in_the_ledger_and_fail_the_item_when_used_up() {
+        let s = store();
+        let keys: Vec<String> = (0..8).map(|i| format!("s{i}.com")).collect();
+        let items: Vec<(&str, &str)> = keys.iter().map(|k| (k.as_str(), "S")).collect();
+        let m = s.create(&new_mission(&items), 1).unwrap();
+        let ask = |key: &str, call: &str| {
+            status(&s, &m.id, key, ItemStatus::Doing, false).unwrap();
+            let p = park(&s, &m.id, call, 1000, 1);
+            if matches!(p, Park::Parked(_)) {
+                let c = s.claim_live_handover(call, 20).unwrap().unwrap();
+                s.finish_live_handover(call, c.token, true, "go on", 30)
+                    .unwrap();
+            }
+            p
+        };
+        // Per item: the owner solved it twice, the third CAPTCHA fails the item.
+        assert!(matches!(ask("s0.com", "c0"), Park::Parked(_)));
+        assert!(matches!(ask("s0.com", "c1"), Park::Parked(_)));
+        let Park::Exhausted { item: key, why } = ask("s0.com", "c2") else {
+            panic!("exhausted");
+        };
+        assert_eq!(key, "s0.com");
+        assert!(why.contains("2 times"), "{why}");
+        assert_eq!(item(&s, &m.id, "s0.com").status, ItemStatus::Failed);
+        // Per mission: six in all, whichever items.
+        for (i, key) in keys[1..5].iter().enumerate() {
+            assert!(matches!(ask(key, &format!("m{i}")), Park::Parked(_)));
+        }
+        assert!(matches!(ask("s5.com", "m9"), Park::Exhausted { .. }));
+        // The budget is read from the ledger, so a reopened store keeps it.
+        assert_eq!(s.open_live_handovers().unwrap(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_daily_budget_counts_every_mission() {
+        let s = store();
+        for i in 0..=MAX_HANDOVERS_PER_DAY {
+            let m = s.create(&new_mission(&[("a.com", "A")]), 1).unwrap();
+            status(&s, &m.id, "a.com", ItemStatus::Doing, false).unwrap();
+            let p = park(&s, &m.id, &format!("call-{i}"), 1000, 1);
+            if i < MAX_HANDOVERS_PER_DAY {
+                assert!(matches!(p, Park::Parked(_)), "{i}: {p:?}");
+            } else {
+                assert!(matches!(p, Park::Exhausted { .. }), "{p:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn deleting_a_bot_gives_no_hand_over_of_the_day_back() {
+        const DAY: i64 = 24 * 3_600_000;
+        let s = store();
+        for i in 0..MAX_HANDOVERS_PER_DAY {
+            let m = s.create(&new_mission(&[("a.com", "A")]), 1).unwrap();
+            status(&s, &m.id, "a.com", ItemStatus::Doing, false).unwrap();
+            let p = park_at(&s, &m.id, &format!("call-{i}"), 1000, 1, 10);
+            assert!(matches!(p, Park::Parked(_)), "{i}: {p:?}");
+        }
+        // The bot is deleted with every mission and hand-over row it had.
+        assert_eq!(
+            s.delete_for_bot("b").unwrap(),
+            u64::from(MAX_HANDOVERS_PER_DAY)
+        );
+        let rows: i64 = s
+            .conn()
+            .query_row("SELECT COUNT(*) FROM mission_handovers", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 0);
+        // A new bot's mission later the same day finds the day used up all the same.
+        let mut fresh = new_mission(&[("a.com", "A")]);
+        fresh.bot_id = "c".into();
+        let ask = |call: &str, now: i64| {
+            let m = s.create(&fresh, now).unwrap();
+            status(&s, &m.id, "a.com", ItemStatus::Doing, false).unwrap();
+            park_at(&s, &m.id, call, now + 1000, 1, now)
+        };
+        let p = ask("call-again", 20);
+        assert!(
+            matches!(&p, Park::Exhausted { why, .. } if why.contains("today")),
+            "{p:?}"
+        );
+        // A day after the asks the budget is there again, and asks long past are forgotten.
+        assert!(matches!(
+            ask("call-next-day", 10 + DAY + 1),
+            Park::Parked(_)
+        ));
+        assert!(matches!(ask("call-later", 10 + 4 * DAY), Park::Parked(_)));
+        let asks: i64 = s
+            .conn()
+            .query_row("SELECT COUNT(*) FROM handover_asks", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(asks, 1, "only the ask of the last two days is kept");
+    }
+
+    #[test]
+    fn an_upgraded_ledger_counts_the_hand_overs_it_already_had_against_the_day() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("missions.db");
+        {
+            let s = MissionStore::open(&path).unwrap();
+            for i in 0..MAX_HANDOVERS_PER_DAY {
+                let m = s.create(&new_mission(&[("a.com", "A")]), 1).unwrap();
+                status(&s, &m.id, "a.com", ItemStatus::Doing, false).unwrap();
+                park_at(&s, &m.id, &format!("call-{i}"), 1000, 1, 10);
+            }
+            // As a ledger written before the asks were kept.
+            let conn = s.conn();
+            conn.execute_batch("DROP TABLE handover_asks; PRAGMA user_version = 7;")
+                .unwrap();
+        }
+        let s = MissionStore::open(&path).unwrap();
+        let m = s.create(&new_mission(&[("a.com", "A")]), 20).unwrap();
+        status(&s, &m.id, "a.com", ItemStatus::Doing, false).unwrap();
+        assert!(matches!(
+            park_at(&s, &m.id, "call-after", 1000, 1, 20),
+            Park::Exhausted { .. }
+        ));
+    }
+
+    #[test]
+    fn a_handover_whose_item_the_owner_settled_or_whose_mission_ended_is_let_go() {
+        let s = store();
+        let m = s
+            .create(
+                &new_mission(&[("a.com", "A"), ("b.com", "B"), ("c.com", "C")]),
+                1,
+            )
+            .unwrap();
+        for (key, call) in [("a.com", "call-a"), ("b.com", "call-b")] {
+            status(&s, &m.id, key, ItemStatus::Doing, false).unwrap();
+            park(&s, &m.id, call, i64::MAX, 3);
+        }
+        assert_eq!(
+            s.settle_orphan_live_handovers(20).unwrap(),
+            vec![],
+            "both wait"
+        );
+        // The owner skips one: its row is settled, the other still waits.
+        status(&s, &m.id, "a.com", ItemStatus::Skipped, true).unwrap();
+        let settled = s.settle_orphan_live_handovers(20).unwrap();
+        assert_eq!(settled.len(), 1);
+        assert_eq!(settled[0].call_id, "call-a");
+        assert!(s.live_handover("call-a").unwrap().is_none());
+        assert_eq!(item(&s, &m.id, "a.com").status, ItemStatus::Skipped);
+        // A held lease is the answer's to settle, even when the mission ended meanwhile.
+        let c = s.claim_live_handover("call-b", 20).unwrap().unwrap();
+        s.set_state(&m.id, MissionState::Cancelled, None, 30)
+            .unwrap();
+        assert_eq!(s.settle_orphan_live_handovers(30).unwrap(), vec![]);
+        assert_eq!(
+            s.unclaim_live_handover("call-b", c.token, 40).unwrap(),
+            Unclaim::Restored
+        );
+        assert_eq!(s.settle_orphan_live_handovers(40).unwrap().len(), 1);
+        assert_eq!(s.open_live_handovers().unwrap(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn after_a_restart_parked_handovers_fail_and_are_never_requeued() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("m.db");
+        let id = {
+            let s = MissionStore::open(&path).unwrap();
+            let m = s
+                .create(&new_mission(&[("a.com", "A"), ("b.com", "B")]), 1)
+                .unwrap();
+            status(&s, &m.id, "a.com", ItemStatus::Doing, false).unwrap();
+            park(&s, &m.id, "call-a", 100, 2);
+            status(&s, &m.id, "b.com", ItemStatus::Doing, false).unwrap();
+            park(&s, &m.id, "call-b", 10_000, 2);
+            m.id
+        };
+        let s = MissionStore::open(&path).unwrap();
+        assert!(
+            s.live_handover("call-a").unwrap().is_some(),
+            "the rows survive"
+        );
+        let settled = s.recover_live_handovers(500).unwrap();
+        assert_eq!(settled.len(), 2);
+        // Ran out while the daemon was down, or the page is lost: both fail, neither goes back
+        // to todo, and the attempts the item used stay.
+        assert_eq!(item(&s, &id, "a.com").status, ItemStatus::Failed);
+        let b = item(&s, &id, "b.com");
+        assert_eq!(b.status, ItemStatus::Failed);
+        assert_eq!(b.attempts, 1);
+        assert!(b.last_error.as_deref().unwrap().contains("restarted"));
+        assert_eq!(s.open_live_handovers().unwrap(), Vec::<String>::new());
+        // The budget survives the restart: the rows are still counted.
+        let n: u32 = s
+            .conn()
+            .query_row("SELECT COUNT(*) FROM mission_handovers", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 2);
+    }
+
+    #[test]
+    fn a_code_or_phone_step_left_for_the_owner_fails_when_it_runs_out() {
+        let s = store();
+        let m = s
+            .create(&new_mission(&[("a.com", "A"), ("b.com", "B")]), 1)
+            .unwrap();
+        status(&s, &m.id, "a.com", ItemStatus::Doing, false).unwrap();
+        let key = s
+            .block_sole_doing_item(&m.id, "phone verification by SMS", true, 100)
+            .unwrap();
+        assert_eq!(key.as_deref(), Some("a.com"));
+        assert_eq!(live_until(&s, &m.id, "a.com"), Some(100 + LIVE_STEP_MS));
+        // A later edit of the parked item keeps its deadline.
+        s.update_item(
+            &m.id,
+            "a.com",
+            &ItemUpdate {
+                blocked_reason: Some("phone verification by SMS, again".into()),
+                ..ItemUpdate::default()
+            },
+            true,
+            200,
+        )
+        .unwrap();
+        assert_eq!(live_until(&s, &m.id, "a.com"), Some(100 + LIVE_STEP_MS));
+        assert_eq!(
+            s.expire_live_items(99 + LIVE_STEP_MS).unwrap(),
+            Vec::<String>::new()
+        );
+        s.set_state(&m.id, MissionState::Blocked, Some("needs you"), 300)
+            .unwrap();
+        assert_eq!(
+            s.expire_live_items(100 + LIVE_STEP_MS).unwrap(),
+            vec![m.id.clone()]
+        );
+        let a = item(&s, &m.id, "a.com");
+        assert_eq!(a.status, ItemStatus::Failed);
+        assert!(!a.live_only);
+        // The mission waits for nobody any more: it runs again (and finishes or goes on).
+        assert_eq!(s.get(&m.id).unwrap().unwrap().state, MissionState::Running);
+        // An ordinary blocked item has no deadline.
+        status(&s, &m.id, "b.com", ItemStatus::Blocked, false).unwrap();
+        assert_eq!(live_until(&s, &m.id, "b.com"), None);
+    }
+
     #[test]
     fn deleting_a_bots_missions_takes_the_whole_ledger_and_only_that_bot() {
         let s = store();
@@ -2383,19 +2913,32 @@ mod tests {
         let mut other = new_mission(&[("b.com", "y")]);
         other.bot_id = "other".into();
         let theirs = s.create(&other, 1).unwrap();
+        // A settled hand-over row references the mission: it goes with it.
+        status(&s, &mine.id, "a.com", ItemStatus::Doing, false).unwrap();
+        assert_eq!(
+            park(&s, &mine.id, "call-del", 50, 1),
+            Park::Parked("a.com".into())
+        );
+        assert_eq!(s.expire_live_handovers(50).unwrap().len(), 1);
         assert_eq!(
             s.bot_mission_counts("b").unwrap(),
             BotMissionCounts {
                 total: 1,
                 running: 1,
                 waiting: 0,
-                leased: 0
+                leased: 0,
+                handovers: 0
             }
         );
         assert_eq!(s.delete_for_bot("b").unwrap(), 1);
         assert!(s.get(&mine.id).unwrap().is_none());
         assert_eq!(s.items(&mine.id, None).unwrap().len(), 0);
         assert_eq!(s.notes(&mine.id, false).unwrap().len(), 0);
+        let handovers: i64 = s
+            .conn()
+            .query_row("SELECT COUNT(*) FROM mission_handovers", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(handovers, 0);
         assert_eq!(
             s.bot_mission_counts("b").unwrap(),
             BotMissionCounts::default()
@@ -2442,6 +2985,44 @@ mod tests {
             IdleDelete::Busy(c) => panic!("busy: {c:?}"),
         }
         assert!(s.get(&m.id).unwrap().is_none());
+    }
+
+    #[test]
+    fn an_open_hand_over_keeps_the_bots_missions_until_the_ledger_settled_it() {
+        let s = store();
+        let m = s.create(&new_mission(&[("a.com", "x")]), 1).unwrap();
+        status(&s, &m.id, "a.com", ItemStatus::Doing, false).unwrap();
+        assert_eq!(
+            park(&s, &m.id, "call-open", i64::MAX, 1),
+            Park::Parked("a.com".into())
+        );
+        // Paused: no session, nothing wakes it, but its CAPTCHA still waits for the owner.
+        s.set_state(&m.id, MissionState::Paused, None, 2).unwrap();
+        let mut ran = false;
+        let out = s
+            .delete_for_bot_if_idle("b", |_| {
+                ran = true;
+                Ok::<_, MissionError>(())
+            })
+            .unwrap();
+        assert!(
+            matches!(out, IdleDelete::Busy(c) if c.handovers == 1 && c.running == 0 && c.leased == 0),
+            "{out:?}"
+        );
+        assert!(!ran);
+        assert_eq!(
+            s.open_live_handovers().unwrap(),
+            vec!["call-open".to_owned()]
+        );
+        // Cancelled: still open until the ledger settles the row.
+        s.set_state(&m.id, MissionState::Cancelled, None, 3)
+            .unwrap();
+        assert!(matches!(idle_delete(&s, "b"), IdleDelete::Busy(c) if c.handovers == 1));
+        assert_eq!(s.settle_orphan_live_handovers(4).unwrap().len(), 1);
+        match idle_delete(&s, "b") {
+            IdleDelete::Done { missions, .. } => assert_eq!(missions.unwrap(), 1),
+            IdleDelete::Busy(c) => panic!("busy: {c:?}"),
+        }
     }
 
     #[test]

@@ -198,6 +198,10 @@ async fn child(id: &str) {
             storage::read_event_log(root.join("store").as_path(), run).unwrap()
         );
         assert!(events.contains("engine_needs_native"), "{id}: {events}");
+        assert!(
+            events.contains(&format!("bot bots engine {bot} --mode native --yes")),
+            "{id}: {events}"
+        );
     }
     // A turn never switches the engine on, not even for a Full bot: only the owner's pick (the
     // owner-authenticated engine route) does. The turn is refused, and nothing is saved or audited.
