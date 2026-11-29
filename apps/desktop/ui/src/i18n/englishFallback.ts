@@ -11,6 +11,8 @@ export function usesEnglishFallback(locale: string, key: string): boolean {
     key.startsWith("chat.step.desktop_clipboard.") ||
     key.startsWith("chat.step.desktop_element.") ||
     key.startsWith("chat.step.desktop_window.") ||
+    key.startsWith("chat.step.image_generate.") ||
+    key.startsWith("chat.approval.image.") ||
     // The newer pasted-secret kinds (labelled values, card numbers), #421.
     key.startsWith("pastedSecret.kind.labelled_") ||
     key === "pastedSecret.kind.payment_card" ||

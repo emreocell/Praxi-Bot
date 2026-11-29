@@ -11,7 +11,8 @@ use protocol::{BotId, UserId};
 pub use provider_catalog::ProviderChoice;
 use provider_catalog::{
     Auth, Catalog, ModelRef, OpenAiCompatConfig, ProviderConfig, ProviderEntry, ProviderSettings,
-    api_key_secret_name, build_chat_provider, test_connection,
+    api_key_secret_name, build_chat_provider, configure_cli_provider, embedded_metadata,
+    test_connection,
 };
 use secret_store::{SecretRef, SecretStore, SecretValue};
 use storage::{Bot, Storage, User, now_ms};
@@ -118,7 +119,7 @@ pub struct SetupEnv<'a> {
 pub fn entry_for(choice: &ProviderChoice, catalog: &Catalog) -> Result<ProviderEntry> {
     provider_catalog::entry_for(choice, catalog).map_err(|e| match e {
         provider_catalog::SetupError::Unknown(id) => format!(
-            "unknown provider `{id}`; run `bot providers add --help` for built-in IDs, or pass `--base-url <URL>` for a custom OpenAI-compatible provider"
+            "unknown provider `{id}`; built-in API providers: see `bot providers add --help`; coding CLIs: `cli:<engine>` (engines listed by `bot cli status`); custom OpenAI-compatible: pass `--base-url <URL>`"
         )
         .into(),
         other => other.into(),
@@ -283,6 +284,13 @@ pub struct SetupArgs {
     pub permission: PermissionPreset,
 }
 
+fn cli_models(provider_id: &str) -> Vec<String> {
+    embedded_metadata().find_provider(provider_id).map_or_else(
+        || vec!["default".to_owned()],
+        |p| p.models.iter().map(|m| m.id.clone()).collect(),
+    )
+}
+
 /// Build a plan from flags, testing the connection on the way.
 ///
 /// # Errors
@@ -299,6 +307,47 @@ pub fn plan_from_args(
         },
         None => ProviderChoice::Catalog(args.provider.clone()),
     };
+    if args.provider.starts_with("cli:") {
+        if args.base_url.is_some() {
+            return Err(
+                "coding CLI providers (`cli:<engine>`) do not take `--base-url`; use a catalog API provider or a custom OpenAI-compatible id with `--base-url`".into(),
+            );
+        }
+        if args.key_env.is_some() {
+            return Err(
+                "coding CLI providers (`cli:<engine>`) sign in through `bot cli login`; do not pass `--key-env`".into(),
+            );
+        }
+        let engine = args.provider.strip_prefix("cli:").unwrap();
+        cli_provider::engine_spec(engine).ok_or_else(|| {
+            format!(
+                "unknown provider `{}`; coding CLI providers look like `cli:codex` — engines are listed by `bot cli status`",
+                args.provider
+            )
+        })?;
+        let models = cli_models(&args.provider);
+        let model = match &args.model {
+            Some(m) => Some(m.clone()),
+            None => Some(models.first().cloned().ok_or_else(|| {
+                format!(
+                    "provider `{}` has no bundled models; pass `--model <MODEL>` explicitly",
+                    args.provider
+                )
+            })?),
+        };
+        return Ok(SetupPlan {
+            lang: args.lang,
+            provider,
+            key: None,
+            model,
+            bot_preset: args.bot_preset,
+            bot_name: args
+                .bot_name
+                .clone()
+                .unwrap_or_else(|| args.bot_preset.default_name().to_string()),
+            permission: args.permission,
+        });
+    }
     let entry = entry_for(&provider, env.catalog)?;
     SecretRef::new(api_key_secret_name(&entry.id))?;
     let key = match &args.key_env {
@@ -378,12 +427,19 @@ pub fn configure_provider(
 /// # Errors
 /// Secret store, config, or storage errors.
 pub fn apply_plan(plan: &SetupPlan, env: &SetupEnv<'_>) -> Result<SetupOutcome> {
-    let (settings, cfg) = configure_provider(
-        env,
-        &plan.provider,
-        plan.key.as_ref(),
-        plan.model.as_deref(),
-    )?;
+    let provider_id = match &plan.provider {
+        ProviderChoice::Catalog(id) | ProviderChoice::Custom { id, .. } => id.as_str(),
+    };
+    let (settings, cfg) = if provider_id.starts_with("cli:") {
+        configure_cli_provider(env.data_dir, provider_id, plan.model.as_deref(), now_ms())?
+    } else {
+        configure_provider(
+            env,
+            &plan.provider,
+            plan.key.as_ref(),
+            plan.model.as_deref(),
+        )?
+    };
     let model_ref = settings.model_ref();
 
     // The bot is a real profile (`bot.id`, `models.executor`, ...) that the
@@ -856,5 +912,37 @@ mod tests {
         let cfg = ProviderConfig::load(&config_path(f.dir.path())).unwrap();
         assert!(cfg.get("mine").unwrap().custom.is_some());
         assert_eq!(out.model_ref.unwrap().0, "mine/m");
+    }
+
+    #[test]
+    fn cli_providers_reject_base_url_and_key_env() {
+        let f = Fixture::new(FakeConnector::ok(&[]));
+        let mut a = args("cli:codex");
+        a.base_url = Some("http://localhost/v1".into());
+        let err = plan_from_args(&a, &f.env(), &|_| None)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("base-url"), "{err}");
+        let mut a = args("cli:codex");
+        a.key_env = Some("OPENAI_API_KEY".into());
+        let err = plan_from_args(&a, &f.env(), &|_| None)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("key-env"), "{err}");
+    }
+
+    #[test]
+    fn non_interactive_cli_provider_enables_codex_without_api_key() {
+        let f = Fixture::new(FakeConnector::ok(&[]));
+        let mut a = args("cli:codex");
+        a.key_env = None;
+        let plan = plan_from_args(&a, &f.env(), &|_| None).unwrap();
+        assert!(plan.key.is_none());
+        assert_eq!(plan.model.as_deref(), Some("default"));
+        let out = apply_plan(&plan, &f.env()).unwrap();
+        assert_eq!(out.provider_id, "cli:codex");
+        assert_eq!(out.model_ref.unwrap().0, "cli:codex/default");
+        let cfg = ProviderConfig::load(&config_path(f.dir.path())).unwrap();
+        assert!(cfg.get("cli:codex").unwrap().cli.is_some());
     }
 }

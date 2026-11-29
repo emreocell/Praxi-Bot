@@ -473,6 +473,81 @@ fn only_a_secret_fill_is_always_ask() {
     }
 }
 
+/// Guard (#1057 round 5): the standing-grant pre-read looks at the page (`field_target`) under
+/// the bot's browser pass. A read in flight holds a hold for the owner back until it ends, and
+/// once the browser is held the pre-read finds no grant without touching the page.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_standing_grant_reads_the_page_only_under_the_bot_browser_pass() {
+    use crate::handover::{HandoverHub, HandoverKind, TEST_HUB};
+    let hub: &'static HandoverHub = Box::leak(Box::default());
+    let r = rig();
+    r.secrets.grant_create("login/github", GITHUB).unwrap();
+    let fill = tool(&r.tools, "browser_fill");
+    // The first look at the field stops until the test lets it go on.
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel::<()>();
+    let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+    let first = Mutex::new(Some((entered_tx, go_rx)));
+    *r.fake.hook.lock() = Some(Arc::new(move |call: &str| {
+        if call.starts_with("field_target")
+            && let Some((entered, go)) = first.lock().take()
+        {
+            entered.send(()).unwrap();
+            go.recv().unwrap();
+        }
+    }));
+    let reading = tokio::spawn(TEST_HUB.scope(hub, {
+        let fill = Arc::clone(&fill);
+        async move {
+            fill.standing_grant(&bot_ctx(BOT_A), &fill_secret_input())
+                .await
+        }
+    }));
+    tokio::task::spawn_blocking(move || entered_rx.recv().unwrap())
+        .await
+        .unwrap();
+    hub.arm(
+        "run-sg",
+        Arc::new(FakeBrowser::default()),
+        HandoverKind::Captcha,
+        GITHUB,
+        "checkbox \"I'm not a robot\"",
+    );
+    let mut parking = Box::pin(hub.park("run-sg", "call-sg", BOT_A));
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), &mut parking)
+            .await
+            .is_err(),
+        "the hold waits for the read in flight"
+    );
+    assert!(!hub.browser_locked(BOT_A));
+    go_tx.send(()).unwrap();
+    assert!(reading.await.unwrap().is_some(), "the read in flight ended");
+    assert!(parking.await.unwrap().commit());
+    // Held: no grant, and the page is not read.
+    r.fake.calls.lock().clear();
+    assert!(
+        TEST_HUB
+            .scope(
+                hub,
+                fill.standing_grant(&bot_ctx(BOT_A), &fill_secret_input())
+            )
+            .await
+            .is_none()
+    );
+    assert!(r.fake.calls.lock().is_empty(), "{:?}", r.fake.calls.lock());
+    // Let go of: the pre-read finds the grant again.
+    assert!(hub.release_parked("call-sg"));
+    assert!(
+        TEST_HUB
+            .scope(
+                hub,
+                fill.standing_grant(&bot_ctx(BOT_A), &fill_secret_input())
+            )
+            .await
+            .is_some()
+    );
+}
+
 /// Guard: a standing grant covers exactly its secret + origin + tool kind.
 #[tokio::test]
 async fn a_standing_grant_matches_only_its_exact_secret_origin_and_tool() {

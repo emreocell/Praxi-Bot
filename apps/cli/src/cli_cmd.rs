@@ -3,11 +3,9 @@
 //! status all use that user's home and search path, exactly like the app does, so what you set up
 //! here is what Praxi sees. On a server use the installer's `praxi` command
 //! (`sudo praxi cli login agy`): it runs this as the service user.
-use std::path::Path;
-use std::time::Duration;
-
 use cli_provider::{AuthState, Detector, PathEnv, identity};
 use serde_json::json;
+use std::path::Path;
 
 use crate::{Result, client};
 
@@ -33,19 +31,40 @@ pub fn run(
     json_out: bool,
     out: &mut dyn std::io::Write,
 ) -> Result<()> {
-    // The Node.js runtime Praxi may have installed under the data folder is part of the search path.
-    cli_provider::node_runtime::register_data_dir(data_dir);
-    // Start from the home folder: a shell left in somebody else's private folder (an SSH user's
-    // home, after `sudo -u`) has a working directory this user cannot read, and a program inside
-    // the working directory is never run.
+    let rt = crate::current_thread_runtime()?;
+    match action {
+        CliAction::Status => {
+            use_service_home_if_cwd_unreadable();
+            rt.block_on(status(data_dir, json_out, out))
+        }
+        CliAction::Install { engine } => {
+            use_service_home();
+            rt.block_on(install(engine, data_dir, out))
+        }
+        CliAction::Login { engine } => {
+            use_service_home();
+            rt.block_on(login(engine, data_dir, out))
+        }
+    }
+}
+
+/// Install and login spawn vendor CLIs; start in the home folder so a program in the working
+/// directory is never run by accident.
+fn use_service_home() {
     if let Some(home) = std::env::var_os("HOME").filter(|h| Path::new(h).is_dir()) {
         let _ = std::env::set_current_dir(home);
     }
-    let rt = crate::current_thread_runtime()?;
-    match action {
-        CliAction::Status => rt.block_on(status(data_dir, json_out, out)),
-        CliAction::Install { engine } => rt.block_on(install(engine, data_dir, out)),
-        CliAction::Login { engine } => rt.block_on(login(engine, data_dir, out)),
+}
+
+/// `bot cli status` keeps the caller's cwd (so NVM installs under home stay visible), but
+/// falls back to `$HOME` when the cwd was removed, is unreadable, or cannot be canonicalized
+/// (`sudo -u` from a locked-down dir).
+fn use_service_home_if_cwd_unreadable() {
+    if std::env::current_dir()
+        .and_then(|cwd| std::fs::canonicalize(cwd).map(|_| ()))
+        .is_err()
+    {
+        use_service_home();
     }
 }
 
@@ -86,17 +105,14 @@ fn sign_in_text(row: &cli_provider::DetectedCli) -> &'static str {
 }
 
 async fn status(data_dir: &Path, json_out: bool, out: &mut dyn std::io::Write) -> Result<()> {
-    let detector = Detector::new();
-    let env = detector.environment();
-    let who = identity::run_as(env);
+    let rows = crate::cli_detect::detect_coding_clis(data_dir).await?;
+    let env = PathEnv::from_ambient();
+    let who = identity::run_as(&env);
     let wrong = identity::wrong_user(data_dir);
     let command = identity::terminal_command(&who);
-    let rows = tokio::time::timeout(Duration::from_secs(30), detector.detect(true))
-        .await
-        .map_err(|_| "Checking the coding CLIs took too long. Try again.")?;
     let path_of = |id: &str| {
         cli_provider::engine_spec(id)
-            .and_then(|spec| cli_provider::search::find_engine(spec, env))
+            .and_then(|spec| cli_provider::search::find_engine(spec, &env))
             .map(|p| p.display().to_string())
     };
     if json_out {
@@ -210,6 +226,7 @@ async fn install(id: &str, data_dir: &Path, out: &mut dyn std::io::Write) -> Res
             ),
         ));
     }
+    crate::cli_detect::register_data_dir(data_dir);
     let mut detector = Detector::new();
     let needs_npm = spec.install().is_some_and(|i| i.program == "npm");
     if needs_npm && cli_provider::install::resolve_installer(detector.environment()).is_err() {

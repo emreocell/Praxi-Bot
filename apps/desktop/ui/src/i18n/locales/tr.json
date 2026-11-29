@@ -2378,6 +2378,9 @@
         "read": "Bu çalışma şunu okudu: {{list}}",
         "reviewFull": "Gönderilecek her şeyi oku"
       },
+      "image": {
+        "cost": "Ücretli görsel: {{host}} üzerinde {{model}} ile en fazla ${{cost}}"
+      },
       "input": {
         "label": "Tam veri (izin vermeden önce kontrol et)",
         "shortened": "Kısaltıldı: yalnızca ilk {{shown}} karakter gösteriliyor."
@@ -3134,6 +3137,11 @@
         "done": "Kod deposuna bakıldı",
         "failed": "Kod deposuna bakılamadı",
         "running": "Kod deposuna bakılıyor"
+      },
+      "image_generate": {
+        "done": "Görsel oluşturuldu",
+        "failed": "Görsel oluşturulamadı",
+        "running": "Görsel oluşturuluyor"
       },
       "knowledge_search": {
         "done": "Bilgi kaynaklarında arandı",

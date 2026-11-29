@@ -46,6 +46,7 @@ import {
   memoryOffer,
   scheduleDetails,
   mailSendDetails,
+  imageGenerateDetails,
   type MailSendApprovalDetails,
   type ControlGrantDetails,
   type EgressApprovalDetails,
@@ -663,6 +664,7 @@ export function ApprovalCard({
   const remaining = useCountdown(expiresAtMs);
   const schedule = scheduleDetails(tool.details);
   const mail = mailSendDetails(tool.details);
+  const image = imageGenerateDetails(tool.details);
   const egress = egressDetails(tool.details);
   const computer = computerDetails(tool.details);
   const control = controlGrantDetails(tool.details);
@@ -831,6 +833,15 @@ export function ApprovalCard({
             </div>
           ) : null}
           {mail ? <MailWarnings d={mail} /> : null}
+          {image ? (
+            <p className={styles.compactPreview} data-testid="approval-image-cost">
+              {t("chat.approval.image.cost", {
+                cost: image.costUsd.toFixed(3),
+                host: image.host,
+                model: image.model
+              })}
+            </p>
+          ) : null}
           {compactPreview ? (
             <p className={styles.compactPreview} data-testid="approval-compact-preview">
               {compactPreview.text}

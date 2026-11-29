@@ -21,7 +21,7 @@ use crate::brief::data_value;
 use crate::error::MissionError;
 use crate::model::{
     DEFAULT_TIMEOUT_MINUTES, ItemStatus, MAX_AFTER_SECS, MAX_TIMEOUT_MINUTES, MIN_AFTER_SECS,
-    Mission, MissionState, clip, mentions_captcha,
+    Mission, MissionState, clip, mentions_captcha, needs_owner_on_page,
 };
 use crate::recur;
 use crate::store::{ItemUpdate, MissionStore, NewItem};
@@ -103,7 +103,7 @@ pub fn tools(
         "status":{"type":"string","enum":["doing","done","blocked","failed","skipped","todo"]},
         "result":{"type":"string","description":"Evidence of what was achieved (done)."},
         "error":{"type":"string","description":"What went wrong (failed)."},
-        "reason":{"type":"string","description":"What the owner must do or answer (blocked): 2FA code, payment, a question. A CAPTCHA is not blocked: mark the item failed with the CAPTCHA as the error."}
+        "reason":{"type":"string","description":"What the owner must do or answer (blocked): 2FA code, payment, a question. A CAPTCHA is handed to the owner with browser_handover, not marked here. A phone/SMS check only the owner can pass: mark blocked with that reason (it fails after 8 hours unless the owner finishes it)."}
     },"required":["key","status"]});
     let note_schema = json!({"type":"object","properties":{
         "kind":{"type":"string","enum":["decision","learned","warning"]},
@@ -493,20 +493,22 @@ impl MissionTool {
 
     fn item(&self, m: &Mission, input: Value) -> Result<String, ToolError> {
         let i: ItemIn = serde_json::from_value(input).map_err(invalid)?;
-        let mut status = ItemStatus::parse(i.status.trim()).ok_or_else(|| {
+        let status = ItemStatus::parse(i.status.trim()).ok_or_else(|| {
             ToolError::InvalidInput(
                 "status must be todo, doing, done, blocked, failed or skipped".into(),
             )
         })?;
-        let (mut error, mut reason) = (i.error, i.reason);
-        // Policy: a CAPTCHA is not something the owner can answer from the list, and a mission
-        // has no live hand-over, so the item is given up with the reason, not parked.
-        let captcha =
-            status == ItemStatus::Blocked && reason.as_deref().is_some_and(mentions_captcha);
-        if captcha {
-            status = ItemStatus::Failed;
-            error = error.or(reason.take());
+        let (error, reason) = (i.error, i.reason);
+        // A CAPTCHA waits for the owner only on a page kept for them, with a hand-over that
+        // expires (browser_handover parks it): a ledger mark alone would leave the item blocked
+        // with nothing the owner can act on.
+        if status == ItemStatus::Blocked && reason.as_deref().is_some_and(mentions_captcha) {
+            return Err(ToolError::InvalidInput(
+                "a CAPTCHA is handed to the owner with browser_handover while its page is open (it parks this item for them); do not try to solve it. If the page is gone, mark the item failed with the CAPTCHA as the error".into(),
+            ));
         }
+        let live_page =
+            status == ItemStatus::Blocked && reason.as_deref().is_some_and(needs_owner_on_page);
         let it = self
             .store
             .update_item(
@@ -517,7 +519,7 @@ impl MissionTool {
                     result: i.result,
                     error,
                     blocked_reason: reason,
-                    live_only: None,
+                    live_only: live_page.then_some(true),
                 },
                 false,
                 self.clock.now_ms(),
@@ -532,9 +534,9 @@ impl MissionTool {
             p.blocked,
             p.open()
         );
-        if captcha {
+        if live_page {
             s.push_str(
-                " A CAPTCHA cannot be solved here, so the item is given up with that reason (the report lists it). Do not retry the site: take the next item now.",
+                " Only the owner can do this step, on the site itself (no page is kept for it, and nobody can release it but the owner); if it is not done within 8 hours the item fails. Do not retry it and do not wait: take the next item now.",
             );
         } else if it.status == ItemStatus::Blocked {
             s.push_str(" It is parked for the owner. Do not wait: take the next item now.");
@@ -834,7 +836,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_captcha_is_given_up_with_its_reason_not_parked_for_the_owner() {
+    async fn a_captcha_blocked_reason_is_sent_to_browser_handover_and_a_phone_check_parks_live() {
         let f = fixture();
         call(
             &f,
@@ -844,23 +846,41 @@ mod tests {
         )
         .await
         .unwrap();
-        let r = call(
+        // No page kept and no expiry: a CAPTCHA mark alone is refused and changes nothing.
+        let err = call(
             &f,
             "mission_item",
             "run-1",
             json!({"key":"a.com","status":"blocked","reason":"hCaptcha on the sign-up form"}),
         )
         .await
-        .unwrap();
-        assert!(r.contains("CAPTCHA") && r.contains("given up"), "{r}");
+        .unwrap_err();
+        assert!(err.to_string().contains("browser_handover"), "{err}");
         let items = f.store.items(&f.mission, None).unwrap();
-        assert_eq!(items[0].status, ItemStatus::Failed);
-        assert_eq!(
-            items[0].last_error.as_deref(),
-            Some("hCaptcha on the sign-up form")
-        );
-        assert_eq!(items[0].blocked_reason, None);
-        assert_eq!(f.store.progress(&f.mission).unwrap().blocked, 0);
+        assert_eq!(items[0].status, ItemStatus::Todo);
+        assert!(!items[0].live_only);
+        let r = call(
+            &f,
+            "mission_item",
+            "run-1",
+            json!({"key":"b.com","status":"blocked","reason":"phone verification by SMS"}),
+        )
+        .await
+        .unwrap();
+        assert!(r.contains("8 hours") && r.contains("next item"), "{r}");
+        let items = f.store.items(&f.mission, None).unwrap();
+        assert_eq!(items[1].status, ItemStatus::Blocked);
+        assert!(items[1].live_only);
+        // Only the owner releases it.
+        let err = call(
+            &f,
+            "mission_item",
+            "run-1",
+            json!({"key":"b.com","status":"doing"}),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("only the owner"), "{err}");
     }
 
     #[tokio::test]
