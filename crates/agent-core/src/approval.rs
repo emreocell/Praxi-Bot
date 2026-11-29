@@ -5023,8 +5023,13 @@ impl LoopGate {
         } else {
             Shared::money_category(&req.tool, req.effect, req.category, &req.input)
         };
-        let (decision, auto_reason) =
-            sh.decide_with_reason(&ctx, &req.tool, req.effect, category, &req.input, target);
+        // A report can also be invoked from a script or replay. Admit the
+        // wrapper here and let its concrete fs_write call be the authority.
+        let (decision, auto_reason) = if req.tool == builtin_tools::WEB_RESEARCH_REPORT {
+            (Decision::Allow, None)
+        } else {
+            sh.decide_with_reason(&ctx, &req.tool, req.effect, category, &req.input, target)
+        };
         let result = match decision {
             Decision::Allow => {
                 sh.refuse_unshowable_egress(&ctx, &req.tool, &req.input, None, false)
