@@ -117,6 +117,7 @@ impl BrowserProfiles {
                 "manual sign-in needs a desktop display on the computer running this bot".into(),
             );
         }
+        let _pass = refuse_if_held(bot).await?;
         let driver = self.driver(bot)?;
         let mut guard = driver.session.lock().await;
         let mut manual = driver.manual.lock().await;
@@ -176,6 +177,7 @@ impl BrowserProfiles {
         if domain.is_some_and(|d| !profile::valid_domain(d)) {
             return Err("choose a site from the saved sites list".into());
         }
+        let _pass = refuse_if_held(bot).await?;
         let driver = self.driver(bot)?;
         let mut guard = driver.session.lock().await;
         if driver.manual.lock().await.is_some() {
@@ -225,6 +227,16 @@ impl BrowserProfiles {
     }
 }
 
+/// Signing in or forgetting sites closes the bot's browser: refused while a page of it is held
+/// for the owner's CAPTCHA (the hand-over could never be answered and the item would wait for
+/// its deadline). The pass is kept for the whole route, so a hold waits for it to end.
+async fn refuse_if_held(bot: &str) -> Result<crate::handover::GatePass, String> {
+    crate::handover::handover_hub()
+        .enter_browser(bot)
+        .await
+        .ok_or_else(|| "this bot's browser is held for a CAPTCHA you were asked to finish; finish or cancel that hand-over first".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -265,5 +277,53 @@ mod tests {
         assert!(!profiles.may_be_signed_in("bot-a"));
         assert!(dir.path().join("browsers/bot-b/Default/Cookies").exists());
         assert!(profiles.driver("../escape").is_err());
+    }
+
+    #[tokio::test]
+    async fn a_hold_waits_for_a_profile_route_already_running_and_refuses_the_next_one() {
+        use crate::handover::{HandoverHub, HandoverKind, TEST_HUB};
+        let hub: &'static HandoverHub = Box::leak(Box::default());
+        TEST_HUB
+            .scope(hub, async {
+                let dir = tempfile::tempdir().unwrap();
+                let profiles = Arc::new(BrowserProfiles::default());
+                let _tools = managed_tools_with_profiles(
+                    BrowserSettings::isolated(dir.path()),
+                    dir.path(),
+                    None,
+                    None,
+                    None,
+                    None,
+                    Some(profiles.clone()),
+                );
+                let moment = std::time::Duration::from_millis(100);
+                let driver = profiles.driver("bot-r").unwrap();
+                // The route passed the gate and waits for the browser (another call has it).
+                let busy = driver.session.lock().await;
+                let mut forgetting = Box::pin(profiles.forget("bot-r", None));
+                assert!(tokio::time::timeout(moment, &mut forgetting).await.is_err());
+                hub.arm(
+                    "run-r",
+                    Arc::new(crate::browser::fake::FakeBrowser::default()),
+                    HandoverKind::Captcha,
+                    "https://shop.example:443",
+                    "x",
+                );
+                let mut parking = Box::pin(hub.park("run-r", "call-r", "bot-r"));
+                assert!(
+                    tokio::time::timeout(moment, &mut parking).await.is_err(),
+                    "the hold waits for the route to end"
+                );
+                assert!(!hub.browser_locked("bot-r"));
+                drop(busy);
+                forgetting.await.unwrap();
+                assert!(parking.await.unwrap().commit());
+                // A route starting while the page is held is refused before it closes anything.
+                let err = profiles.forget("bot-r", None).await.unwrap_err();
+                assert!(err.contains("held for a CAPTCHA"), "{err}");
+                assert!(hub.release_parked("call-r"));
+                profiles.forget("bot-r", None).await.unwrap();
+            })
+            .await;
     }
 }

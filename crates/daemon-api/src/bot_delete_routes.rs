@@ -204,6 +204,7 @@ const RUN_ACTIVE: &str = "the bot has a run in progress: stop it first, then del
 const MISSION_RUNNING: &str =
     "the bot leads a mission that is running: stop the mission first, then delete the bot";
 const MISSION_WAITING: &str = "the bot leads a mission that is waiting for a timer, a mail or a webhook and would wake on its own: cancel it first, then delete the bot";
+const HANDOVER_OPEN: &str = "a CAPTCHA of the bot's mission is waiting for you on its page: finish or cancel that hand-over (or cancel the mission) first, then delete the bot";
 const ALREADY_DELETING: &str = "this bot is already being deleted";
 /// The mail settings of `bot serve` in the data directory.
 const EMAIL_FILE: &str = "email.toml";
@@ -305,6 +306,33 @@ fn preview_of(s: &AppState, bot: &Bot) -> Result<BotDeletePreview, ApiError> {
         waiting_missions: missions.waiting,
         workspace_folder,
     })
+}
+
+/// Settle the hand-overs nothing waits on any more (a mission that was just cancelled, an item
+/// the owner settled by hand) and let go of the browsers whose hand-over the ledger settled, as
+/// the supervisor's next pass would: a delete right after a cancel need not wait for it.
+fn settle_handovers(s: &AppState) {
+    if let Ok(missions) = s.mission_store()
+        && let Err(e) = missions.settle_orphan_live_handovers(storage::now_ms())
+    {
+        support_logs::tracing::warn!(target: "praxi_support", reason = "component_warning", "daemon-api: warning: bot delete could not settle hand-overs: {e}");
+    }
+    let _still_held = s.agent().sweep_parked_handovers();
+}
+
+/// Refuse while a page of the bot is held for the owner or its hand-over is still open: its
+/// ledger row must stay until the lock is let go (a deleted row could never be found settled,
+/// so the bot's browser, and for a visible window the whole screen, would stay locked).
+fn refuse_while_a_page_is_held(s: &AppState, bot: BotId) -> Result<(), ApiError> {
+    let open = s
+        .mission_store()
+        .ok()
+        .and_then(|store| store.bot_mission_counts(&bot.to_string()).ok())
+        .is_some_and(|c| c.handovers > 0);
+    if open || builtin_tools::handover_hub().browser_locked(&bot.to_string()) {
+        return Err(ApiError::conflict(HANDOVER_OPEN));
+    }
+    Ok(())
 }
 
 /// Refuse while the bot is doing something: stop it first.
@@ -450,6 +478,12 @@ struct Committed {
 /// missions are committed only after the main database committed. Blocking.
 fn check_and_commit(s: &AppState, bot: &Bot, delete_inbox: bool) -> Result<Committed, ApiError> {
     let delete_rows = |_missions: u64| -> Result<BotCascade, CommitError> {
+        // Asked while the mission store is held: a sweep that would let go of a lock of the bot
+        // waits for this, so either it already let go, or the delete is refused here and the
+        // lock's row stays for it. No new lock can start (the bot is retired, no run is alive).
+        if builtin_tools::handover_hub().browser_locked(&bot.id.to_string()) {
+            return Err(ApiError::conflict(HANDOVER_OPEN).into());
+        }
         s.storage()
             .delete_bot_cascade(bot.user_id, bot.id, "user", delete_inbox, |chats| {
                 fault(bot.id, Fault::LiveRun)?;
@@ -475,13 +509,15 @@ fn check_and_commit(s: &AppState, bot: &Bot, delete_inbox: bool) -> Result<Commi
         }),
     };
     match outcome {
-        Ok(IdleDelete::Busy(c)) => Err(ApiError::conflict(
-            if c.running == 0 && c.leased == 0 && c.waiting > 0 {
-                MISSION_WAITING
-            } else {
-                MISSION_RUNNING
-            },
-        )),
+        Ok(IdleDelete::Busy(c)) => Err(ApiError::conflict(if c.running > 0 || c.leased > 0 {
+            MISSION_RUNNING
+        } else if c.waiting > 0 {
+            MISSION_WAITING
+        } else if c.handovers > 0 {
+            HANDOVER_OPEN
+        } else {
+            MISSION_RUNNING
+        })),
         Ok(IdleDelete::Done { outcome, missions }) => Ok(Committed {
             cascade: outcome,
             missions: missions.ok(),
@@ -504,6 +540,8 @@ async fn erase_bot(
     let _claim = CleanupClaim::take(s, bot.id)?;
     // A clear answer for what is already known; step 2 decides again, atomically.
     refuse_while_busy(&preview_of(s, bot)?)?;
+    settle_handovers(s);
+    refuse_while_a_page_is_held(s, bot.id)?;
     if s.agent()
         .bot_has_live_run(bot.id, &s.storage().bot_chat_ids(bot.id)?)
     {

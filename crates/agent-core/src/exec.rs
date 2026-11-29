@@ -2101,21 +2101,28 @@ impl TurnExecutor {
                             &resolved.input,
                             details,
                             target.clone(),
+                            payment_page,
                         )
                         .await
                     {
-                        Ok(permit) => Slot::Run {
-                            tool,
-                            name: resolved.name.clone(),
-                            input,
-                            call: call_uuid,
-                            meta,
-                            permit: Some(permit),
-                            auto_reason: None,
-                            grant: None,
-                            payment,
-                            class,
-                            target,
+                        Ok(permit) => match permit.payment(payment) {
+                            Ok(payment) => Slot::Run {
+                                tool,
+                                name: resolved.name.clone(),
+                                input,
+                                call: call_uuid,
+                                meta,
+                                permit: Some(permit),
+                                auto_reason: None,
+                                grant: None,
+                                payment,
+                                class,
+                                target,
+                            },
+                            Err(reason) => Slot::Done {
+                                text: user_denied(Some(reason)),
+                                is_error: true,
+                            },
                         },
                         Err(reason) => Slot::Done {
                             text: user_denied(reason),
@@ -2297,6 +2304,12 @@ impl TurnExecutor {
                     let reported =
                         if tool_name.starts_with("browser_") || tool_name.starts_with("desktop_") {
                             builtin_tools::browser::take_sideband(&run.id.to_string())
+                        } else if tool_name == builtin_tools::IMAGE_GENERATE {
+                            let preview = builtin_tools::take_preview(&run.id.to_string());
+                            builtin_tools::browser::Sideband {
+                                screenshot: preview.preview,
+                                ..Default::default()
+                            }
                         } else {
                             builtin_tools::browser::Sideband::default()
                         };

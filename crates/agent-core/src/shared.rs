@@ -672,6 +672,9 @@ pub(crate) enum Verdict {
     Approved {
         scope: ApprovalScope,
         by: UserId,
+        /// Given on the phone approval page, away from the app: a payment runs with the
+        /// narrower `PaymentApproval::Remote`.
+        remote: bool,
     },
     Denied {
         by: UserId,
@@ -697,7 +700,47 @@ pub struct HandoverInfo {
     pub run_id: RunId,
     /// CAPTCHA or one-time code.
     pub kind: protocol::event::HandoverKind,
+    /// The bot that asked (missions release through the ledger).
+    pub bot_id: String,
+    /// When a mission asked: no run waits, the answer releases this item instead.
+    pub mission: Option<MissionTarget>,
+    /// Claims after this instant are refused even if the timer has not run yet.
+    pub deadline: tokio::time::Instant,
+    /// A mission's claimed hand-over: the fencing token of the ledger lease this answer holds
+    /// (`None` for a waiting run's request, or a hand-over only looked at).
+    pub lease: Option<i64>,
 }
+
+impl HandoverInfo {
+    /// The key the [`builtin_tools::HandoverHub`] knows this request by: a mission's parked
+    /// CAPTCHA by its call id (no run waits on it), a waiting run's request by the run id.
+    #[must_use]
+    pub fn hub_key(&self, call_id: ToolCallId) -> String {
+        if self.mission.is_some() {
+            call_id.0.to_string()
+        } else {
+            self.run_id.to_string()
+        }
+    }
+}
+
+/// What the daemon hears when a mission parks a step for the owner on the live page.
+#[derive(Debug, Clone)]
+pub struct MissionHandoverNotice {
+    /// Mission id.
+    pub mission_id: String,
+    /// Item key parked as blocked.
+    pub item: String,
+    /// Bot id text.
+    pub bot_id: String,
+    /// Tool call the hand-over card answers.
+    pub call_id: ToolCallId,
+    /// Origin the browser reported, redacted.
+    pub site: String,
+}
+
+/// Daemon hook when a mission parks a CAPTCHA or phone step for the owner on the live page.
+pub type MissionHandoverNotifyHook = Arc<dyn Fn(MissionHandoverNotice) + Send + Sync>;
 
 /// What a parked `secret_request` asks for: names and flags only, never a value.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -752,6 +795,13 @@ pub(crate) struct Pending {
     /// A tool-wide standing grant ("always for this bot") is refused for this card: an MCP
     /// tool in a run that has read something private.
     pub always_refused: bool,
+    /// The card asks to move money: a chat channel must never approve it
+    /// (`POST /v1/approvals` refuses one that says it comes from a channel), and only such a
+    /// card gets a phone approval link.
+    pub money: bool,
+    /// A money card bound to its checkout (`checkout.bound`): the only card the phone approval
+    /// page may approve ([`AgentLoop::approve_from_phone`](crate::AgentLoop::approve_from_phone)).
+    pub phone: bool,
     /// The run that parked this card, so Stop can close every card of a run.
     pub run_id: RunId,
     /// The persisted approval row of this park.
@@ -1191,6 +1241,8 @@ pub(crate) struct Shared {
     /// The mission ledger, set by the daemon. Mission sessions park a CAPTCHA / 2FA
     /// item in it instead of waiting for the owner, and ask the owner once.
     pub mission_store: RwLock<Option<Arc<missions::MissionStore>>>,
+    /// When a mission parks a CAPTCHA or phone step for the owner on the live page.
+    pub mission_handover_notify: Mutex<Option<MissionHandoverNotifyHook>>,
     /// When a child run of a mission session finishes, wakes any matching wait.
     pub mission_child_wake: RwLock<Option<Arc<dyn missions::ChildWakeSink>>>,
     /// Paired servers a bot may use as ITS computer while it runs here.
@@ -1209,6 +1261,9 @@ pub(crate) struct Shared {
     pub events: broadcast::Sender<StreamItem>,
     pub runs: Mutex<HashMap<RunId, Arc<RunCtx>>>,
     pub pending: Mutex<HashMap<ToolCallId, Pending>>,
+    /// Checkout screenshots of parked money asks, for the phone approval page (bytes, MIME
+    /// type). Dropped when the ask closes.
+    pub checkout_shots: Mutex<HashMap<ToolCallId, (Vec<u8>, &'static str)>>,
     /// `secret_request` calls waiting for the owner's form (see `approval.rs`).
     pub secret_requests: Mutex<HashMap<ToolCallId, SecretRequestInfo>>,
     /// `browser_handover` calls waiting for the owner (see `approval.rs`).

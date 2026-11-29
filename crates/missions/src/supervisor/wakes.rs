@@ -35,6 +35,9 @@ pub struct WakePass {
     pub probes: u32,
     /// Missions moved back to `running`.
     pub released: u32,
+    /// Parked live hand-overs that ran out or that nothing waits on any more, and missions with
+    /// a live step that ran out.
+    pub handovers_expired: u32,
 }
 
 /// What a mailbox look decided about a wait.
@@ -64,6 +67,29 @@ impl Supervisor {
         }
     }
 
+    /// Steps left for the owner on the site: a CAPTCHA nobody finished on the page in time fails
+    /// its item; one whose item the owner settled by hand, or whose mission ended, is settled
+    /// (nothing waits on it any more); a code or a phone check that ran out fails its item. Then
+    /// the browsers whose hand-over the ledger settled are let go (never before). Returns how
+    /// many were settled; their missions go into `touched`.
+    fn settle_live_steps(&self, now: i64, touched: &mut BTreeSet<String>) -> Result<u32> {
+        let mut n = 0;
+        for h in self.store.expire_live_handovers(now)? {
+            n += 1;
+            touched.insert(h.mission_id);
+        }
+        for h in self.store.settle_orphan_live_handovers(now)? {
+            n += 1;
+            touched.insert(h.mission_id);
+        }
+        for id in self.store.expire_live_items(now)? {
+            n += 1;
+            touched.insert(id);
+        }
+        let _ = self.sweep_handovers();
+        Ok(n)
+    }
+
     /// One pass: fire what is due, time out what ran out, look into mailboxes, enforce the
     /// deadline of waiting missions and release the ones that have something to do.
     ///
@@ -76,6 +102,9 @@ impl Supervisor {
 
         // An item that waits for nothing would wait for ever.
         self.store.requeue_orphan_waiting(now)?;
+        // Settle and sweep first, prune after: a lock whose row was just settled is let go
+        // before the row could ever be deleted.
+        pass.handovers_expired = self.settle_live_steps(now, &mut touched)?;
         self.prune_old(now);
 
         for w in self.store.due_timers(now)? {
@@ -175,7 +204,7 @@ impl Supervisor {
         for id in &touched {
             self.changed(id);
         }
-        if pass.released > 0 {
+        if pass.released > 0 || pass.handovers_expired > 0 {
             self.wake();
         }
         Ok(pass)
@@ -191,6 +220,14 @@ impl Supervisor {
         self.last_prune_ms.store(now, Ordering::Relaxed);
         if let Err(e) = self.store.prune_wakes(now, WAKE_RETENTION_MS) {
             tracing::warn!("missions: pruning old waits failed: {e}");
+        }
+        // Swept right before: the ids still locked are the daemon's, their rows stay.
+        let held = self.sweep_handovers();
+        if let Err(e) = self
+            .store
+            .prune_live_handovers(now, WAKE_RETENTION_MS, &held)
+        {
+            tracing::warn!("missions: pruning old hand-overs failed: {e}");
         }
     }
 

@@ -25,12 +25,12 @@ bot [GLOBAL OPTIONS] <COMMAND>
 `keychain`, `--secrets-backend` için `keyring` değerinin takma adı olarak kabul edilir.
 
 Çalışan bir daemon ile konuşan komutlar (`status`, `chat`, `bots`, `answer`,
-`approve`, `grants`, `schedules`, `workflow`, `email`, `mcp add`, `token`,
+`approvals`, `approve`, `grants`, `schedules`, `workflow`, `email`, `mcp add`, `token`,
 `channels telegram pair` ve `join` dışındaki her `host` komutu) API token'ını,
 ayarlıysa `BOT_API_TOKEN` değişkeninden, değilse `<data dir>/api-token` dosyasından okur.
 `bot serve` ile aynı veri klasörünü kullan.
 `--remote`, eşleşmiş bir daemon'a `status`, `proxy`, `chat`, `bots`,
-`answer`, `approve`, `grants`, `schedules`, `workflow`, `email`,
+`answer`, `approvals`, `approve`, `grants`, `schedules`, `workflow`, `email`,
 `channels telegram pair` ve `host invite`, `status`, `devices`, `revoke`,
 `standby` ile `activate` komutları için ulaşır.
 `bot --remote <ENDPOINT> proxy` tüneli açar, loopback `url` ve `token` değerlerini yazdırır ve
@@ -63,9 +63,9 @@ izin hazır ayarı). `--provider` verilirse betikle çalışır.
 
 | Seçenek | Anlamı |
 | --- | --- |
-| `--provider <ID>` | Sağlayıcı kimliği. Etkileşimsiz kipe geçer |
+| `--provider <ID>` | Sağlayıcı kimliği (`openai`, `cli:codex`, …). Etkileşimsiz kipe geçer |
 | `--base-url <URL>` | `--provider` değerini özel bir OpenAI uyumlu sağlayıcı yapar (`--provider` gerekir) |
-| `--key-env <VAR>` | API anahtarını tutan ortam değişkeni (`--provider` gerekir) |
+| `--key-env <VAR>` | API anahtarını tutan ortam değişkeni (yalnızca API sağlayıcıları; `cli:<engine>` için kullanılmaz) |
 | `--model <MODEL>` | Varsayılan model (verilmezse listedeki ilk model, `--provider` gerekir) |
 | `-y`, `--yes` | Hiçbir zaman sormaz (`--provider` ile zorunludur) |
 | `--lang <en\|tr>` | Botla birlikte kaydedilen iletilerin dili (varsayılan `en`) |
@@ -200,7 +200,8 @@ komut satırı argümanıyla değil `BOT_API_TOKEN` ile ver ve işin biter bitme
 
 ### `bot chat <BOT_ID> <MESSAGE>`
 
-Bir ileti gönderir ve yanıtı akıtarak gösterir.
+Bir ileti gönderir ve yanıtı akıtarak gösterir. `<BOT_ID>` bir bot UUID'si ya da
+`bot bots list` içindeki tam addır (adlar büyük/küçük harfe duyarlıdır).
 
 | Seçenek | Anlamı |
 | --- | --- |
@@ -230,6 +231,24 @@ ya da çok büyük dosyalar 6 çıkış koduyla başarısız olur.
 | --- | --- |
 | `bot bots list` | Botları listeler |
 | `bot bots add <FILE>` | Bir profil TOML dosyasından bot oluşturur |
+| `bot bots engine <BOT> --mode native\|governed [--level LEVEL] [--workspace DIR] [--yes]` | Botun dosya ve kabuk işlemlerini kimin çalıştıracağını seçer (yalnızca sahip) |
+
+`bot bots engine`, masaüstündeki motor ayarlarının terminaldeki karşılığıdır. `--mode governed`
+(her botun varsayılanı) dosya ve kabuğu Praxi'nin kendi araçlarıyla çalıştırır ve her işlemde
+sorar. `--mode native` bunları botun kodlama CLI'sine (`cli:<engine>` modeli) bırakır: CLI
+dosyaları kendisi değiştirir, komutları kendisi çalıştırır; çalışma klasörü `--workspace` ile
+verilir (verilmezse Praxi bot için bir klasör açar), onay düzeyi `--level` ile seçilir (`ask`,
+`accept_edits`, `auto` veya `full`). Praxi bu işlemleri görmez ve denetlemez. Komut önce bu riski
+yazar ve bir şeyi değiştirmeden önce `--yes` ister. Codex her zaman native modu ister: hâlâ
+governed olan bir Codex botunun turu `engine_needs_native` ile biter ve mesajda bu komut yazar.
+
+Yalnızca sahibin yapabildiği işlemler (bu komut, izin ön ayarı, araç listesi veya CLI modeli olan
+bir bot oluşturmak, bot silmek, onaylar) bu veri klasörünün sahip anahtarını ister. `bot`, okuma
+hakkı varsa anahtarı kendisi gönderir: daemon bu veri klasörünün doğrulanmış `bot serve` (veya
+servis) süreci olmalı, senin hesabınla çalışmalı ve `owner-key` dosyası yalnızca senin
+okuyabildiğin sıradan bir dosya olmalı. Masaüstü uygulamasının başlattığı daemon sahip anahtarını
+yalnızca bellekte tutar; bu işlemler için uygulamayı kullan. Başka bir makinedeki daemon için
+komutu o makinede çalıştır. Anahtar asla yazdırılmaz veya günlüğe yazılmaz.
 
 ### `bot profile`
 
@@ -260,6 +279,11 @@ klasörün içindeki bağlantılar izlenmez ve çok büyük dosyalar okunmaz.
 | --- | --- |
 | `bot import detect [--from APP] [--folder DIR]` | Diğer uygulamaların kurulumlarını arar ve önizlemeyi gösterir. Hiçbir şey yazmaz, daemon gerektirmez |
 | `bot import run [--from APP] [--folder DIR] [--yes] [--move-secrets] [--bot BOT_ID]` | Önizlemeyi gösterir. `--yes` ile daemon üzerinden içe aktarır. `APP`: `claude`, `cursor`, `vscode`, `codex`, `openclaw`, `hermes` ya da `folder` |
+
+### `bot approvals`
+
+Bekleyen araç onaylarını listeler (çağrı kimliği, bot adı, araç, kısa özet).
+`--json` aynı alanları JSON dizisi olarak yazar.
 
 ### `bot approve <TOOL_CALL_ID>`
 

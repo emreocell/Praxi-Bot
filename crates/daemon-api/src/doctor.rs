@@ -827,6 +827,14 @@ fn cli_state(provider_id: &str, detected: Option<&[cli_provider::DetectedCli]>) 
                 d.detail.as_deref().unwrap_or("not runnable")
             ))
         }
+        Some(d)
+            if d.auth == AuthState::SignedIn
+                && d.detail.as_deref() == Some(cli_provider::detect::CODEX_UNCONFINABLE_DETAIL) =>
+        {
+            CliState::Ready(format!(
+                "{provider_id}: CLI ready, runs with its own tools only (set a bot's engine with `bot bots engine <bot> --mode native --yes`)"
+            ))
+        }
         Some(d) if d.auth == AuthState::SignedIn => {
             CliState::Ready(format!("{provider_id}: CLI ready"))
         }
@@ -863,9 +871,14 @@ fn cli_login_phrase() -> String {
 /// A native-tools engine is not `runnable` by design (only the confined engine is), so that alone
 /// is no fault. A probe that failed (`shim_refused`, `timeout`, `output_too_large`, ...) is one:
 /// only a probe without a detail leaves such an engine unflagged.
+///
+/// Codex is the same: it cannot be confined, so detection marks it
+/// `codex_unconfinable` (Praxi does not run it governed), yet it runs fine with its own tools.
 fn runs_with_its_own_driver(engine: &str, d: &cli_provider::DetectedCli) -> bool {
-    d.detail.is_none()
-        && cli_provider::engine_spec(engine).is_some_and(|spec| spec.driver().is_some())
+    matches!(
+        d.detail.as_deref(),
+        None | Some(cli_provider::detect::CODEX_UNCONFINABLE_DETAIL)
+    ) && cli_provider::engine_spec(engine).is_some_and(|spec| spec.driver().is_some())
 }
 
 /// Terminal command that signs in to a coding CLI (`bot cli login` / `sudo praxi cli login`).
@@ -2194,6 +2207,21 @@ impl KnownIds {
     }
 }
 
+/// `mask` applied to `text`, and again to its folded form (invisible characters
+/// dropped, NFKC) when that holds something more to mask, so `pass<ZWSP>word = x`
+/// and full-width letters are the words they spell. A text with nothing hidden in
+/// it keeps its own characters (an ellipsis stays an ellipsis).
+fn mask_also_folded(text: &str, mask: impl Fn(&str) -> String) -> String {
+    let masked = mask(text);
+    for folded in secret_store::fold_for_detection(&masked) {
+        let again = mask(&folded);
+        if again != folded {
+            return again;
+        }
+    }
+    masked
+}
+
 /// How text is scrubbed before it leaves the machine (see [`redact_report`]).
 #[derive(Default)]
 pub struct Scrub<'a> {
@@ -2226,13 +2254,13 @@ impl Scrub<'_> {
             s = replace_ci(&s, &home.replace('/', "\\"), "~");
         }
         s = mask_urls_keeping(&s, &self.known);
-        s = mask_secret_assignments(&s);
+        s = mask_also_folded(&s, mask_secret_assignments);
         s = mask_emails(&s);
         for (name, label) in &self.identities {
             s = replace_ci_word(&s, name, label);
         }
         s = mask_short_keys(&s);
-        let s = mask_long_tokens_keeping(&s, &self.known);
+        let s = mask_also_folded(&s, |t| mask_long_tokens_keeping(t, &self.known));
         match self.secrets {
             Some(r) => r(&s),
             None => s,
@@ -2261,7 +2289,9 @@ pub fn redact_report_text(markdown: &str, scrub: &Scrub<'_>) -> String {
         Some(r) => r(markdown),
         None => markdown.to_owned(),
     };
-    let s = mask_long_tokens_keeping(&mask_emails(&s), &scrub.known);
+    let s = mask_also_folded(&mask_emails(&s), |t| {
+        mask_long_tokens_keeping(t, &scrub.known)
+    });
     match scrub.secrets {
         Some(r) => r(&s),
         None => s,

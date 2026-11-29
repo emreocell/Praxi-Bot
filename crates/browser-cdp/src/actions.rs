@@ -746,6 +746,19 @@ impl Page {
         }
     }
 
+    /// Call the page function `function` (a JavaScript function declaration) with `this` bound
+    /// to the element behind `r`, in the page's own world, in a single task of the page: no
+    /// timer, network response or input of the page runs while it does. Values in `args` are
+    /// passed by value; the result comes back by value. Refused while a typed secret is visible,
+    /// like any script.
+    pub async fn call_on_ref(&self, r: &str, function: &str, args: &[Value]) -> Result<Value> {
+        self.refuse_secret_capture()?;
+        let e = self.locate(r).await?;
+        let res = self.call_on(&e, function, args).await;
+        self.shared.dom_gen.fetch_add(1, Ordering::SeqCst);
+        res
+    }
+
     async fn call_on(&self, e: &RefEntry, function: &str, args: &[Value]) -> Result<Value> {
         let obj = self
             .cmd_on(

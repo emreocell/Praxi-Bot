@@ -297,6 +297,21 @@ impl AppState {
             .set_mission_child_wake(Arc::new(SupChildWake(Arc::clone(&supervisor))));
         supervisor.set_mail_probe(Arc::new(OwnInboxProbe::new(self.0.agent.mail_handle())));
         let weak = self.downgrade();
+        let notice = weak.clone();
+        self.0.agent.set_mission_handover_notify(Arc::new(move |n| {
+            if let Some(state) = notice.upgrade() {
+                state.notify_mission_handover(n);
+            }
+        }));
+        // Browsers locked for a mission's CAPTCHA are let go once the ledger settled the
+        // hand-over (it ran out, a restart lost it, or the owner settled its item by hand).
+        let sweep = weak.clone();
+        supervisor.set_handover_sweep_hook(Arc::new(move || {
+            sweep.upgrade().map_or_else(
+                || builtin_tools::handover_hub().held_pages(),
+                |state| state.agent().sweep_parked_handovers(),
+            )
+        }));
         supervisor.set_change_hook(Arc::new(move |id| {
             if let Some(state) = weak.upgrade() {
                 state.notify_mission_changed(id);

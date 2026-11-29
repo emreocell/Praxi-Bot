@@ -43,6 +43,7 @@ struct FakeServerState {
     attached_targets: Mutex<Vec<(String, String)>>,
     start_screencast_error: Mutex<Option<(i64, String)>>,
     fail_next_method: Mutex<HashMap<String, (i64, String)>>,
+    payment_error_frame: Mutex<Option<String>>,
     hold_next_method: Mutex<Option<HoldGate>>,
     capture_screenshot_calls: AtomicUsize,
     layout_metrics: Mutex<Value>,
@@ -262,6 +263,46 @@ impl Drop for FakeCdpServer {
     }
 }
 
+fn payment_frame_reply(
+    state: &FakeServerState,
+    id: u64,
+    method: &str,
+    params: &Value,
+) -> Option<Value> {
+    let error_frame = state.payment_error_frame.lock().unwrap().clone();
+    if method == "Page.createIsolatedWorld" {
+        return Some(
+            if error_frame.is_some()
+                && error_frame.as_deref() == params.get("frameId").and_then(Value::as_str)
+            {
+                json!({"id": id, "error": {"code": -32000, "message": "injected frame error"}})
+            } else {
+                json!({"id": id, "result": {"executionContextId": 1}})
+            },
+        );
+    }
+    if method == "Page.getFrameTree" {
+        let children = if error_frame.is_some() {
+            json!([{ "frame": { "id": "frame-2", "url": "https://example.test/child" } }])
+        } else {
+            json!([])
+        };
+        return Some(
+            json!({"id": id, "result": {"frameTree": {"frame": {"id": "frame-1", "url": "https://example.test/"}, "childFrames": children}}}),
+        );
+    }
+    None
+}
+
+fn evaluation_reply(params: &Value) -> Value {
+    let expression = params.get("expression").and_then(Value::as_str);
+    if expression == Some("document.readyState") {
+        json!({ "result": { "type": "string", "value": "complete" } })
+    } else {
+        json!({ "result": { "type": "boolean", "value": !expression.is_some_and(|e| e.contains("const providerFrame")) } })
+    }
+}
+
 fn build_reply(state: &FakeServerState, id: u64, method: &str, params: &Value) -> Value {
     if let Some((code, msg)) = state
         .fail_next_method
@@ -273,6 +314,10 @@ fn build_reply(state: &FakeServerState, id: u64, method: &str, params: &Value) -
             "id": id,
             "error": { "code": code, "message": msg }
         });
+    }
+
+    if let Some(reply) = payment_frame_reply(state, id, method, params) {
+        return reply;
     }
 
     if method == "Page.startScreencast"
@@ -343,22 +388,11 @@ fn build_reply(state: &FakeServerState, id: u64, method: &str, params: &Value) -
             "data": base64::engine::general_purpose::STANDARD.encode(minimal_jpeg(640, 400, 0))
         }),
         "Page.getLayoutMetrics" => state.layout_metrics.lock().expect("layout lock").clone(),
-        "Page.getFrameTree" => json!({
-            "frameTree": {
-                "frame": { "id": "frame-1", "url": "https://example.test/" }
-            }
-        }),
         "Accessibility.getFullAXTree" => json!({ "nodes": [] }),
         "DOM.getDocument" => json!({
             "root": { "nodeId": 1, "backendNodeId": 1, "children": [] }
         }),
-        "Runtime.evaluate" => {
-            if params.get("expression").and_then(Value::as_str) == Some("document.readyState") {
-                json!({ "result": { "type": "string", "value": "complete" } })
-            } else {
-                json!({ "result": { "type": "boolean", "value": true } })
-            }
-        }
+        "Runtime.evaluate" => evaluation_reply(params),
         "Browser.getVersion" => json!({ "product": "FakeChrome/157.0" }),
         _ => json!({}),
     };
@@ -2312,4 +2346,15 @@ async fn static_tab_publishes_first_frame_from_a_viewport_screenshot() {
         server.state.capture_screenshot_calls.load(Ordering::SeqCst),
         1
     );
+}
+
+#[tokio::test]
+async fn payment_surface_inspection_errors_on_top_and_child_frames_are_not_negatives() {
+    for frame in ["frame-1", "frame-2"] {
+        let server = FakeCdpServer::start().await;
+        let browser = Browser::connect(&server.ws_url()).await.unwrap();
+        let page = browser.new_page("about:blank").await.unwrap();
+        *server.state.payment_error_frame.lock().unwrap() = Some(frame.into());
+        assert!(page.has_payment_form().await.is_err(), "{frame}");
+    }
 }

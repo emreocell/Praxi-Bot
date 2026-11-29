@@ -43,6 +43,9 @@ fn target(frame: &str) -> FieldTarget {
 
 #[async_trait]
 impl BrowserDriver for Page {
+    async fn has_payment_form(&self) -> bool {
+        false // This fake has no payment controls.
+    }
     async fn field_target(&self, r: &str) -> Result<FieldTarget, String> {
         self.targets
             .lock()

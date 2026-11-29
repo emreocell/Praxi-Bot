@@ -76,13 +76,10 @@ pub(crate) async fn run(
 }
 
 async fn list(c: &Client, bot: Option<&str>, json: bool, out: &mut dyn Write) -> Result<()> {
-    let bot = bot
-        .map(|id| {
-            uuid::Uuid::parse_str(id)
-                .map(|id| id.to_string())
-                .map_err(|_| fail(exit::REJECTED, "bot id must be a UUID"))
-        })
-        .transpose()?;
+    let bot = match bot {
+        None => None,
+        Some(wanted) => Some(crate::bot_ref::resolve_bot(c, wanted).await?),
+    };
     let mut chats = c.request(Method::GET, "/v1/chats", None).await?;
     if let Some(bot) = &bot
         && let Some(items) = chats.as_array_mut()
@@ -154,8 +151,6 @@ async fn import(
     json: bool,
     out: &mut dyn Write,
 ) -> Result<()> {
-    let bot =
-        uuid::Uuid::parse_str(bot).map_err(|_| fail(exit::REJECTED, "bot id must be a UUID"))?;
     let data = read_import_file(file)?;
     let doc: serde_json::Value = serde_json::from_slice(&data).map_err(|_| {
         fail(
@@ -163,6 +158,7 @@ async fn import(
             format!("{} is not a valid JSON chat export", file.display()),
         )
     })?;
+    let bot = crate::bot_ref::resolve_bot(c, bot).await?;
     let report = c
         .request(
             Method::POST,
@@ -339,6 +335,19 @@ mod tests {
 
     use super::*;
 
+    async fn mock_bots(server: &MockServer, bot: uuid::Uuid) {
+        Mock::given(method("GET"))
+            .and(path("/v1/bots"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!([{
+                    "id": bot.to_string(),
+                    "name": "B",
+                }])),
+            )
+            .mount(server)
+            .await;
+    }
+
     fn chat(id: u128, bot: u128, title: &str) -> serde_json::Value {
         serde_json::json!({
             "id": uuid::Uuid::from_u128(id).to_string(),
@@ -354,6 +363,7 @@ mod tests {
     #[tokio::test]
     async fn list_filters_by_bot_and_prints_json() {
         let server = MockServer::start().await;
+        mock_bots(&server, uuid::Uuid::from_u128(10)).await;
         Mock::given(method("GET"))
             .and(path("/v1/chats"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
@@ -385,6 +395,45 @@ mod tests {
             .unwrap();
         let listed: serde_json::Value = serde_json::from_slice(&out).unwrap();
         assert_eq!(listed.as_array().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn list_filters_by_bot_name() {
+        let bot_id = uuid::Uuid::from_u128(10);
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/bots"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!([{
+                    "id": bot_id.to_string(),
+                    "name": "Atlas",
+                }])),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v1/chats"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+                chat(1, 10, "mine"),
+                chat(2, 20, "other"),
+            ])))
+            .mount(&server)
+            .await;
+        let client = Client::new(&server.uri(), "tok".into());
+        let mut out = Vec::new();
+        run(
+            &client,
+            &ChatsCmd::List {
+                bot: Some("Atlas".into()),
+            },
+            false,
+            &mut out,
+        )
+        .await
+        .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("mine"), "{text}");
+        assert!(!text.contains("other"), "{text}");
     }
 
     #[tokio::test]
@@ -512,6 +561,7 @@ mod tests {
 
         let server = MockServer::start().await;
         let bot = uuid::Uuid::from_u128(4);
+        mock_bots(&server, bot).await;
         let chat_id = uuid::Uuid::from_u128(5);
         let doc = serde_json::json!({
             "format_version": 1,

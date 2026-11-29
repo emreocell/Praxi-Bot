@@ -26,12 +26,12 @@ Running `bot` with no command prints a hint to run `bot setup`.
 `keychain` is accepted as an alias of `keyring` for `--secrets-backend`.
 
 Commands that talk to a running daemon (`status`, `chat`, `bots`, `answer`,
-`approve`, `grants`, `schedules`, `workflow`, `email`, `mcp add`, `token`,
+`approvals`, `approve`, `grants`, `schedules`, `workflow`, `email`, `mcp add`, `token`,
 `channels telegram pair`, and every `host` command except `join`) read the
 API token from `BOT_API_TOKEN` when that variable is set, otherwise from
 `<data dir>/api-token`. Use the same data directory as `bot serve`.
 `--remote` reaches a paired daemon for `status`, `proxy`, `chat`, `bots`,
-`answer`, `approve`, `grants`, `schedules`, `workflow`, `email`,
+`answer`, `approvals`, `approve`, `grants`, `schedules`, `workflow`, `email`,
 `channels telegram pair`, and `host invite`, `status`, `devices`, `revoke`,
 `standby` and `activate`.
 `bot --remote <ENDPOINT> proxy` opens the tunnel, prints its loopback `url` and `token` and keeps it
@@ -64,9 +64,9 @@ permission preset), or scripted when `--provider` is given.
 
 | Option | Meaning |
 | --- | --- |
-| `--provider <ID>` | Provider id; switches to non-interactive mode |
+| `--provider <ID>` | Provider id (`openai`, `cli:codex`, …); switches to non-interactive mode |
 | `--base-url <URL>` | Makes `--provider` a custom OpenAI-compatible provider (requires `--provider`) |
-| `--key-env <VAR>` | Environment variable holding the API key (requires `--provider`) |
+| `--key-env <VAR>` | Environment variable holding the API key (API providers only; not used for `cli:<engine>`) |
 | `--model <MODEL>` | Default model (first listed when omitted; requires `--provider`) |
 | `-y`, `--yes` | Never prompt (required with `--provider`) |
 | `--lang <en\|tr>` | Language of messages saved with the bot (default `en`) |
@@ -204,7 +204,8 @@ command-line argument, and press `Ctrl-C` as soon as you finish. Used by the
 
 ### `bot chat <BOT_ID> <MESSAGE>`
 
-Send a message and stream the answer.
+Send a message and stream the answer. `<BOT_ID>` is a bot UUID or its exact name
+from `bot bots list` (names are case-sensitive).
 
 | Option | Meaning |
 | --- | --- |
@@ -218,9 +219,9 @@ and JSON files as the desktop app.
 
 | Subcommand | Meaning |
 | --- | --- |
-| `bot chats list [--bot <BOT_ID>]` | List chats; `--json` prints the API array |
+| `bot chats list [--bot <BOT_ID>]` | List chats (`<BOT_ID>` = UUID or exact name); `--json` prints the API array |
 | `bot chats export <CHAT_ID>` | Write one chat to stdout. Options: `--format md\|json` (default `md`; global `--json` forces JSON), `-o, --output <FILE>` writes a private file (mode `0600` on Unix; an existing path or a symlink is refused) and `--force` replaces an existing regular file |
-| `bot chats import <FILE> --bot <BOT_ID>` | Create a new chat from a version-1 JSON export. Imported messages are untrusted history; tool steps and approvals are never executed |
+| `bot chats import <FILE> --bot <BOT_ID>` | Create a new chat from a version-1 JSON export (`<BOT_ID>` = UUID or exact name). Imported messages are untrusted history; tool steps and approvals are never executed |
 
 Imported messages keep their `user` or `assistant` role but are marked with the
 `imported` source and stored as untrusted content, so later egress and tool
@@ -235,6 +236,25 @@ with exit code 6.
 | --- | --- |
 | `bot bots list` | List bots |
 | `bot bots add <FILE>` | Create a bot from a profile TOML file |
+| `bot bots engine <BOT> --mode native\|governed [--level LEVEL] [--workspace DIR] [--yes]` | Choose who runs the bot's file and shell actions (owner only) |
+
+`bot bots engine` is the terminal version of the desktop's engine settings. `--mode governed`
+(the default for every bot) lets Praxi run files and shell with its own tools and ask per
+action. `--mode native` hands them to the bot's coding CLI (a `cli:<engine>` model): the CLI
+changes files and runs commands itself in the workspace folder (`--workspace`, otherwise a
+folder Praxi makes for the bot), at the approval level you pick with `--level` (`ask`,
+`accept_edits`, `auto` or `full`), and Praxi does not see or control those actions. The command
+prints that risk first and needs `--yes` before it changes anything. Codex always needs native
+mode: a turn on a Codex bot that is still governed fails with `engine_needs_native`, whose message
+names this command.
+
+The owner-only actions (this one, creating a bot with a permission preset, tool list or CLI
+model, deleting a bot, approvals) need this data directory's owner key. `bot` sends it for you
+when it may read it: the daemon is the verified `bot serve` (or service) of this data directory,
+run by your account, and the `owner-key` file is a regular file of yours that nobody else can
+read. A daemon started by the desktop app keeps its owner key in memory only, so use the app for
+those actions; against a daemon on another machine, run the command there. The key is never
+printed or logged.
 
 ### `bot profile`
 
@@ -265,6 +285,11 @@ inside it are not followed and very large files are not read.
 | --- | --- |
 | `bot import detect [--from APP] [--folder DIR]` | Look for other apps' setups and show the preview; writes nothing, needs no daemon |
 | `bot import run [--from APP] [--folder DIR] [--yes] [--move-secrets] [--bot BOT_ID]` | Show the preview; with `--yes` import it through the daemon. `APP` is `claude`, `cursor`, `vscode`, `codex`, `openclaw`, `hermes` or `folder` |
+
+### `bot approvals`
+
+List pending tool approvals (call id, bot name, tool, short summary). `--json`
+prints the same fields as a JSON array.
 
 ### `bot approve <TOOL_CALL_ID>`
 

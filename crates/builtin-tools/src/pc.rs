@@ -326,6 +326,13 @@ impl ToolWrapper for Renamed {
     async fn payment_page(&self, ctx: &ToolContext, input: &Value) -> Option<u64> {
         self.inner.payment_page(ctx, input).await
     }
+    async fn checkout_facts(
+        &self,
+        ctx: &ToolContext,
+        input: &Value,
+    ) -> Option<tool_registry::CheckoutFacts> {
+        self.inner.checkout_facts(ctx, input).await
+    }
     async fn approval_details(
         &self,
         ctx: &ToolContext,
@@ -767,6 +774,16 @@ impl ToolWrapper for Dispatch {
             Err(_) => None,
         }
     }
+    async fn checkout_facts(
+        &self,
+        ctx: &ToolContext,
+        input: &Value,
+    ) -> Option<tool_registry::CheckoutFacts> {
+        match self.family.tool(ctx, &self.spec.name) {
+            Ok(t) => t.checkout_facts(ctx, input).await,
+            Err(_) => None,
+        }
+    }
     async fn approval_details(
         &self,
         ctx: &ToolContext,
@@ -920,6 +937,53 @@ mod tests {
         }
     }
 
+    /// Review fix (#1057 round 5): a page in a paired computer's browser is never held for the
+    /// owner. The live view cannot show that tab, and that computer's desktop tools and its
+    /// other bots do not go through this app's locks; so the hold is refused before anything
+    /// is locked, and the driver never claims it showed the page.
+    #[tokio::test]
+    async fn a_remote_page_is_refused_for_a_live_handover_and_locks_nothing() {
+        use crate::handover::{HandoverHub, HandoverKind, ParkRefused};
+        let caller = PcCaller {
+            id: "bot-a".into(),
+            name: "Ayla".into(),
+        };
+        let link: Arc<dyn PcLink> = Arc::new(Serving(Vec::new()));
+        for driver in [
+            RemoteBrowserDriver::new(Arc::clone(&link), caller.clone()),
+            RemoteBrowserDriver::for_server(Arc::clone(&link), caller.clone()),
+        ] {
+            let driver: Arc<dyn BrowserDriver> = Arc::new(driver);
+            assert!(!driver.live_handover());
+            assert!(
+                driver.show_to_owner().await.is_err(),
+                "never a silent success"
+            );
+            let hub = HandoverHub::default();
+            hub.arm(
+                "run-remote",
+                Arc::clone(&driver),
+                HandoverKind::Captcha,
+                "https://shop.example:443",
+                "checkbox \"I'm not a robot\"",
+            );
+            assert_eq!(
+                hub.park("run-remote", "call-remote", "bot-a").await.err(),
+                Some(ParkRefused::Remote)
+            );
+            assert!(!hub.browser_locked("bot-a"));
+            assert!(!hub.page_held_on_desktop());
+            assert_eq!(hub.held_pages().len(), 0);
+            assert!(hub.enter_browser("bot-a").await.is_some());
+            assert!(hub.enter_desktop().await.is_some());
+            // The request is dropped with the refusal: nothing is left to hold later.
+            assert_eq!(
+                hub.park("run-remote", "call-remote", "bot-a").await.err(),
+                Some(ParkRefused::NotArmed)
+            );
+        }
+    }
+
     #[tokio::test]
     async fn a_remote_browser_reports_the_tab_the_computer_names() {
         let caller = PcCaller {
@@ -1030,11 +1094,12 @@ mod tests {
                 .await
                 .is_some()
         );
+        // An unreadable remote page may contain payment controls, even on a shop URL.
         assert!(
             click(&shop)
                 .payment_page(&ctx_of("bot-a"), &json!({"ref": "e1"}))
                 .await
-                .is_none()
+                .is_some()
         );
     }
 
