@@ -1618,6 +1618,12 @@
       "settings": "Its settings, skills, app access, saved permissions and knowledge index",
       "title": "Will be deleted"
     },
+    "handover": {
+      "body": "{{name}} has a CAPTCHA or phone check waiting on its mission page. Open the live view to finish or cancel the hand-over—or cancel the mission—then try deleting again.",
+      "checkAgain": "Check again",
+      "openLive": "Open live view",
+      "title": "Finish the open hand-over first"
+    },
     "hint": "Removes the bot and everything only it owns, chats and runs included. You see what goes before anything is deleted.",
     "inbox": {
       "hint": "Off by default. This deletes the inbox at AgentMail and all the mail in it for good.",

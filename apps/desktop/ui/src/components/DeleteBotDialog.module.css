@@ -60,3 +60,9 @@
 .inboxLabel {
   font-weight: var(--font-weight-medium);
 }
+
+.handoverActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}

@@ -1618,6 +1618,12 @@
       "settings": "Ayarları, becerileri, uygulama erişimi, kayıtlı izinleri ve bilgi dizini",
       "title": "Silinecekler"
     },
+    "handover": {
+      "body": "{{name}} görev sayfasında seni bekleyen bir CAPTCHA veya telefon doğrulaması var. Canlı görünümü açıp el değişimini bitir ya da iptal et—ya da görevi iptal et—sonra silmeyi yeniden dene.",
+      "checkAgain": "Yeniden kontrol et",
+      "openLive": "Canlı görünümü aç",
+      "title": "Önce açık el değişimini bitir"
+    },
     "hint": "Botu ve yalnızca ona ait her şeyi siler; sohbetler ve çalışmalar da buna dahil. Hiçbir şey silinmeden önce nelerin gideceğini görürsün.",
     "inbox": {
       "hint": "Varsayılan olarak kapalı. Gelen kutusunu AgentMail'de, içindeki tüm postalarla birlikte kalıcı olarak siler.",
