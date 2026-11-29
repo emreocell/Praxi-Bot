@@ -2327,7 +2327,29 @@ async fn global_policy_is_editable_and_persisted() {
     )
     .await;
     assert_eq!(r.json()["preset"], "full");
-    assert_eq!(r.json()["categories"]["money"], "allow");
+    // A payment asks at every level: the view says what is enforced, not the stored `allow`.
+    assert_eq!(r.json()["categories"]["money"], "ask");
+    assert_eq!(r.json()["categories"]["shell"], "allow");
+    // Saving that view back keeps the Full preset.
+    let r = call(
+        &t,
+        Method::PUT,
+        "/v1/policy",
+        Some(json!({"categories": {"money": "ask"}})),
+    )
+    .await;
+    assert_eq!(r.json()["preset"], "full");
+    assert_eq!(
+        call(
+            &t,
+            Method::PUT,
+            "/v1/policy",
+            Some(json!({"preset": "full", "categories": {"money": "allow"}}))
+        )
+        .await
+        .json()["categories"]["money"],
+        "ask"
+    );
 
     for bad in [
         json!({"preset": "yolo"}),

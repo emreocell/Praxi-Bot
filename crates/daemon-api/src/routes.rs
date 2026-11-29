@@ -1842,16 +1842,41 @@ pub(crate) fn coarse_policy_level(s: &AppState) -> String {
         .unwrap_or_else(|| "custom".to_owned())
 }
 
+/// A policy's rules as the resolver applies them: a payment always asks (no preset, rule or
+/// initiator override waives the money floor), so a stored `allow` for money reads as `ask`.
+fn floored(p: &Policy) -> std::collections::BTreeMap<PermissionCategory, Rule> {
+    let floor = |level: &Level| match level {
+        Level::Allow | Level::AllowWithLimits(_) => Level::Ask,
+        other => other.clone(),
+    };
+    p.categories
+        .iter()
+        .map(|(c, r)| {
+            let rule = if *c == PermissionCategory::Money {
+                Rule {
+                    level: floor(&r.level),
+                    by_initiator: r.by_initiator.iter().map(|(i, l)| (*i, floor(l))).collect(),
+                }
+            } else {
+                r.clone()
+            };
+            (*c, rule)
+        })
+        .collect()
+}
+
+/// The policy as it is enforced: the `full` preset shows money as `ask`, because the daemon asks
+/// before every payment at every level.
 fn policy_dto(p: &Policy) -> PolicyDto {
+    let shown = floored(p);
     let preset = ["read-only", "approve-destructive", "read-and-draft", "full"]
         .into_iter()
-        .find(|n| named_preset(n).is_some_and(|q| q.categories == p.categories))
+        .find(|n| named_preset(n).is_some_and(|q| floored(&q) == shown))
         .map(str::to_owned);
     PolicyDto {
         preset,
         load_error: None,
-        categories: p
-            .categories
+        categories: shown
             .iter()
             .map(|(c, r)| (category_name(*c), level_name(&r.level).to_owned()))
             .collect(),
