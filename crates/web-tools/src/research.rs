@@ -719,7 +719,9 @@ pub fn pack_dir(data_dir: &Path) -> PathBuf {
 }
 
 /// An id is `r-` and lowercase hex: nothing that could name another file.
-fn valid_id(id: &str) -> bool {
+/// Whether an identifier is a well-formed research pack ID.
+#[must_use]
+pub fn valid_id(id: &str) -> bool {
     id.strip_prefix("r-").is_some_and(|h| {
         (8..=32).contains(&h.len())
             && h.bytes()
@@ -1155,7 +1157,7 @@ pub fn report_path(date: &str, title: &str, id: &str) -> String {
     format!(
         "research/{date}-{}-{}.md",
         slug(title),
-        &tail[..tail.len().min(6)]
+        tail.chars().take(6).collect::<String>()
     )
 }
 

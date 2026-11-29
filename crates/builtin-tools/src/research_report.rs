@@ -183,6 +183,9 @@ impl ReportTool {
     fn input_only_write(&self, input: &Value) -> Option<PlannedWrite> {
         let writer = self.registry.get(FS_WRITE)?;
         let i: In = serde_json::from_value(input.clone()).ok()?;
+        if !research::valid_id(i.research_id.trim()) {
+            return None;
+        }
         let rel = research::report_path(&research::today(), &i.title, i.research_id.trim());
         Some((writer, json!({"path": rel, "content": i.text})))
     }
@@ -574,6 +577,20 @@ mod tests {
             seen_log.lock().clone().is_empty(),
             "{:?}",
             seen_log.lock().clone()
+        );
+    }
+
+    #[tokio::test]
+    async fn malformed_unicode_id_is_rejected_by_approval_hooks() {
+        let (r, _) = probe_rig();
+        let input = json!({"research_id": "r-aaaaaé", "title": "T", "text": TEXT});
+        assert!(!r.tool.always_ask_for(&input));
+        assert!(!r.tool.full_access_asks_for(&input));
+        assert!(
+            r.tool
+                .approval_details(&ctx("bot-a", false), &input)
+                .await
+                .is_err()
         );
     }
 

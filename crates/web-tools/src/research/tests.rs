@@ -718,6 +718,7 @@ fn names_dates_and_paths_are_plain() {
         "isi-pompalari-kombiye-karsi"
     );
     assert_eq!(slug("???"), "report");
+    assert!(report_path("2026-11-27", "title", "r-aaaaaé").ends_with("-aaaaaé.md"));
     assert!(slug(&"a".repeat(200)).len() <= 48);
     assert_eq!(
         report_path("2026-11-27", "Heat pumps vs boilers", "r-0123456789abcdef"),
