@@ -262,6 +262,19 @@ impl SecretStore for KeyringStore {
     fn list_names(&self) -> Result<Vec<String>, SecretError> {
         self.repair_index()
     }
+
+    /// One transaction for the index repair and every read, so a concurrent
+    /// `set`/`delete` from another process is never half-seen.
+    fn all_values(&self) -> Result<Vec<SecretValue>, SecretError> {
+        let _transaction = self.lock()?;
+        let mut values = Vec::new();
+        for name in self.repair_index_locked()? {
+            if let Some(value) = self.raw_get(&name)? {
+                values.push(SecretValue::new(value));
+            }
+        }
+        Ok(values)
+    }
 }
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
@@ -404,6 +417,26 @@ mod tests {
             transaction: Arc::new(Mutex::new(())),
             ..store.clone()
         }
+    }
+
+    #[test]
+    fn snapshot_reads_every_listed_value_once_and_skips_deleted_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = mock_store(dir.path());
+        store.set("a", "alpha").unwrap();
+        store.set("b", "bravo").unwrap();
+        store.set("gone", "charlie").unwrap();
+        store.delete("gone").unwrap();
+        // A same-length rotation is visible: nothing is cached by size or time.
+        store.set("a", "omega").unwrap();
+        let mut values: Vec<_> = store
+            .all_values()
+            .unwrap()
+            .iter()
+            .map(|v| v.expose().to_owned())
+            .collect();
+        values.sort();
+        assert_eq!(values, ["bravo", "omega"]);
     }
 
     #[test]

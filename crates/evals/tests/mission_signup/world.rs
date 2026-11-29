@@ -327,6 +327,32 @@ impl World {
         }
     }
 
+    /// The call id of the CAPTCHA a mission session parked for the owner, once it is parked.
+    pub async fn wait_for_parked_captcha(&self) -> String {
+        let t0 = Instant::now();
+        loop {
+            let audit = self.storage.list_audit(self.user).unwrap_or_default();
+            if let Some(call) = audit
+                .iter()
+                .find(|a| a.action == "handover.parked")
+                .and_then(|a| a.detail["call_id"].as_str())
+            {
+                return call.to_owned();
+            }
+            assert!(
+                self.model.failure().is_none(),
+                "the scripted model could not read a result: {:?}",
+                self.model.failure()
+            );
+            assert!(
+                t0.elapsed() < Duration::from_secs(20),
+                "no CAPTCHA was parked for the owner\n{}",
+                self.diagnose()
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
     /// The mission (`GET /v1/missions/{id}`: mission, items, digest) once it is `done`, `failed`,
     /// `blocked` or `cancelled`.
     pub async fn wait_mission_end(&self, id: &str) -> Value {

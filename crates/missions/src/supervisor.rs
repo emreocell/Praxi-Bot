@@ -183,6 +183,13 @@ pub enum Step {
 /// Callback told that a mission changed (state, ledger, digest).
 pub type ChangeHook = Arc<dyn Fn(&str) + Send + Sync>;
 
+/// Callback run after the supervisor settled parked live hand-overs (and on every wake pass):
+/// whoever locks a bot's browser for one lets go of every lock whose hand-over is no longer
+/// open in the ledger ([`MissionStore::open_live_handovers`]). Locks go only after the ledger
+/// committed, and a lock nobody released (a lost answer) is let go here. Returns the call ids
+/// still locked afterwards: their rows are never pruned (see [`MissionStore::prune_live_handovers`]).
+pub type HandoverSweepHook = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
+
 /// The supervisor.
 pub struct Supervisor {
     store: Arc<MissionStore>,
@@ -198,6 +205,7 @@ pub struct Supervisor {
     on_change: Mutex<Option<ChangeHook>>,
     /// Looks into the bot's own mailbox for the wake loop (none: mail waits only time out).
     mail: Mutex<Option<Arc<dyn MailProbe>>>,
+    on_handover_sweep: Mutex<Option<HandoverSweepHook>>,
     /// When the wake loop last pruned old waits and wakes (`i64::MIN`: never).
     last_prune_ms: AtomicI64,
 }
@@ -229,6 +237,7 @@ impl Supervisor {
             wake: Notify::new(),
             on_change: Mutex::new(None),
             mail: Mutex::new(None),
+            on_handover_sweep: Mutex::new(None),
             last_prune_ms: AtomicI64::new(i64::MIN),
         }
     }
@@ -241,6 +250,17 @@ impl Supervisor {
     /// Be told when a mission changes.
     pub fn set_change_hook(&self, hook: ChangeHook) {
         *self.on_change.lock() = Some(hook);
+    }
+
+    /// Be told after parked live hand-overs were settled (see [`HandoverSweepHook`]).
+    pub fn set_handover_sweep_hook(&self, hook: HandoverSweepHook) {
+        *self.on_handover_sweep.lock() = Some(hook);
+    }
+
+    /// Run the sweep; the call ids still locked afterwards (none without a hook).
+    fn sweep_handovers(&self) -> Vec<String> {
+        let hook = self.on_handover_sweep.lock().clone();
+        hook.map(|hook| hook()).unwrap_or_default()
     }
 
     /// The store.
@@ -367,6 +387,17 @@ impl Supervisor {
                 }
                 Err(e) => tracing::warn!("missions: recovery failed: {e}"),
             }
+            // No browser page outlives a restart: each hand-over parked on one fails its item
+            // (never requeued as if the owner had answered).
+            match this.store.recover_live_handovers(this.clock.now_ms()) {
+                Ok(settled) => {
+                    for h in &settled {
+                        this.changed(&h.mission_id);
+                    }
+                }
+                Err(e) => tracing::warn!("missions: settling parked hand-overs failed: {e}"),
+            }
+            let _ = this.sweep_handovers();
             // Timers, timeouts and mailboxes of waiting items, on their own task: a slow mailbox
             // never delays the start of a session.
             let wakes = {

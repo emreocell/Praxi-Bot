@@ -512,6 +512,8 @@ impl std::fmt::Display for HandoverError {
 #[derive(Clone)]
 struct Armed {
     driver: Arc<dyn BrowserDriver>,
+    /// The subagent lane whose tab showed the prompt (`None`: the shared tab).
+    lane: Option<String>,
     kind: HandoverKind,
     origin: String,
     fingerprint: u64,
@@ -519,6 +521,111 @@ struct Armed {
     /// Fingerprint of the page at the owner's last "Done" that found the check still
     /// there: pressing Done again on the very same page is the owner's own confirmation.
     unconfirmed: Arc<Mutex<Option<u64>>>,
+}
+
+/// A mission's CAPTCHA parked for the owner under its tool call id: no run waits on it, so
+/// it outlives the run that asked ([`HandoverHub::forget`] leaves it alone). While it exists the
+/// bot's whole browser is locked: no browser call of that bot runs, only the owner's live view
+/// and the daemon's check of the page reach it.
+struct Parked {
+    armed: Armed,
+    bot_id: String,
+    /// The mission ledger recorded the hand-over. Before that the entry is only a reservation
+    /// (already locking and counted); [`HandoverHub::sweep_parked`] lets go of committed ones only.
+    committed: bool,
+}
+
+/// Pages held for the owner across all bots at once: each keeps a browser open (and locked)
+/// and out of the idle reaper's and the peer reclaim's reach.
+pub const MAX_HELD_PAGES: usize = 4;
+
+/// Why [`HandoverHub::park`] kept nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ParkRefused {
+    /// The run has no armed CAPTCHA (the tool did not check a page).
+    NotArmed,
+    /// This bot already keeps a page for the owner (its browser is locked for it).
+    BotBusy,
+    /// [`MAX_HELD_PAGES`] pages are held already.
+    Full,
+    /// The page could not be shown to the owner (the browser is gone).
+    PageGone,
+    /// A browser call of the bot (or a desktop call, for a page on the screen) did not end
+    /// within [`HOLD_WAIT`], so the page could not be taken over without cutting into it.
+    Busy,
+    /// The page is in a browser this app cannot show in its live view and lock for every
+    /// caller (a browser on another computer, see [`BrowserDriver::live_handover`]).
+    Remote,
+}
+
+/// How long [`HandoverHub::park`] waits for the browser (and desktop) calls already running to
+/// end before it gives up holding the page.
+pub const HOLD_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// An exclusion gate: browser (or desktop) calls share it, a hold for the owner takes it alone.
+type Gate = Arc<tokio::sync::RwLock<()>>;
+
+/// One browser call of a bot admitted by [`HandoverHub::enter_browser`] (or one desktop call by
+/// [`HandoverHub::enter_desktop`]). While it lives no page can be held for the owner on that
+/// browser (or screen): [`HandoverHub::park`] waits for it to end. Keep it for the whole call.
+/// A clone shares the same admission: the pass ends when its last clone is dropped, so the
+/// backend work a call dispatched keeps it after the call itself was cancelled
+/// ([`crate::control::with_pass`]).
+#[derive(Clone)]
+pub struct GatePass {
+    _shared: Arc<tokio::sync::OwnedRwLockReadGuard<()>>,
+}
+
+/// A page [`HandoverHub::park`] holds for the owner, not yet recorded by the mission ledger.
+/// The browser is locked and the page counts against [`MAX_HELD_PAGES`] while it lives; dropped
+/// before [`Self::commit`] (an error, a refused ledger row, or the future cancelled while the
+/// page is being shown) it lets go of both again.
+#[must_use = "dropping the hold before `commit` lets go of the browser again"]
+pub struct HeldPage<'a> {
+    hub: &'a HandoverHub,
+    call_id: String,
+    token: Arc<AtomicBool>,
+    handed_over: bool,
+}
+
+impl HeldPage<'_> {
+    /// The mission ledger recorded the hand-over: from now on the ledger owns the lock (the
+    /// sweep lets go of it once the ledger settled the hand-over). Returns whether the page is
+    /// still held (`false`: an owner answer already settled and released it).
+    #[must_use]
+    pub fn commit(mut self) -> bool {
+        self.handed_over = true;
+        self.hub
+            .parked()
+            .get_mut(&self.call_id)
+            .filter(|p| Arc::ptr_eq(&p.armed.cancelled, &self.token))
+            .map(|p| p.committed = true)
+            .is_some()
+    }
+}
+
+impl Drop for HeldPage<'_> {
+    fn drop(&mut self) {
+        if self.handed_over {
+            return;
+        }
+        let mut parked = self.hub.parked();
+        if parked
+            .get(&self.call_id)
+            .is_some_and(|p| !p.committed && Arc::ptr_eq(&p.armed.cancelled, &self.token))
+        {
+            parked.remove(&self.call_id);
+        }
+        self.token.store(true, Ordering::SeqCst);
+    }
+}
+
+impl std::fmt::Debug for HeldPage<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HeldPage")
+            .field("call_id", &self.call_id)
+            .finish_non_exhaustive()
+    }
 }
 
 /// How a CAPTCHA handover was settled.
@@ -565,6 +672,8 @@ fn fingerprint(snapshot: &str) -> u64 {
 #[derive(Default)]
 pub struct HandoverHub {
     armed: Mutex<HashMap<String, Armed>>,
+    /// Mission CAPTCHAs parked for the owner, keyed by tool call id.
+    parked: Mutex<HashMap<String, Parked>>,
     /// Own action budgets per ROOT run.
     seen: Mutex<HashMap<String, CaptchaBudget>>,
     /// Subagent run -> root run of its family.
@@ -572,13 +681,34 @@ pub struct HandoverHub {
     /// The browser each run last used (to look at its page when a desktop tool is called).
     browsers: Mutex<HashMap<String, Weak<dyn BrowserDriver>>>,
     captures: Mutex<Vec<(Weak<dyn BrowserDriver>, String)>>,
+    /// Per bot: its browser calls and profile routes share the gate, a hold takes it alone.
+    gates: Mutex<HashMap<String, Gate>>,
+    /// The screen of this computer: desktop calls share it, a hold of an on-screen page takes it.
+    desktop_gate: Gate,
 }
 
 /// The process-wide hub the browser tool arms and the daemon's owner route answers.
 #[must_use]
 pub fn handover_hub() -> &'static HandoverHub {
     static HUB: OnceLock<HandoverHub> = OnceLock::new();
-    HUB.get_or_init(HandoverHub::default)
+    test_hub().unwrap_or_else(|| HUB.get_or_init(HandoverHub::default))
+}
+
+#[cfg(test)]
+tokio::task_local! {
+    /// A test's own hub: the tools that test calls see it instead of the process-wide one, so
+    /// a page it holds for the owner never locks the screen for the tests running beside it.
+    pub(crate) static TEST_HUB: &'static HandoverHub;
+}
+
+#[cfg(test)]
+fn test_hub() -> Option<&'static HandoverHub> {
+    TEST_HUB.try_with(|hub| *hub).ok()
+}
+
+#[cfg(not(test))]
+fn test_hub() -> Option<&'static HandoverHub> {
+    None
 }
 
 /// Strip separators and check a typed code (`123 456`, `123-456`).
@@ -629,8 +759,12 @@ impl HandoverHub {
         f(seen.entry(root).or_default())
     }
 
-    /// Clear the budget of one site after the owner's "Done".
+    /// Clear the budget of one site after the owner's "Done" (a parked mission CAPTCHA has
+    /// no run budget: its run is long over).
     fn clear_captcha(&self, run_id: &str, origin: &str) {
+        if self.parked().contains_key(run_id) {
+            return;
+        }
         let key = site_key(Some(origin));
         self.with_budget(run_id, |b| {
             b.attempts.remove(&key);
@@ -709,6 +843,186 @@ impl HandoverHub {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(run_id.to_owned(), Arc::downgrade(driver));
+    }
+
+    fn gate(&self, bot_id: &str) -> Gate {
+        Arc::clone(
+            self.gates
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .entry(bot_id.to_owned())
+                .or_default(),
+        )
+    }
+
+    /// Admit one browser call (a tool or a profile route) of `bot_id`: `None` while its browser
+    /// is locked for the owner. The check and the call happen under the same gate, so a hold
+    /// cannot start in between, and a hold waits for every pass to be dropped.
+    pub async fn enter_browser(&self, bot_id: &str) -> Option<GatePass> {
+        let pass = self.gate(bot_id).read_owned().await;
+        (!self.browser_locked(bot_id)).then(|| GatePass {
+            _shared: Arc::new(pass),
+        })
+    }
+
+    /// Admit one desktop call: `None` while a page held for the owner is a window on this
+    /// computer's screen (whichever bot it belongs to). Like [`Self::enter_browser`].
+    pub async fn enter_desktop(&self) -> Option<GatePass> {
+        let pass = Arc::clone(&self.desktop_gate).read_owned().await;
+        (!self.page_held_on_desktop()).then(|| GatePass {
+            _shared: Arc::new(pass),
+        })
+    }
+
+    fn parked(&self) -> std::sync::MutexGuard<'_, HashMap<String, Parked>> {
+        self.parked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Park the CAPTCHA `run_id` armed under `call_id` for the owner. From this call on the
+    /// bot's whole browser is locked ([`Self::browser_locked`]): the page stays where it is, is
+    /// made the bot's main tab and shown in the live view ([`BrowserDriver::show_to_owner`]),
+    /// and nothing of the bot can touch it until [`Self::release_parked`]. At most one page per
+    /// bot and [`MAX_HELD_PAGES`] in all; every entry counts until it is released, whatever its
+    /// deadline.
+    ///
+    /// The lock is taken under the bot's gate (and the screen's, for a page on the desktop)
+    /// after every browser (desktop) call already admitted has ended, so no call that checked
+    /// before still runs on the page. The returned [`HeldPage`] is a reservation: commit it once
+    /// the ledger recorded the hand-over; dropped before (also by cancelling this future while
+    /// the page is being shown) it lets go of the lock and the slot.
+    ///
+    /// # Errors
+    /// See [`ParkRefused`]; nothing is kept then and the run's armed request is dropped.
+    pub async fn park(
+        &self,
+        run_id: &str,
+        call_id: &str,
+        bot_id: &str,
+    ) -> Result<HeldPage<'_>, ParkRefused> {
+        let (on_desktop, holdable) = self
+            .armed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(run_id)
+            .filter(|a| a.kind == HandoverKind::Captcha)
+            .map(|a| (a.driver.on_desktop(), a.driver.live_handover()))
+            .ok_or(ParkRefused::NotArmed)?;
+        if !holdable {
+            // Nothing here could keep that page from the bots of its computer or put it in the
+            // live view: refuse before anything is locked.
+            self.disarm(run_id);
+            return Err(ParkRefused::Remote);
+        }
+        // Wait for the calls already admitted; a call arriving meanwhile waits behind the hold
+        // and then finds the browser locked.
+        let deadline = tokio::time::Instant::now() + HOLD_WAIT;
+        let bot_gate = tokio::time::timeout_at(deadline, self.gate(bot_id).write_owned()).await;
+        let screen_gate = if on_desktop {
+            Some(
+                tokio::time::timeout_at(deadline, Arc::clone(&self.desktop_gate).write_owned())
+                    .await,
+            )
+        } else {
+            None
+        };
+        let armed = self
+            .armed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(run_id)
+            .filter(|a| a.kind == HandoverKind::Captcha)
+            .ok_or(ParkRefused::NotArmed)?;
+        let driver = Arc::clone(&armed.driver);
+        let lane = armed.lane.clone();
+        let token = Arc::clone(&armed.cancelled);
+        {
+            let mut parked = self.parked();
+            let refused = if bot_gate.is_err() || screen_gate.as_ref().is_some_and(Result::is_err) {
+                Some(ParkRefused::Busy)
+            } else if parked.values().any(|p| p.bot_id == bot_id) {
+                Some(ParkRefused::BotBusy)
+            } else if parked.len() >= MAX_HELD_PAGES {
+                Some(ParkRefused::Full)
+            } else {
+                None
+            };
+            if let Some(refused) = refused {
+                armed.cancelled.store(true, Ordering::SeqCst);
+                return Err(refused);
+            }
+            // Locked from here on: nothing of the bot moves the page while it is shown.
+            parked.insert(
+                call_id.to_owned(),
+                Parked {
+                    armed,
+                    bot_id: bot_id.to_owned(),
+                    committed: false,
+                },
+            );
+        }
+        // The calls waiting behind the gates go on now, and find the browser (screen) locked.
+        drop((bot_gate, screen_gate));
+        // From here on a dropped (or cancelled) hold lets go of the lock and the slot.
+        let held = HeldPage {
+            hub: self,
+            call_id: call_id.to_owned(),
+            token,
+            handed_over: false,
+        };
+        if crate::browser::in_lane(lane, driver.show_to_owner())
+            .await
+            .is_err()
+        {
+            return Err(ParkRefused::PageGone);
+        }
+        Ok(held)
+    }
+
+    /// End the parked CAPTCHA under `call_id`: its request is invalidated and the bot's browser
+    /// unlocked. Call it only after the ledger settled the hand-over (or never recorded it).
+    /// The page stays the bot's main tab. Returns whether anything was parked under the id.
+    pub fn release_parked(&self, call_id: &str) -> bool {
+        let Some(p) = self.parked().remove(call_id) else {
+            return false;
+        };
+        p.armed.cancelled.store(true, Ordering::SeqCst);
+        true
+    }
+
+    /// Call ids of every page held for the owner, committed or not: the mission ledger must keep
+    /// their rows (a deleted row could never be found settled, and its lock never let go).
+    #[must_use]
+    pub fn held_pages(&self) -> Vec<String> {
+        self.parked().keys().cloned().collect()
+    }
+
+    /// Call ids of the committed parked CAPTCHAs: read them BEFORE the ledger's open hand-overs,
+    /// then [`Self::release_parked`] those the ledger no longer has open (an entry committed
+    /// after this read is not in the list, so a sweep never lets go of a fresh one).
+    #[must_use]
+    pub fn committed_parked(&self) -> Vec<String> {
+        self.parked()
+            .iter()
+            .filter(|(_, p)| p.committed)
+            .map(|(k, _)| k.clone())
+            .collect()
+    }
+
+    /// Whether `bot_id`'s browser is locked for a page held for the owner: no browser call of
+    /// the bot may run, and the idle reaper and peer reclaim leave the browser open.
+    #[must_use]
+    pub fn browser_locked(&self, bot_id: &str) -> bool {
+        self.parked().values().any(|p| p.bot_id == bot_id)
+    }
+
+    /// Whether a page held for the owner (of any bot) is a window on this computer's screen:
+    /// no desktop tool of any bot reads or drives the screen meanwhile (see
+    /// [`Self::enter_desktop`]).
+    #[must_use]
+    pub fn page_held_on_desktop(&self) -> bool {
+        self.parked().values().any(|p| p.armed.driver.on_desktop())
     }
 
     /// Whether a CAPTCHA is on the page of this run's VISIBLE managed browser right now
@@ -815,6 +1129,7 @@ impl HandoverHub {
                 run_id.to_owned(),
                 Armed {
                     driver,
+                    lane: crate::browser::current_lane(),
                     kind,
                     origin: origin.to_owned(),
                     fingerprint: self::fingerprint(fingerprint),
@@ -858,16 +1173,35 @@ impl HandoverHub {
         }
     }
 
-    fn get(&self, run_id: &str, kind: HandoverKind) -> Result<Armed, HandoverError> {
-        let armed = self
-            .armed
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let a = armed.get(run_id).ok_or(HandoverError::NotArmed)?;
+    /// The request under `key`: a parked mission CAPTCHA's call id, or a waiting run's id.
+    fn get(&self, key: &str, kind: HandoverKind) -> Result<Armed, HandoverError> {
+        let parked = self.parked().get(key).map(|p| p.armed.clone());
+        let a = match parked {
+            Some(a) => a,
+            None => self
+                .armed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(key)
+                .cloned()
+                .ok_or(HandoverError::NotArmed)?,
+        };
         if a.kind != kind {
             return Err(HandoverError::NotArmed);
         }
-        Ok(a.clone())
+        Ok(a)
+    }
+
+    /// Whether `cancelled` is still the token of the request under `key`.
+    fn current(&self, key: &str, cancelled: &Arc<AtomicBool>) -> bool {
+        let same = |a: &Armed| Arc::ptr_eq(&a.cancelled, cancelled);
+        self.parked().get(key).is_some_and(|p| same(&p.armed))
+            || self
+                .armed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(key)
+                .is_some_and(same)
     }
 
     /// Type the owner's one-time `code` into the page of `run_id`.
@@ -905,13 +1239,7 @@ impl HandoverHub {
         };
         let want = origin.clone();
         let accept = |o: Option<String>| {
-            let armed = self
-                .armed
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            armed
-                .get(run_id)
-                .is_some_and(|a| Arc::ptr_eq(&a.cancelled, &cancelled))
+            self.current(run_id, &cancelled)
                 && !cancelled.load(Ordering::SeqCst)
                 && o.as_deref().and_then(crate::browser::origin_of).as_deref()
                     == Some(want.as_str())

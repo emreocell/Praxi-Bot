@@ -467,6 +467,10 @@
         "kind": {
           "$ref": "#/definitions/HandoverKind"
         },
+        "parked": {
+          "description": "A mission asked: no run waits for the answer. The item that needs it is parked as blocked and the session moved on; the owner's answer releases that item. The card stays open after the tool call has returned.",
+          "type": "boolean"
+        },
         "run_id": {
           "type": "string",
           "format": "uuid"

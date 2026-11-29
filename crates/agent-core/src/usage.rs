@@ -47,6 +47,8 @@ pub enum CallPurpose {
     /// A paid call a tool makes to an outside web service (Firecrawl); `cost_usd` is
     /// the service's own price, not tokens.
     WebService,
+    /// Provider-backed image generation (`image_generate` tool).
+    ImageGeneration,
 }
 
 impl CallPurpose {
@@ -64,6 +66,7 @@ impl CallPurpose {
             Self::Reader => "reader",
             Self::Summary => "summary",
             Self::WebService => "web_service",
+            Self::ImageGeneration => "image_generation",
         }
     }
 }
@@ -314,21 +317,36 @@ impl Shared {
 ///
 /// On success returns the estimate reserved for this call (USD); the caller
 /// must release it with [`release_reservation`] when the call ends.
-fn check_spend_limit(sh: &Arc<Shared>, ctx: &RunCtx, model: &str) -> Result<f64, String> {
+///
+/// `fixed_usd` is the known price of a call billed per item (one generated
+/// image) rather than per token; it replaces the token estimate.
+fn check_spend_limit(
+    sh: &Arc<Shared>,
+    ctx: &RunCtx,
+    model: &str,
+    fixed_usd: Option<f64>,
+) -> Result<f64, String> {
     use crate::spend::estimate_usd;
     let Some(limit) = *sh.spend.limit.read() else {
         return Ok(0.0);
     };
-    let Some(price) = sh.price_for(model) else {
+    let price = sh.price_for(model);
+    if fixed_usd.is_none() && price.is_none() {
         return Ok(0.0);
-    };
-    let estimate = estimate_usd(
-        &sh.storage,
-        ctx.user_id,
-        ctx.run_id,
-        price,
-        sh.cfg.max_tokens,
-    );
+    }
+    let estimate = fixed_usd
+        .or_else(|| {
+            price.map(|price| {
+                estimate_usd(
+                    &sh.storage,
+                    ctx.user_id,
+                    ctx.run_id,
+                    price,
+                    sh.cfg.max_tokens,
+                )
+            })
+        })
+        .unwrap_or(0.0);
     admit_spend(
         sh,
         ctx,
@@ -464,12 +482,15 @@ fn warn_is_new(sh: &Arc<Shared>, ctx: &RunCtx, month: i64, limit: f64) -> bool {
 /// provider reports no usage still counts).
 ///
 /// Fails closed: an unreadable limit or ledger blocks the call.
+///
+/// `fixed_usd`: the known price of a call billed per item (no tokens).
 fn check_bot_limits(
     sh: &Arc<Shared>,
     ctx: &RunCtx,
     bot: BotId,
     model: &str,
     prompt_hint: Option<u64>,
+    fixed_usd: Option<f64>,
 ) -> Result<Option<(crate::bot_limits::Reservation, f64, u64, u64)>, String> {
     use crate::bot_limits::{BOT_LIMIT_REACHED, estimate_tokens, load_limits};
     let unavailable = |what: &str| {
@@ -482,15 +503,23 @@ fn check_bot_limits(
     if !limits.any() {
         return Ok(None);
     }
-    let price = sh.price_for(model);
-    let prompt_seen = sh
-        .storage
-        .max_run_prompt_tokens(ctx.user_id, ctx.run_id)
-        .ok()
-        .flatten();
-    let (prompt_est, completion_est) = estimate_tokens(prompt_seen, prompt_hint, sh.cfg.max_tokens);
-    let est_tokens = prompt_est.saturating_add(completion_est);
-    let est_usd = price.map(|p| p.cost(prompt_est, completion_est, None));
+    let (est_usd, est_tokens, prompt_est) = if let Some(usd) = fixed_usd {
+        (Some(usd), 0, 0)
+    } else {
+        let price = sh.price_for(model);
+        let prompt_seen = sh
+            .storage
+            .max_run_prompt_tokens(ctx.user_id, ctx.run_id)
+            .ok()
+            .flatten();
+        let (prompt_est, completion_est) =
+            estimate_tokens(prompt_seen, prompt_hint, sh.cfg.max_tokens);
+        (
+            price.map(|p| p.cost(prompt_est, completion_est, None)),
+            prompt_est.saturating_add(completion_est),
+            prompt_est,
+        )
+    };
     let reservation = admit_bot(
         sh,
         ctx,
@@ -707,6 +736,40 @@ impl CallGuard {
         purpose: CallPurpose,
         prompt_hint: Option<u64>,
     ) -> Result<Self, String> {
+        Self::admit(sh, ctx, model, purpose, prompt_hint, None)
+    }
+
+    /// A call billed per item at a known price (`usd`, one generated image),
+    /// not per token. The price is reserved against the monthly and per-bot
+    /// limits under the same locks as token calls, so parallel calls cannot
+    /// overshoot, and it is recorded as the call's cost unless
+    /// [`Self::not_charged`] says the provider refused it: a call that is
+    /// cancelled or crashes in flight still counts, never as free.
+    ///
+    /// # Errors
+    /// The price is not a positive finite amount (fail closed), a limit would
+    /// be exceeded, or the ledger is unavailable.
+    pub(crate) fn start_priced(
+        sh: &Arc<Shared>,
+        ctx: &RunCtx,
+        model: &str,
+        purpose: CallPurpose,
+        usd: f64,
+    ) -> Result<Self, String> {
+        if !(usd.is_finite() && usd > 0.0) {
+            return Err("the price of this call is not known, so it was not made".to_owned());
+        }
+        Self::admit(sh, ctx, model, purpose, None, Some(usd))
+    }
+
+    fn admit(
+        sh: &Arc<Shared>,
+        ctx: &RunCtx,
+        model: &str,
+        purpose: CallPurpose,
+        prompt_hint: Option<u64>,
+        fixed_usd: Option<f64>,
+    ) -> Result<Self, String> {
         let steps = sh
             .storage
             .list_steps(ctx.run_id)
@@ -725,23 +788,28 @@ impl CallGuard {
             "cached_tokens": null, "cost_usd": null,
         });
         let mut detail = detail;
+        if let Some(usd) = fixed_usd {
+            detail["cost_usd"] = json!(usd);
+            detail["cost_source"] = json!("price_list");
+            detail["limit_estimate_usd"] = json!(usd);
+            detail["limit_estimate_tokens"] = json!(0);
+        }
         let mut prompt_est = 0;
-        let bot_reservation = check_bot_limits(sh, ctx, ctx.bot_id, model, prompt_hint)?.map(
-            |(r, usd, tokens, prompt)| {
+        let bot_reservation = check_bot_limits(sh, ctx, ctx.bot_id, model, prompt_hint, fixed_usd)?
+            .map(|(r, usd, tokens, prompt)| {
                 // What the call counts as when the provider reports no usage.
                 detail["limit_estimate_usd"] = json!(usd);
                 detail["limit_estimate_tokens"] = json!(tokens);
                 prompt_est = prompt;
                 r
-            },
-        );
+            });
         // A helper bot's call also counts toward the limits of the bot that
         // asked, so asking cannot get around them. Both must have room.
         let caller_reservation = match ctx.delegation() {
             Some(link) => {
                 detail["delegation_id"] = json!(link.delegation_id);
                 detail["charged_also_to_bot"] = json!(link.caller_bot_id.0.to_string());
-                match check_bot_limits(sh, ctx, link.caller_bot_id, model, prompt_hint) {
+                match check_bot_limits(sh, ctx, link.caller_bot_id, model, prompt_hint, fixed_usd) {
                     Ok(r) => r.map(|(r, ..)| r),
                     Err(e) => {
                         sh.spend.bot.release(bot_reservation);
@@ -751,7 +819,7 @@ impl CallGuard {
             }
             None => None,
         };
-        let reserved_usd = match check_spend_limit(sh, ctx, model) {
+        let reserved_usd = match check_spend_limit(sh, ctx, model, fixed_usd) {
             Ok(v) => v,
             Err(e) => {
                 sh.spend.bot.release(bot_reservation);
@@ -903,6 +971,14 @@ impl CallGuard {
         {
             self.detail["cost_source"] = json!("subscription_estimate");
         }
+    }
+
+    /// The provider refused a [`Self::start_priced`] call before doing the
+    /// paid work (rejected request, credentials, rate limit): record it at no
+    /// cost. Only for refusals the provider does not bill.
+    pub(crate) fn not_charged(&mut self) {
+        self.detail["cost_usd"] = json!(0.0);
+        self.detail["limit_estimate_usd"] = json!(0.0);
     }
 
     pub(crate) fn cli_usage_sink(&mut self) -> Arc<Mutex<Option<Usage>>> {
