@@ -4101,6 +4101,10 @@
         "hint": "Sohbet ilerledi. Yenile, sonra en yeni mesajı düzenle ya da yeniden oluştur.",
         "title": "Bu artık son mesaj değil"
       },
+      "method_not_allowed": {
+        "hint": "Bu ekrandaki düğmeleri kullan ya da uygulamayı yenileyip yeniden dene.",
+        "title": "Bu işlem burada desteklenmiyor"
+      },
       "modified_since": {
         "hint": "Geri yüklemek daha yeni değişikliklerinin üzerine yazar. Önce bak.",
         "title": "Bazı dosyalar bot dokunduktan sonra değişti"
