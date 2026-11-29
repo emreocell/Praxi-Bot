@@ -919,6 +919,23 @@ fn load_global(
     })
 }
 
+/// The `type` tag of the event inside a serialized [`Envelope`], read without
+/// building a `serde_json::Value` of the whole payload.
+fn event_type_of(envelope_json: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Tagged<'a> {
+        #[serde(borrow, rename = "type")]
+        kind: std::borrow::Cow<'a, str>,
+    }
+    #[derive(Deserialize)]
+    struct Wrapper<'a> {
+        #[serde(borrow)]
+        event: Tagged<'a>,
+    }
+    let w: Wrapper<'_> = serde_json::from_str(envelope_json).ok()?;
+    Some(w.event.kind.into_owned())
+}
+
 fn to_sse(item: &StreamItem, scoped: bool) -> SseEvent {
     let env: &Envelope = &item.envelope;
     let id = if scoped {
@@ -926,15 +943,19 @@ fn to_sse(item: &StreamItem, scoped: bool) -> SseEvent {
     } else {
         item.gseq.to_string()
     };
-    let name = serde_json::to_value(&env.event)
-        .ok()
-        .and_then(|v| v["type"].as_str().map(str::to_owned))
+    let Ok(data) = serde_json::to_string(env) else {
+        return SseEvent::default().comment("unserialisable event");
+    };
+    let name = event_type_of(&data)
+        .or_else(|| {
+            serde_json::to_value(&env.event)
+                .ok()?
+                .get("type")?
+                .as_str()
+                .map(str::to_owned)
+        })
         .unwrap_or_else(|| "event".to_owned());
-    SseEvent::default()
-        .id(id)
-        .event(name)
-        .json_data(env)
-        .unwrap_or_else(|_| SseEvent::default().comment("unserialisable event"))
+    SseEvent::default().id(id).event(name).data(data)
 }
 
 /// How much authority a run event needs before a stream may carry it.
@@ -1301,6 +1322,104 @@ mod tests {
                 text: format!("{seq}"),
             }),
         )
+    }
+
+    #[test]
+    fn event_name_comes_from_the_serialized_tag() {
+        let run = RunId::new();
+        let mut events = decision_events(run, protocol::ToolCallId::new());
+        events.push(Event::MessageDelta(protocol::event::MessageDelta {
+            run_id: run,
+            // A payload that mentions the tag must not confuse the lookup.
+            text: r#""type":"run_finished""#.into(),
+        }));
+        for (seq, event) in events.into_iter().enumerate() {
+            let tag = serde_json::to_value(&event).unwrap()["type"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            let data = serde_json::to_string(&Envelope::new(seq as u64, event)).unwrap();
+            assert_eq!(event_type_of(&data).as_deref(), Some(tag.as_str()));
+        }
+        for (data, expected) in [
+            (
+                r#"{"event":{"payload":[null,{"type":"nested"}],"type":"tool_call_requested"}}"#,
+                "tool_call_requested",
+            ),
+            (
+                r#"{"event":{"type":"escaped\u005ftag","text":"\"type\":\"wrong\""}}"#,
+                "escaped_tag",
+            ),
+            (
+                r#"{"event":{"type":"error","details":{"x":[1,true,null]}}}"#,
+                "error",
+            ),
+        ] {
+            assert_eq!(event_type_of(data).as_deref(), Some(expected));
+        }
+        assert_eq!(event_type_of("not json"), None);
+        assert_eq!(event_type_of(r#"{"event":{"no":"tag"}}"#), None);
+    }
+
+    /// The bytes a client receives for one event.
+    async fn wire(event: SseEvent) -> String {
+        use http_body_util::BodyExt as _;
+        let one = stream::iter([Ok::<_, Infallible>(event)]);
+        let body = Sse::new(one).into_response().into_body();
+        String::from_utf8(body.collect().await.unwrap().to_bytes().to_vec()).unwrap()
+    }
+
+    /// `to_sse` must put exactly what the old `json_data` path did on the wire,
+    /// whatever the payload holds: line breaks (the SSE framing characters),
+    /// the text `data:`/`event:`, comment-looking lines, quotes and non-ASCII.
+    #[tokio::test]
+    async fn to_sse_is_byte_identical_to_json_data_for_hostile_payloads() {
+        let run = RunId::new();
+        let mut events = decision_events(run, protocol::ToolCallId::new());
+        for text in [
+            "line one\nline two\r\nline three\rend",
+            "\n\ndata: forged\nevent: forged\n: not a comment\nid: 9\n\n",
+            ": starts like a comment",
+            "\u{2028}\u{2029}\u{0}\u{1b}[31m\"quoted\" \\ \u{1f600} çğış",
+            "",
+        ] {
+            events.push(Event::MessageDelta(protocol::event::MessageDelta {
+                run_id: run,
+                text: text.into(),
+            }));
+        }
+        for (n, event) in events.into_iter().enumerate() {
+            for scoped in [true, false] {
+                let item = StreamItem {
+                    gseq: 100 + n as u64,
+                    run_id: run,
+                    envelope: Envelope::new(n as u64, event.clone()),
+                };
+                let tag = serde_json::to_value(&event).unwrap()["type"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned();
+                let id = if scoped { n as u64 } else { 100 + n as u64 };
+                let old = SseEvent::default()
+                    .id(id.to_string())
+                    .event(tag)
+                    .json_data(&item.envelope)
+                    .unwrap();
+                let (new, old) = (wire(to_sse(&item, scoped)).await, wire(old).await);
+                assert_eq!(new, old);
+                // One frame: a single event line, and every line of it is a
+                // field the server wrote (no payload text became a field).
+                assert_eq!(
+                    new.lines().filter(|l| l.starts_with("event:")).count(),
+                    1,
+                    "{new}"
+                );
+                assert!(new.ends_with("\n\n") && !new[..new.len() - 2].contains("\n\n"));
+                assert!(new.lines().filter(|l| !l.is_empty()).all(|l| {
+                    l.starts_with("id:") || l.starts_with("event:") || l.starts_with("data:")
+                }));
+            }
+        }
     }
 
     fn decision_events(run: RunId, call_id: protocol::ToolCallId) -> Vec<Event> {

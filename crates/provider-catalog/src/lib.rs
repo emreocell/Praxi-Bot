@@ -68,5 +68,7 @@ pub use provider::{
     MessageRole, ModelRef, ToolCall, ToolChoice, Usage,
 };
 pub use selector::ModelSelector;
-pub use setup::{ProviderChoice, SetupError, configure_provider, custom_entry, entry_for};
+pub use setup::{
+    ProviderChoice, SetupError, configure_cli_provider, configure_provider, custom_entry, entry_for,
+};
 pub use util::jittered_backoff;

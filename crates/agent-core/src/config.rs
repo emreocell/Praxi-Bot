@@ -322,10 +322,8 @@ impl SharedRedactor {
     ) -> Result<(), secret_store::SecretError> {
         let mut r = Redactor::new();
         if let Some(s) = store {
-            for name in s.list_names()? {
-                if let Some(v) = s.get(&name)? {
-                    add_with_variants(&mut r, v.expose());
-                }
+            for value in s.all_values()? {
+                add_with_variants(&mut r, value.expose());
             }
         }
         for e in extra {
@@ -661,6 +659,42 @@ mod tests {
         // Registration remains pinned across later refreshes as well.
         handle.replace(Redactor::new());
         assert!(handle.contains_secret(secret));
+    }
+
+    /// The refresh keeps no change detector, so no rewrite can hide from it: a
+    /// same-length rotation (even within one mtime second), a new secret and a
+    /// deleted one are all seen by the very next refresh.
+    #[test]
+    fn refresh_sees_same_size_rotations_new_and_deleted_secrets() {
+        let dir = tempfile::tempdir().unwrap();
+        let writer = secret_store::EncryptedFileStore::new(dir.path().join("s.enc"), "pw");
+        let daemon = secret_store::EncryptedFileStore::new(dir.path().join("s.enc"), "pw");
+        let (old, rotated, added) = (
+            "rotated-credential-aaaa-0001",
+            "rotated-credential-bbbb-0002",
+            "added-later-credential-0003",
+        );
+        assert_eq!(old.len(), rotated.len());
+        writer.set("k", old).unwrap();
+        let handle = SharedRedactor::default();
+        handle.refresh_from_store(Some(&daemon), &[]).unwrap();
+        assert!(handle.contains_secret(old));
+
+        writer.set("k", rotated).unwrap();
+        writer.set("n", added).unwrap();
+        handle.refresh_from_store(Some(&daemon), &[]).unwrap();
+        assert!(handle.contains_secret(rotated) && handle.contains_secret(added));
+        assert!(!handle.contains_secret(old), "a rotated-out value lingers");
+
+        writer.delete("n").unwrap();
+        handle.refresh_from_store(Some(&daemon), &[]).unwrap();
+        assert!(!handle.contains_secret(added));
+        assert!(handle.contains_secret(rotated));
+
+        // An unreadable backend fails closed: the previous set stays.
+        let wrong = secret_store::EncryptedFileStore::new(dir.path().join("s.enc"), "other");
+        assert!(handle.refresh_from_store(Some(&wrong), &[]).is_err());
+        assert!(handle.contains_secret(rotated));
     }
 
     #[test]

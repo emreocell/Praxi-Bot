@@ -72,33 +72,7 @@ pub fn enc(segment: &str) -> String {
     out
 }
 
-/// `--bot <name-or-id>`: a bot id as is, else the one bot with that name.
-pub(crate) async fn resolve_bot(c: &Client, wanted: &str) -> Result<String> {
-    let bots = c.request(Method::GET, "/v1/bots", None).await?;
-    let list = bots.as_array().cloned().unwrap_or_default();
-    if let Some(b) = list.iter().find(|b| b["id"].as_str() == Some(wanted)) {
-        return Ok(b["id"].as_str().unwrap_or_default().to_owned());
-    }
-    let named: Vec<&Value> = list
-        .iter()
-        .filter(|b| {
-            b["name"]
-                .as_str()
-                .is_some_and(|n| n.eq_ignore_ascii_case(wanted))
-        })
-        .collect();
-    match named.as_slice() {
-        [one] => Ok(one["id"].as_str().unwrap_or_default().to_owned()),
-        [] => Err(fail(
-            exit::NOT_FOUND,
-            format!("no bot {wanted:?} (see `bot bots list`)"),
-        )),
-        _ => Err(fail(
-            exit::REJECTED,
-            format!("several bots are named {wanted:?}; use the id from `bot bots list`"),
-        )),
-    }
-}
+pub(crate) use crate::bot_ref::resolve_bot_email as resolve_bot;
 
 fn print_json(out: &mut dyn Write, v: &Value) -> Result<()> {
     writeln!(out, "{}", serde_json::to_string(v)?)?;
