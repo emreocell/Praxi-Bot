@@ -1047,11 +1047,12 @@ mod tests {
                 .await
                 .is_some()
         );
+        // An unreadable remote page may contain payment controls, even on a shop URL.
         assert!(
             click(&shop)
                 .payment_page(&ctx_of("bot-a"), &json!({"ref": "e1"}))
                 .await
-                .is_none()
+                .is_some()
         );
     }
 

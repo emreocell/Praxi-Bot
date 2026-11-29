@@ -4961,9 +4961,10 @@ mod tests {
             .insert("e1".into(), ("button".into(), "Place order".into()));
         *fake.checkout.lock() = Some(checkout_page("Shop", "€12.00"));
         let token = click.payment_page(&check, &args).await.unwrap();
-        // The card's facts are read for this very token: they are what the owner approves.
+        // The desktop facts remain visible, but browser cards are never phone eligible.
         let facts = click.checkout_facts(&check, &args).await.unwrap();
-        assert_eq!(facts.binding, Some(token));
+        assert_eq!(facts.binding, None);
+        assert_eq!(payment::read_checkout(fake.as_ref()).await.binding, Some(token));
         assert_eq!(facts.amount.as_deref(), Some("€12.00"));
         assert_eq!(facts.domain.as_deref(), Some("shop.example"));
         let approved = ToolContext {
@@ -5011,17 +5012,15 @@ mod tests {
                 *moving.checkout.lock() = Some(checkout_page("Shop", "€99.00"));
             }
         }));
-        let facts = click
-            .checkout_facts(&ToolContext::default(), &args)
-            .await
-            .unwrap();
+        let facts = payment::read_checkout(fake.as_ref()).await;
         assert_eq!(facts.binding, None, "{facts:?}");
         *fake.hook.lock() = None;
         let facts = click
             .checkout_facts(&ToolContext::default(), &args)
             .await
             .unwrap();
-        assert!(facts.binding.is_some());
+        assert_eq!(facts.binding, None);
+        assert!(payment::read_checkout(fake.as_ref()).await.binding.is_some());
         assert_eq!(facts.amount.as_deref(), Some("€99.00"));
     }
 
