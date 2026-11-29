@@ -64,7 +64,7 @@ Praxi PR #97'nin `fix/c244a-mcp-start-and-tool-availability` dalındaki `crates/
 Her botun bir motor kipi vardır. Bunu yalnızca yerel sahip ayarlayabilir (bot ayarlarında **Motor**):
 
 - **Praxi yönetir** (varsayılan): Praxi dosyaları ve komutları kendi araçları ve izin motoruyla yürütür; CLI'nin yerleşik araçları kapalıdır (bugün yalnızca Claude Code için).
-- **Kendi araçlarıyla**: CLI, senin seçtiğin bir çalışma klasöründe kendi dosya ve komut araçlarını korur. Botun onay düzeyi CLI'nin kendi izin kipine eşlenir ve CLI'nin ilettiği her izin isteği normal bir Praxi onay kartına dönüşür. Praxi'nin kendi araçları (tarayıcı, uygulamalar, gizli bilgiler, hafıza) CLI'ye çalışma başına bir yerel MCP uç noktasıyla sunulur ve Praxi onaylarını korur. Kimi Code CLI'nin sorduğu çoktan seçmeli bir soru (izin isteği olarak gelir) her düzeyde, CLI'nin kendi cevaplarını gösteren bir soru kartıdır ve seçtiğin cevap CLI'ye aynen gider. Praxi senin yerine cevap seçmez: ekranda kimse yoksa (zamanlama, tetikleyici, e-posta), kartı reddedersen ya da cevaplardan biri olmayan bir şey yazarsan CLI'ye sorunun atlandığı söylenir ve soru, sonra cevaplayabilmen için çalışmanın yanıtına yazılır.
+- **Kendi araçlarıyla**: CLI, senin seçtiğin bir çalışma klasöründe kendi dosya ve komut araçlarını korur. Botun onay düzeyi CLI'nin kendi izin kipine eşlenir ve CLI'nin ilettiği her izin isteği normal bir Praxi onay kartına dönüşür. Praxi'nin kendi araçları (tarayıcı, uygulamalar, gizli bilgiler, hafıza) CLI'ye çalışma başına bir yerel MCP uç noktasıyla sunulur ve Praxi onaylarını korur (bkz. [Kendi araçlarıyla çalışan oturumda Praxi'nin araçları](#kendi-araçlarıyla-çalışan-oturumda-praxinin-araçları)). Kimi Code CLI'nin sorduğu çoktan seçmeli bir soru (izin isteği olarak gelir) her düzeyde, CLI'nin kendi cevaplarını gösteren bir soru kartıdır ve seçtiğin cevap CLI'ye aynen gider. Praxi senin yerine cevap seçmez: ekranda kimse yoksa (zamanlama, tetikleyici, e-posta), kartı reddedersen ya da cevaplardan biri olmayan bir şey yazarsan CLI'ye sorunun atlandığı söylenir ve soru, sonra cevaplayabilmen için çalışmanın yanıtına yazılır.
 
 Varsayılan düzey **Sor**'dur. **Tam erişim** için her bot başına ayrı bir onay gerekir. Bir botu kendi araçlarıyla çalışmaya geçirmek de onay ister; ikisi de denetim günlüğüne yazılır.
 
@@ -101,6 +101,44 @@ Goose, kullanıcının ayarları aksini söylemedikçe yeni bir oturumu `auto` k
 - **Başlangıçta ağ erişimi.** Yayımlanmış ikili dosya, model kataloğunu her başlangıçta `https://models.dev/api.json` adresinden indirir. Bunu yalnızca bu özelliği içermeyen bir derleme kapatır.
 
 Praxi'de seçilen model, oturumun `model` yapılandırma seçeneği olarak gönderilir. Goose bunu o oturumda tutar ve kullanıcının varsayılanı olarak kaydetmez.
+
+### Kendi araçlarıyla çalışan oturumda Praxi'nin araçları
+
+Kendi araçlarıyla çalışan bir bot, CLI'nin araçlarının yanında Praxi'nin kendi araçlarını da
+kullanır: web sayfaları ve arama, tarayıcı, hafıza ve notlar, e-posta, uygulamalar (MCP ve
+Composio bağlantıları), zamanlamalar ve botun ayarlarının izin verdiği diğerleri. Praxi'nin
+dosya, komut ve betik araçları sunulmaz (CLI'nin kendi araçları vardır); botun ayarlarının ya da
+hazır ayarının gizlediği bir araç hiçbir zaman sunulmaz. Adlar Praxi'deki adlardır
+(`web_search`, `memory_save`); CLI bunları `mcp__praxi__web_search` ya da `praxi-web_search`
+gibi bir önekle gösterebilir. CLI'ye verilen talimatlar oturumda gerçekten bulunan araçları
+sayar ve olmayan bir araç için "yapıldı" demek yerine kullanılamadığını söylemesini ister.
+
+Praxi her çalışma için `127.0.0.1` üzerinde rastgele bir bağlantı noktası ve rastgele bir
+anahtarla özel bir MCP uç noktası açar, ikisini yalnızca o çalışma için CLI'ye verir ve çalışma
+bittiğinde, durdurulduğunda ya da acil durdurma kullanıldığında kapatır. CLI'nin kendi
+ayarlarına (`~/.cursor`, `~/.codex/config.toml`, `~/.claude`) hiçbir şey yazılmaz. Uç nokta
+yalnızca o çalışmanın anahtarıyla gelen, CLI'nin kendi süreç ağacındaki bağlantılara cevap
+verir: başka bir çalışma, başka bir bot ya da bilgisayardaki başka bir program reddedilir.
+
+Her çağrı Praxi'nin olağan denetimlerinden geçer: botun onay düzeyi ve izin kuralları, asla
+listesi, harcama sınırları ve dışarı veri gönderme denetimi. Çağrı, her araç çağrısı gibi
+çalışmanın geçmişinde ve denetim kaydında yer alır. CLI bir MCP çağrısından önce izin
+soruyorsa (Codex, Cursor) bu soru o Praxi aracı için Praxi'nin izin motoruna gider; böylece
+bir çağrı için en fazla bir Praxi kartı çıkar.
+
+| CLI | Praxi'nin araçlarını nasıl alır | Nasıl denendi |
+| --- | --- | --- |
+| Claude Code | `--mcp-config` ile özel bir geçici dosya (çalışmadan sonra silinir) ve `--strict-mcp-config` | yalıtılmış testler |
+| Codex | `codex app-server`'ın `thread/start` isteğinde (dosya yok) | yalıtılmış testler |
+| Cursor (`agent acp`) | ACP `session/new` içinde (HTTP sunucusu) | yalıtılmış testler ve Linux'ta Cursor Agent 2026.11.22 |
+| Antigravity (`agy acp`) | ACP `session/new` içinde (HTTP sunucusu); agy listeyi yüklemezse tur, istem gönderilmeden durur | yalıtılmış testler |
+| OpenCode, Kimi Code, Qoder, Kiro ve diğer ACP motorları | CLI HTTP MCP sunucularını desteklediğini söylüyorsa ACP `session/new` içinde (HTTP sunucusu) | yalıtılmış testler |
+
+HTTP MCP sunucularını desteklemeyen bir ACP CLI'si (ve listeyi yüklemeyen Antigravity)
+Praxi'nin araçlarını alamaz: böyle bir CLI'deki, Praxi aracı olan bir bot, araçsız çalışmak
+yerine istem gönderilmeden `praxi_bridge_unavailable` ile durur. Cursor dışındaki ACP
+CLI'lerinde, CLI'nin bir Praxi aracını çağırmadan önce sorduğu soru CLI'nin kendi işlemi için
+bir kart olarak gösterilir; çağrı geldiğinde Praxi'nin kendi denetimi yeniden çalışır.
 
 ### Veri dosyasıyla tanımlanan motorlar
 
