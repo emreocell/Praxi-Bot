@@ -83,6 +83,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/0024_chat_summaries.sql"),
     ),
     (
+        "0025_bot_delete_cleanup",
+        include_str!("../migrations/0025_bot_delete_cleanup.sql"),
+    ),
+    (
         "0026_audit_run_action",
         include_str!("../migrations/0026_audit_run_action.sql"),
     ),
@@ -199,7 +203,7 @@ mod tests {
         let mut conn = Connection::open_in_memory().unwrap();
         assert_eq!(current_version(&conn).unwrap(), 0);
         assert_eq!(latest_version(), 26);
-        assert_eq!(migrate(&mut conn).unwrap(), 20);
+        assert_eq!(migrate(&mut conn).unwrap(), 21);
         assert_eq!(current_version(&conn).unwrap(), 26);
         assert_eq!(migrate(&mut conn).unwrap(), 0);
         assert_eq!(
@@ -207,6 +211,7 @@ mod tests {
             [
                 "approvals",
                 "audit_log",
+                "bot_delete_cleanup",
                 "bot_skill_assignment",
                 "bot_skill_assignment_state",
                 "bot_spend_limits",
@@ -297,7 +302,7 @@ mod tests {
                 .iter()
                 .any(|t| t.starts_with("bot_skill_assignment"))
         );
-        assert_eq!(migrate(&mut conn).unwrap(), 15);
+        assert_eq!(migrate(&mut conn).unwrap(), 16);
         assert_eq!(current_version(&conn).unwrap(), 26);
         // An existing bot starts at version 1.
         let v: i64 = conn
@@ -342,7 +347,7 @@ mod tests {
         without_exposure.push(MIGRATIONS[7]);
         assert_eq!(migrate_list(&mut conn, &without_exposure).unwrap(), 7);
         assert_eq!(current_version(&conn).unwrap(), 13);
-        assert_eq!(migrate(&mut conn).unwrap(), 13);
+        assert_eq!(migrate(&mut conn).unwrap(), 14);
         conn.prepare("SELECT exposure_untrusted,exposure_private,exposure_sources FROM messages")
             .unwrap();
         assert_eq!(migrate(&mut conn).unwrap(), 0);
@@ -352,12 +357,12 @@ mod tests {
     fn chat_summaries_upgrade_from_0023_cascade_and_an_older_build_refuses_them() {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.pragma_update(None, "foreign_keys", "ON").unwrap();
-        let before = &MIGRATIONS[..MIGRATIONS.len() - 2];
+        let before = &MIGRATIONS[..MIGRATIONS.len() - 3];
         assert_eq!(before.last().unwrap().0, "0023_bot_workspaces");
         migrate_list(&mut conn, before).unwrap();
         assert!(!tables(&conn).contains(&"chat_summaries".to_owned()));
         assert_eq!(
-            migrate_list(&mut conn, &MIGRATIONS[..MIGRATIONS.len() - 1]).unwrap(),
+            migrate_list(&mut conn, &MIGRATIONS[..MIGRATIONS.len() - 2]).unwrap(),
             1
         );
         assert_eq!(current_version(&conn).unwrap(), 24);

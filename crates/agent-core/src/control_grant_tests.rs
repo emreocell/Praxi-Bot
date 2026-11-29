@@ -938,6 +938,7 @@ impl Tool for ReplayLike {
                 input: json!({"index": 1, "text": "a", "keys": "enter"}),
                 content: builtin_tools::classify(tool).unwrap(),
                 control: control.clone(),
+                report: false,
             };
             let guard = self
                 .gate
