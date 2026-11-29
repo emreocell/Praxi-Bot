@@ -47,9 +47,30 @@ CLI, bota bir **istem** gönderen zamanlamalar oluşturur. API üzerinden (dolay
 uygulamasında da) bir zamanlamanın yükü şunlar da olabilir:
 
 - bir **iş akışı** (modelsiz yeniden oynatılır, bkz. [İş akışları](workflows.md)) ya da
-- doğrudan bir **araç** çağrısı.
+- doğrudan bir **araç** çağrısı (aşağıya bak).
 
 Bunların hepsi normal izin kapısından geçer.
+
+### Doğrudan araç yükleri (`kind: "tool"`)
+
+Yükteki araç adı, zamanlayıcının kendi başına çözebildiği bir ad olmalıdır.
+`fs_read`, `fs_write` veya `shell_run` gibi yerleşik adlar bugün **bu yolla
+çözülmez**: çalışma “başarılı” görünebilir ama hiçbir şey yapmamış olur. Botun
+zaten sahip olduğu sarmalayıcıyı kullan:
+
+```json
+{
+  "kind": "tool",
+  "name": "use_tool",
+  "input": {
+    "name": "fs_read",
+    "input": { "path": "/bot/calisma/klasoru/hello.txt" }
+  }
+}
+```
+
+İçteki `name` ve `input` değerlerini, botun çağırabildiği herhangi bir araçla
+değiştir. Aynı izin kapısı ve onay kartları sohbetteki gibi geçerlidir.
 
 ## Kalıcı talimatlar: yalnızca sana bir şey gerektiğinde konuşan kontrol
 
@@ -132,9 +153,12 @@ Bir zamanlamanın vakti geldiğinde daemon durmuşsa ya da bilgisayar uykudaysa,
 `run_once` ya da `run_all` ile bir **telafi penceresi** de ayarlayabilirsin (1 saat, 6 saat, 1
 gün, 7 gün ya da sınırsız, API alanı `catchup_window_secs`). Pencereden daha uzun süre önce
 kaçırılan bir çalışma geç başlatılmaz: günlük 08:00 işi 22:00'de çalıştırılmaz. Çalışma
-**kaçırıldı** olarak kaydedilir, zamanlamanın geçmişinde **Şimdi çalıştır** düğmesiyle birlikte gösterilir
-ve sessizce asla silinmez. Varsayılan sınırsızdır, bu yüzden mevcut zamanlamalar eskisi gibi
-davranır.
+`run_once` veya `run_all` ile telafi penceresi ya da politika atladığı
+tetiklemeler çoğu zaman **kaçırıldı** olarak geçmişe yazılır ve arayüzde
+**Şimdi çalıştır** düğmesi çıkar. Varsayılan **`skip`** politikasında uzun bir
+daemon kesintisi her kaçırılmış yuva için geçmiş satırı bırakmayabilir (iş yalnızca
+çalışmaz). Telafi penceresi için varsayılan sınırsızdır, bu yüzden mevcut zamanlamalar
+eskisi gibi davranır.
 
 ## Kısa seri işler için zamanlama değil, tek bir çalışma kullan
 

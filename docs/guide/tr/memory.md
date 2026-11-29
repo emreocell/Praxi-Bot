@@ -74,3 +74,10 @@ Bu ayarları yalnızca sen, botun çalıştığı bilgisayarda değiştirebilirs
 * **Akıllı (anlam)**, bir botun bilgi kaynakları için zaten kurduğun bir gömme modelini kullanır ([Bilgi gömmeleri](knowledge-embeddings.md) sayfasına bak); böylece "araba", "otomobil kullanıyor"u bulabilir. Açmak, notlarını arka planda yeniden dizinler ve ilerlemeyi gösterir; bitene kadar Temel kullanılır. Model başarısız olursa Praxi Temel'e döner ve hiçbir şey kaybolmaz.
 
 Geçiş için **Ayarlar → Yapay zekâ ve hafıza → Anılar nasıl bulunur** bölümünü kullan.
+
+## HTTP API
+
+Notları listeleme, arama, ekleme, düzenleme, unutma ve hafıza ayarlarını `/v1/memory*`
+ve `/v1/bots/{id}/memory/*` yollarıyla yap (`docs/api/openapi.json`). **Her yazma**
+işlemi, yalnızca API anahtarı değil, botun çalıştığı bilgisayarda sahip anahtarını
+ister. Bu sürümde `bot memory` komutu yoktur.

@@ -29,8 +29,9 @@ açılamaz.
 
 Botlar, sohbetler ve geçmiş, hafıza, beceriler, iş akışları, zamanlamalar, izin politikası ve
 sağlayıcı/MCP ayarları. Her zaman dışarıda kalanlar: API token'ı, eş kimlik anahtarı, eşleşmiş
-cihazlar, tarayıcı profilleri, günlükler ve önceki `backup-*` klasörleri. Yeni bir makinede
-geri yükledikten sonra cihazları yeniden eşleştir ve yeni API token'ını kullan.
+cihazlar, tarayıcı profilleri, günlükler, önceki `backup-*` klasörleri ve **`missions.db`**
+(uzun süren görev durumu). Geri yüklemeden sonra yedekten önce sürmekte olan görevleri yeniden
+aç ve liste boş görünüyorsa yeniden başlat.
 
 ### API anahtarları (`--include-secrets`)
 

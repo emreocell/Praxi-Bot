@@ -50,11 +50,32 @@ The CLI creates schedules that send a **prompt** to the bot. Through the API
 (and so the desktop app) a schedule's payload can also be:
 
 - a **workflow** (replayed without a model, see [Workflows](workflows.md)), or
-- a direct **tool** call.
+- a direct **tool** call (see below).
 
 - a **standing order** (see below).
 
 All of these go through the normal permission gate.
+
+### Direct tool payloads (`kind: "tool"`)
+
+The tool name in the payload must be one Praxi's scheduler resolves on its own.
+Built-in names such as `fs_read`, `fs_write` or `shell_run` are **not** resolved
+that way today: the run can finish as "succeeded" even though nothing useful
+happened. Use the discovery wrapper the bot already has:
+
+```json
+{
+  "kind": "tool",
+  "name": "use_tool",
+  "input": {
+    "name": "fs_read",
+    "input": { "path": "/path/in/the/bot/workspace/hello.txt" }
+  }
+}
+```
+
+Replace the inner `name` and `input` with any tool the bot may call. The same
+permission gate and approval cards apply as in chat.
 
 ## Standing orders: a check that speaks only when something needs you
 
@@ -139,9 +160,12 @@ when the computer is back" and "Catch up: run every missed time (up to 10)".
 With `run_once` or `run_all` you can also set a **catch-up window** (1 hour, 6
 hours, 1 day, 7 days, or no limit; API field `catchup_window_secs`). A run
 missed for longer than the window is not started late: a daily 08:00 job is not
-run at 22:00. It is recorded as **missed**, shown in the schedule's history with
-a **Run now** button, and never dropped silently. The default is no limit, so
-existing schedules behave as before.
+run at 22:00. With `run_once` or `run_all`, firings the catch-up window or policy skips are
+usually recorded as **missed** in the schedule's history, with a **Run now**
+button where the UI shows them. With the default **`skip`** policy, a long
+daemon stop may leave no history row for every missed slot (the job simply does
+not run). The default is no limit on the catch-up window, so existing schedules
+behave as before.
 
 ## Short bursts: use one run, not a schedule
 

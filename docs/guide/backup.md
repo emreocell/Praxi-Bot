@@ -29,7 +29,9 @@ passphrase a backup cannot be opened.
 
 Bots, chats and history, memory, skills, workflows, schedules, the permission policy and
 provider/MCP settings. Always left out: the API token, the peer identity key, paired
-devices, browser profiles, logs and earlier `backup-*` folders. After restoring on a new
+devices, browser profiles, logs, earlier `backup-*` folders, and **`missions.db`**
+(long-running mission state). After a restore, open missions that were in flight before
+the backup and expect an empty mission list until you start new ones. After restoring on a new
 machine, pair devices again and use the new API token.
 
 ### API keys (`--include-secrets`)

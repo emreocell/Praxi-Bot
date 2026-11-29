@@ -1,7 +1,9 @@
 # Troubleshooting
 
 Start with `bot status`. It checks that the daemon is up and that your token is
-accepted, and shows how many approvals are waiting.
+accepted, and shows how many approvals are waiting. If the daemon is stopped, the
+command fails with an error about no verified service for this data directory: run
+`bot serve` in that data folder (or start the desktop app), then try again.
 
 ## Recent logs and a support bundle
 
@@ -70,14 +72,16 @@ error.
 - **Browser (`browser`)** reports which Chrome, Chromium or Edge the bot would start, or why none
   can be used (only the snap Chromium exists, `BOT_BROWSER_PATH` points to nothing). On Linux, when
   no browser works, the check offers **Install browser**: it downloads a pinned Google Chrome for
-  Testing into the data folder (about 200 MB, SHA-256 checked, no root) and starts it once. The
+  Testing into the data folder (about 400 MB, SHA-256 checked) and starts it once. The
   same is `bot browser install` in a terminal (`sudo praxi browser install` on a host set up with
-  `install-linux.sh`). A system browser always wins over the downloaded one. If the browser is
-  installed but cannot start, the message says why: missing system libraries (install them, or
-  run `sudo ./install-linux.sh --update --with-desktop`), or, on Ubuntu 23.10 and later, an
-  AppArmor rule that blocks the browser sandbox for a browser in the data folder; the installer
-  script's browser in `/opt/praxi-browser` comes with that rule. Praxi does not switch the browser
-  sandbox off to make it start (Chrome only runs without it when the service itself runs as root).
+  `install-linux.sh`). A system browser always wins over the downloaded one. On Ubuntu 23.10 and
+  later with `kernel.apparmor_restrict_unprivileged_userns=1`, the data-folder Chrome often
+  **cannot start** until an AppArmor profile allows its sandbox (the installer puts that browser
+  in `/opt/praxi-browser` when you use `install-linux.sh --with-desktop`); until then the
+  download is wasted disk space. If the browser is installed but cannot start, the message says
+  why: missing system libraries (install them, or run `sudo ./install-linux.sh --update
+  --with-desktop`), or that sandbox/AppArmor block. Praxi does not switch the browser sandbox off
+  to make it start (Chrome only runs without it when the service itself runs as root).
 - **Free RAM (`free_ram`)** on Linux reads `MemAvailable` from `/proc/meminfo`
   and warns below 512 MiB (suggesting lowering `limits.max_computer_runs` in
   `host.toml`).

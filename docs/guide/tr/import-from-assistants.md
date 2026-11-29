@@ -19,3 +19,21 @@ uygular; `bot import detect` ve `bot import run` aynı işi terminalden yapar
 
 Praxi, sormadan botların veya anahtarların üzerine yazmaz. Sırlar, taşımayı
 seçmediğin sürece diğer uygulamanın deposunda kalabilir.
+
+## Terminalden (`bot import`)
+
+`bot import detect`, **senin** ana klasörünü (komutu çalıştıran sürecin `HOME`
+değeri) tarar ve hiçbir şey yazmaz. `bot import run` aynı tür önizlemeyi gösterir;
+`--yes` ise içe aktarmayı **daemon üzerinden** yapar ve daemon **kendi
+kullanıcısının** ana klasörünü tarar (sunucuda: SSH ile girdiğin kullanıcı değil,
+`praxi`). `--server` yalnızca eşleşmiş sunucunun dosyalarını kastettiğinde kullan.
+Onaylamadan önce önizlemedeki yolları karşılaştır.
+
+Önizleme gizli değerlerin gizli bilgi deposuna gideceğini söyleyebilir. Bu, terminalde
+her değeri tek tek onayladığında ya da `--yes` ile birlikte **`--move-secrets`**
+verdiğinde olur. Betikte (TTY yok) MCP yapılandırmalarındaki sırlar `--move-secrets`
+olmadan dışarıda kalır; komut neyin atlandığını listeler.
+
+İçe aktarılan MCP sunucuları **kapalı** gelir. Sohbetler, oturum açma bilgileri ve
+API anahtarları asla kopyalanmaz. Düşük riskten yüksek not alan beceriler atlanır;
+bkz. [`bot import`](cli-reference.md#bot-import).

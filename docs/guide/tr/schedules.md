@@ -18,7 +18,9 @@
 ### Sözcüklerle yazmak
 
 Zamanı kendin anlatmak için **Diğer**'i seç. İngilizce ve Türkçe çalışır; örneğin `every weekday at 9`,
-`her gün 09:00`, `hafta içi her sabah 8`, `in 30 minutes`. Hiçbir şey bir yapay zekâ modeline tahmin ettirilmez:
+`her gün 09:00`, `every monday at 8`, `in 30 minutes`. (`hafta içi her sabah 8` gibi
+bileşik Türkçe ifadeler çözümleyici tabloda yok; `every weekday at 8` ya da
+`her gün 09:00` kullan.) Hiçbir şey bir yapay zekâ modeline tahmin ettirilmez:
 sabit bir kurallar kümesi sözcüklerini okur. Neyin anlaşıldığını ve sonraki çalışma zamanlarını her zaman önce görürsün;
 onaylamak için **Oluştur**'a yeniden bas. Sözcükler anlaşılmazsa bunu söyleyen bir mesaj alırsın; o zaman seçenek düğmelerini kullan.
 
