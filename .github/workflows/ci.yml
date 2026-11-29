@@ -69,6 +69,9 @@ jobs:
       - name: Check every guide page is linked from the guide index
         run: python3 scripts/check_guide_index.py
 
+      - name: Test experimental ARM64 checks
+        run: python3 -B -m unittest discover -s scripts/tests -p test_windows_arm64.py -v
+
       - name: Test CI report parser
         run: |
           python3 -m unittest discover -s scripts/tests -p test_ci_report.py -v
@@ -570,8 +573,15 @@ jobs:
           path: ${{ runner.temp }}/desktop-smoke/
           retention-days: 7
 
+  # Keep ARM64 outside ci-result until the runner is stable (#177).
+  windows-arm64:
+    name: Windows ARM64 (experimental)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    uses: ./.github/workflows/windows-arm64.yml
+
   # The one check to require in branch protection. It always runs, and it succeeds only when
-  # every job above either succeeded or was skipped on purpose (a docs-only change).
+  # every required job either succeeded or was skipped on purpose (a docs-only change).
   ci-result:
     name: ci-result
     if: always()

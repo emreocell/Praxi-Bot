@@ -870,6 +870,37 @@ allow = [\"fs_*\", \"web_*\"]
     }
 }
 
+#[test]
+fn the_report_tool_needs_fs_write_to_be_allowed_for_the_bot() {
+    let report = builtin_tools::WEB_RESEARCH_REPORT;
+    let cat = tool_registry::PermissionCategory::Fs;
+    let web_only = profile(
+        "[tools]
+allow = [\"web_*\"]
+",
+    );
+    assert!(web_only.tool_visible(report));
+    assert!(
+        !web_only.spec_visible(report, cat),
+        "no fs_write, no report file"
+    );
+    assert!(web_only.spec_visible("web_research", cat));
+    let no_write = profile(
+        "[tools]
+exclude = [\"fs_write\"]
+",
+    );
+    assert!(!no_write.spec_visible(report, cat));
+    assert!(no_write.spec_visible("fs_read", cat));
+    let both = profile(
+        "[tools]
+allow = [\"fs_write\", \"web_*\"]
+",
+    );
+    assert!(both.spec_visible(report, cat));
+    assert!(profile("").spec_visible(report, cat));
+}
+
 #[tokio::test]
 async fn independent_reads_run_concurrently_in_one_step() {
     let env = setup();
@@ -3072,6 +3103,118 @@ async fn script_inner_calls_ask_for_approval_interactively() {
         .unwrap();
     assert_eq!(lp.wait(run).await.unwrap(), RunState::Succeeded);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "hi");
+}
+
+struct ReportAccess(std::path::PathBuf);
+impl builtin_tools::FsAccessProvider for ReportAccess {
+    fn scope(&self, _: Option<&str>) -> builtin_tools::FsScope {
+        builtin_tools::FsScope::Folders(Vec::new())
+    }
+    fn workspaces_root(&self) -> Option<std::path::PathBuf> {
+        self.0.parent().map(std::path::Path::to_path_buf)
+    }
+    fn bot_workspace(&self, _: Option<&str>) -> Option<std::path::PathBuf> {
+        Some(self.0.clone())
+    }
+}
+
+struct ReportLedger;
+impl builtin_tools::provenance::Provenance for ReportLedger {
+    fn is_marked(&self, _: &str) -> bool {
+        false
+    }
+    fn mark(&self, _: &str, _: bool, _: &str) {}
+}
+
+async fn report_inner_write_requires_its_own_approval(approve_write: bool) {
+    use builtin_tools::web_tools::research::{Pack, PackSource, new_id, put_pack};
+    let env = setup();
+    let workspace = env.dir.path().join("workspaces").join("bot");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let pack = Pack {
+        id: new_id(),
+        bot_id: Some(env.bot.to_string()),
+        question: "Question".into(),
+        sources: vec![PackSource {
+            n: 1,
+            url: "https://example.com/".into(),
+            title: "Source".into(),
+        }],
+    };
+    put_pack(None, &pack);
+    let fake = Fake::new(vec![
+        calls(&[(
+            "c1",
+            "web_research_report",
+            json!({
+                "research_id": pack.id, "title": "Report", "text": "The source presents a clear and detailed finding about this question, and its evidence supports the conclusion described in this report.[1]"
+            }),
+        )]),
+        text("done"),
+    ]);
+    let mut policy = Policy::approve_destructive();
+    policy.categories.insert(
+        PermissionCategory::Fs,
+        permission_engine::Rule::new(permission_engine::Level::Ask),
+    );
+    let mut config = builtin_cfg(&env, Arc::new(NoGate));
+    config.fs_access = Some(Arc::new(ReportAccess(workspace.clone())));
+    config.fs_home = Some(env.dir.path().to_path_buf());
+    config.provenance = Some(Arc::new(ReportLedger));
+    let lp = make_loop(&env.storage, env.bot, &fake, &[], profile(""), cfg(policy))
+        .with_builtin_tools(config);
+    lp.sh.grants.lock().always.push(crate::Grant {
+        bot_id: env.bot,
+        target: GrantTarget::Tool("web_research_report".into()),
+        granted_at_ms: 0,
+        computer: None,
+        inert: false,
+    });
+    let mut rx = lp.subscribe();
+    let run = lp.run_turn(env.chat, "report").unwrap();
+    let Event::ApprovalNeeded(inner) =
+        until(&mut rx, |e| matches!(e, Event::ApprovalNeeded(_))).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(inner.tool_name, "fs_write");
+    assert_eq!(
+        inner
+            .details
+            .as_ref()
+            .and_then(|d| d.get("research_report"))
+            .and_then(serde_json::Value::as_bool),
+        Some(true)
+    );
+    assert!(
+        std::fs::read_dir(workspace.join("research"))
+            .unwrap()
+            .next()
+            .is_none()
+    );
+    if approve_write {
+        lp.approve(inner.call_id, ApprovalScope::Once, env.user)
+            .unwrap();
+    } else {
+        lp.deny(inner.call_id, env.user, Some("no".into())).unwrap();
+    }
+    assert_eq!(lp.wait(run).await.unwrap(), RunState::Succeeded);
+    assert_eq!(
+        std::fs::read_dir(workspace.join("research"))
+            .unwrap()
+            .count(),
+        usize::from(approve_write)
+    );
+}
+
+#[tokio::test]
+async fn report_grant_does_not_waive_fs_write_approval() {
+    report_inner_write_requires_its_own_approval(true).await;
+}
+
+#[tokio::test]
+async fn denying_report_inner_write_prevents_the_file() {
+    report_inner_write_requires_its_own_approval(false).await;
 }
 
 #[tokio::test]
@@ -8012,7 +8155,7 @@ async fn pre_058_paused_run_with_unknown_origin_fails_closed_after_migration() {
             ALTER TABLE bots DROP COLUMN version;
             DROP TABLE bot_skill_assignment;
             DROP TABLE bot_skill_assignment_state;
-            DROP TABLE IF EXISTS file_provenance;
+            DROP TABLE IF EXISTS file_provenance; DROP TABLE IF EXISTS bot_delete_cleanup;
             DROP TABLE trusted_folders;
             DROP TABLE bot_spend_limits;
             DROP TABLE incoming_webhook_seen;
@@ -9151,6 +9294,52 @@ async fn settle(lp: &AgentLoop, env: &Env, runs: usize) {
         "runs did not settle: {:?}",
         env.storage.list_runs(env.user).unwrap()
     );
+}
+
+/// A mentioned bot's run alive in the chat counts as a live run of the chat's own bot when its
+/// chats are named (deleting that bot waits for it), and only then.
+#[tokio::test]
+async fn a_live_mention_run_counts_for_the_bot_whose_chat_it_is_in() {
+    let env = setup();
+    let guest = BotId::new();
+    env.storage
+        .insert_bot(&Bot {
+            id: guest,
+            user_id: env.user,
+            name: "Atlas".into(),
+            config: json!({}),
+            created_at_ms: now_ms(),
+        })
+        .unwrap();
+    let fake = Fake::new(vec![text("from atlas")]);
+    let lp = make_loop(
+        &env.storage,
+        env.bot,
+        &fake,
+        &[],
+        profile(""),
+        cfg(Policy::full()),
+    );
+    lp.add_profile(guest, profile(""));
+    let Delivery::NewTurn(run) = lp
+        .send_user_message(env.chat, "@Atlas check this", MessageMode::Queue)
+        .unwrap()
+    else {
+        panic!("expected a new turn")
+    };
+    lp.wait(run).await.unwrap();
+    assert!(!lp.bot_has_live_run(env.bot, &[env.chat]));
+    // The same run, alive in the loop again (as while it is answering).
+    let row = env.storage.get_run(run).unwrap().unwrap();
+    assert_eq!(row.bot_id, guest);
+    lp.sh.ctx(&row).unwrap();
+    assert!(lp.bot_has_live_run(guest, &[]));
+    assert!(lp.bot_has_live_run(env.bot, &[env.chat]));
+    assert!(
+        !lp.bot_has_live_run(env.bot, &[]),
+        "not the chat bot's own run"
+    );
+    lp.sh.runs.lock().remove(&run);
 }
 
 #[tokio::test]

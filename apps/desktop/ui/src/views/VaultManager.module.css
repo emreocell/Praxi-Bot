@@ -372,9 +372,10 @@
   text-overflow: ellipsis;
 }
 
+/* De-emphasized URL under the site name: secondary ink stays >=4.5:1 on the glass row plate (muted dipped to 4.38 on clay). */
 .rowSub {
   font-size: var(--font-size-xs);
-  color: var(--color-text-muted);
+  color: var(--color-text-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
