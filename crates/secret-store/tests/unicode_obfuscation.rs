@@ -25,6 +25,15 @@ fn password_spellings() -> Vec<(&'static str, String)> {
         ("combining grapheme joiner", "pass\u{034F}word".into()),
         ("variation selector", "pass\u{FE0F}word".into()),
         ("tag character", "pass\u{E0041}word".into()),
+        ("line separator", "pass\u{2028}word".into()),
+        ("paragraph separator", "pass\u{2029}word".into()),
+        // ASCII-only text: nothing but a control character splits the word.
+        ("NUL", "pass\u{0000}word".into()),
+        ("backspace", "pass\u{0008}word".into()),
+        ("vertical tab", "pass\u{000B}word".into()),
+        ("form feed", "pass\u{000C}word".into()),
+        ("escape", "pa\u{001B}ss\u{001B}word".into()),
+        ("DEL", "pass\u{007F}word".into()),
         ("full-width letters", "ｐａｓｓｗｏｒｄ".into()),
         (
             "mathematical bold letters (NFKC)",
@@ -232,10 +241,49 @@ fn ordinary_text_in_other_scripts_is_not_a_secret() {
     }
 }
 
+/// Ordinary ASCII text with line breaks and tabs is folded now (a control
+/// character can split a keyword), so it must still come out clean.
+#[test]
+fn ordinary_multi_line_and_tab_separated_text_is_not_a_secret() {
+    let r = Redactor::new();
+    for text in [
+        "Hello,\nthe build finished.\nPlease check the logs\nand reply when done.\n",
+        "Hello,\r\nthe build finished.\r\nSee you at the pass\r\nword list review.\r\n",
+        "name\temail\tcity\nAda\tada@example.com\tParis\nGrace\tgrace@example.com\tNYC\n",
+        "pass\tword\tlist\ttoken\tring\nthe password\n\nreset page\n",
+        "fn main() {\n\tlet token_ring = 1;\n\tprintln!(\"hi\");\n}\n",
+        "a line\u{2028}and another\u{2029}and a third",
+        "id\tstatus\n1\tok\n2\tfailed\n",
+    ] {
+        assert!(detect_secrets(text).is_empty(), "{text:?}");
+        assert!(screen_inbound(text).is_none(), "{text:?}");
+        assert!(scan_text(text).is_empty(), "{text:?}");
+        assert!(!r.contains_secret(text), "{text:?}");
+        assert_eq!(r.redact(text), text, "{text:?}");
+    }
+}
+
+/// A secret on its own line in a multi-line text is masked and nothing around
+/// it is touched.
+#[test]
+fn a_labelled_password_inside_multi_line_text_is_masked_alone() {
+    let text = format!("Hi,\nthe pass\u{000B}word: {PASSWORD_VALUE}\nthanks\n");
+    let found = detect_secrets(&text);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].slice(&text), Some(PASSWORD_VALUE));
+    let cut = redact_candidates(&text, &found);
+    assert!(cut.starts_with("Hi,\nthe pass\u{000B}word: "), "{cut}");
+    assert!(cut.ends_with("\nthanks\n"), "{cut}");
+}
+
 #[test]
 fn fold_for_detection_is_empty_for_text_it_leaves_alone() {
     for text in ["plain", "Şifre 密码 😀 café", ""] {
         assert!(fold_for_detection(text).is_empty(), "{text}");
     }
     assert_eq!(fold_for_detection("a\u{200B}b"), vec!["ab", "a b"]);
+    // ASCII with a control character is folded: the control is dropped.
+    assert_eq!(fold_for_detection("pass\u{000B}word"), vec!["password"]);
+    // Tab, line feed and carriage return are ordinary separators: kept.
+    assert_eq!(fold_for_detection("a\tb\nc\r\n"), Vec::<String>::new());
 }

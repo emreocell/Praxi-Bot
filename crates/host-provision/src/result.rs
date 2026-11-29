@@ -132,37 +132,39 @@ pub fn redact(text: &str) -> String {
     for raw in text.lines() {
         let line: String = strip_ansi(raw);
         // Invisible characters inside a keyword and full-width letters must not
-        // hide it: `pass<ZWSP>word=x` is a password line.
-        let line = secret_store::fold_for_detection(&line)
-            .into_iter()
-            .next()
-            .unwrap_or(line);
-        if line.contains("-----BEGIN") {
+        // hide it: `pass<ZWSP>word=x` is a password line. A marker line is
+        // judged in every folded spelling of the line.
+        let folds = secret_store::fold_for_detection(&line);
+        let seen = |marker: &str| line.contains(marker) || folds.iter().any(|f| f.contains(marker));
+        if seen("-----BEGIN") {
             in_key = true;
         }
         if in_key {
-            if line.contains("-----END") {
+            if seen("-----END") {
                 in_key = false;
                 out.push("<private key block redacted>".to_owned());
             }
             continue;
         }
-        let lower = line.to_ascii_lowercase();
-        let hit = KEYWORDS
-            .iter()
-            .filter_map(|k| lower.find(k).map(|i| i + k.len()))
-            .min();
-        let line = match hit {
-            Some(end)
-                if line.len() > end
-                    && !line[end..].trim().is_empty()
-                    && lower.contains(['=', ':', '"']) =>
-            {
-                format!("{} <redacted>", &line[..end])
-            }
-            _ => line,
-        };
-        out.push(mask_tokens(&line));
+        // The keyword mask runs on the line and on each folded copy of it.
+        out.push(secret_store::mask_folded(&line, |l| {
+            let lower = l.to_ascii_lowercase();
+            let hit = KEYWORDS
+                .iter()
+                .filter_map(|k| lower.find(k).map(|i| i + k.len()))
+                .min();
+            let masked = match hit {
+                Some(end)
+                    if l.len() > end
+                        && !l[end..].trim().is_empty()
+                        && lower.contains(['=', ':', '"']) =>
+                {
+                    format!("{} <redacted>", &l[..end])
+                }
+                _ => l.to_owned(),
+            };
+            mask_tokens(&masked)
+        }));
     }
     out.join("\n")
 }
@@ -263,6 +265,7 @@ mod tests {
             "\u{202E}token\u{202C}: hunter2",
             "ｐａｓｓｗｏｒｄ=hunter2",
             "Ｐａｓｓｗｏｒｄ: hunter2",
+            "pass\u{2028}word=hunter2",
         ] {
             let out = redact(line);
             assert!(!out.contains("hunter2"), "{line:?}: {out:?}");

@@ -26,6 +26,7 @@ const INVISIBLE_RANGES: ReadonlyArray<readonly [number, number]> = [
   [0x17b4, 0x17b5], // Khmer inherent vowels
   [0x180b, 0x180f], // Mongolian variation selectors and vowel separator
   [0x200b, 0x200f], // zero-width space, joiners, direction marks
+  [0x2028, 0x2029], // line and paragraph separators: never in the middle of a word
   [0x202a, 0x202e], // bidi embeddings and overrides
   [0x2060, 0x206f], // word joiner, invisible operators, isolates, deprecated controls
   [0x3164, 0x3164], // Hangul filler
@@ -41,6 +42,16 @@ const INVISIBLE_RANGES: ReadonlyArray<readonly [number, number]> = [
   [0xe0000, 0xe007f], // tag characters
   [0xe0100, 0xe01ef] // supplementary variation selectors
 ];
+
+/**
+ * An ASCII control that splits a keyword (`pass`, VT, `word`) without being a separator of ordinary text:
+ * everything below the space except tab, line feed and carriage return, plus DEL. Those three stay,
+ * because dropping them would glue a value onto the next line. Keep in step with `is_dropped_control`
+ * in crates/secret-store/src/fold.rs.
+ */
+function isDroppedControlCode(cp: number): boolean {
+  return (cp < 0x20 && cp !== 0x09 && cp !== 0x0a && cp !== 0x0d) || cp === 0x7f;
+}
 
 /** A combining mark composes with the character before it, so the two are folded as one piece. */
 const MARK = /^\p{M}$/u;
@@ -76,6 +87,12 @@ export function isInvisible(ch: string): boolean {
   return isInvisibleCode(ch.codePointAt(0) ?? 0);
 }
 
+/** True for a character the dropped copy leaves out: an invisible character or a keyword-splitting control. */
+function isDropped(ch: string): boolean {
+  const cp = ch.codePointAt(0) ?? 0;
+  return isDroppedControlCode(cp) || isInvisibleCode(cp);
+}
+
 function hasInvisible(text: string): boolean {
   for (const ch of text) {
     if (isInvisible(ch)) return true;
@@ -92,21 +109,23 @@ function dropInvisible(text: string): string {
 }
 
 function build(text: string, invisibleAsSpace: boolean): Folded | null {
-  let ascii = true;
+  // Plain ASCII without a keyword-splitting control has nothing to fold.
+  let foldable = false;
   for (let k = 0; k < text.length; k++) {
-    if (text.charCodeAt(k) >= 0x80) {
-      ascii = false;
+    const c = text.charCodeAt(k);
+    if (c >= 0x80 || isDroppedControlCode(c)) {
+      foldable = true;
       break;
     }
   }
-  if (ascii) return null;
+  if (!foldable) return null;
   let out = "";
   const edits: Edit[] = [];
   let i = 0;
   while (i < text.length) {
     // A run of plain ASCII is copied whole.
     let j = i;
-    while (j < text.length && text.charCodeAt(j) < 0x80) j++;
+    while (j < text.length && text.charCodeAt(j) < 0x80 && !isDroppedControlCode(text.charCodeAt(j))) j++;
     if (j > i) {
       out += text.slice(i, j);
       i = j;
@@ -116,7 +135,7 @@ function build(text: string, invisibleAsSpace: boolean): Folded | null {
     const start = i;
     let end = i + first.length;
     const normStart = out.length;
-    if (isInvisible(first)) {
+    if (isDropped(first)) {
       if (invisibleAsSpace) out += " ";
       edits.push({ normStart, normEnd: out.length, origStart: start, origEnd: end });
       i = end;
@@ -124,7 +143,7 @@ function build(text: string, invisibleAsSpace: boolean): Folded | null {
     }
     while (end < text.length) {
       const next = String.fromCodePoint(text.codePointAt(end) as number);
-      if (isInvisible(next) || !MARK.test(next)) break;
+      if (isDropped(next) || !MARK.test(next)) break;
       end += next.length;
     }
     const piece = text.slice(start, end);

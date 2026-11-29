@@ -230,15 +230,14 @@ fn safe_output(bytes: &[u8]) -> String {
         regex::Regex::new(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]+").expect("valid pattern")
     });
     let text = String::from_utf8_lossy(bytes);
-    // Invisible characters and full-width letters must not hide a keyword.
-    let text: String = secret_store::fold_for_detection(&text)
-        .into_iter()
-        .next()
-        .unwrap_or_else(|| text.into_owned());
-    let text = redactor.redact(&text);
-    let text = userinfo.replace_all(&text, "${1}[REDACTED]@");
-    let text = bearer.replace_all(&text, "${1}[REDACTED]");
-    let text = keyed.replace_all(&text, "${1}[REDACTED]");
+    // Invisible characters and full-width letters must not hide a keyword: the
+    // masks run on the text and on each of its folded spellings.
+    let text = secret_store::mask_folded(&text, |t| {
+        let t = redactor.redact(t);
+        let t = userinfo.replace_all(&t, "${1}[REDACTED]@");
+        let t = bearer.replace_all(&t, "${1}[REDACTED]");
+        keyed.replace_all(&t, "${1}[REDACTED]").into_owned()
+    });
     text.chars()
         .filter(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))
         .collect()
@@ -266,6 +265,9 @@ mod tests {
             "\u{202E}api_key\u{202C}=hunter2",
             "ｔｏｋｅｎ=hunter2",
             "Bea\u{200B}rer abcdefghijklmnopqrstuvwx",
+            // A hidden character that stands for the space: only the spaced copy reads it.
+            "Bearer\u{200B}abcdefghijklmnopqrstuvwx",
+            "to\u{000B}ken=hunter2",
         ] {
             let out = safe_output(line.as_bytes());
             assert!(out.contains("[REDACTED]"), "{line:?}: {out:?}");

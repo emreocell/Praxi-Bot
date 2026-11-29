@@ -47,7 +47,7 @@ pub use fill::{
     PASSWORD_MAX_LEN, PASSWORD_MIN_LEN, TOTP_REF_PREFIX, ValueHook, VaultKind, canonical_origin,
     generate_password, metadata_path, sanitize_label, totp_reference, validate_fill_name,
 };
-pub use fold::{fold_for_detection, is_invisible, strip_invisible};
+pub use fold::{fold_for_detection, is_invisible, mask_folded, strip_invisible};
 pub use keyring_store::KeyringStore;
 pub use memory::MemoryStore;
 pub use open::{

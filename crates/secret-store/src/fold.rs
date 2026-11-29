@@ -19,7 +19,15 @@
 //! matched case-insensitively by the detectors, while a key body such as
 //! `AKIA...` is case-sensitive by definition.
 //!
-//! Pure ASCII text has nothing to fold and is never copied.
+//! ASCII control characters (NUL, backspace, vertical tab, form feed, escape,
+//! DEL, ...) split a keyword just as well (`pass\u{000B}word`) and are dropped
+//! too. Tab, line feed and carriage return are not: they are the separators of
+//! ordinary text, and dropping them would glue a value onto the next line
+//! (`password: hunter2\nthanks` would read `hunter2thanks`). A keyword split
+//! by one of those three still reads as two words to a person.
+//!
+//! ASCII text without such a control character has nothing to fold and is
+//! never copied.
 
 use std::ops::Range;
 
@@ -53,6 +61,9 @@ pub fn is_invisible(c: char) -> bool {
         | '\u{180B}'..='\u{180F}'
         // Zero-width space / joiners, direction marks.
         | '\u{200B}'..='\u{200F}'
+        // Line and paragraph separators: they never show in the middle of a
+        // word, so a keyword split by one reads as that keyword.
+        | '\u{2028}'..='\u{2029}'
         // Bidi embeddings and overrides (LRE, RLE, PDF, LRO, RLO).
         | '\u{202A}'..='\u{202E}'
         // Word joiner, invisible operators, isolates, deprecated controls.
@@ -77,6 +88,17 @@ pub fn is_invisible(c: char) -> bool {
         | '\u{E0000}'..='\u{E007F}'
         | '\u{E0100}'..='\u{E01EF}'
     )
+}
+
+/// An ASCII control that splits a keyword (`pass\u{000B}word`) without being
+/// one of the separators of ordinary text (tab, line feed, carriage return).
+fn is_dropped_control(c: char) -> bool {
+    c.is_ascii_control() && !matches!(c, '\t' | '\n' | '\r')
+}
+
+/// True when ASCII `text` has something to fold after all.
+fn has_dropped_control(text: &str) -> bool {
+    text.chars().any(is_dropped_control)
 }
 
 /// `text` without its invisible characters ([`is_invisible`]). Borrowed when
@@ -110,13 +132,13 @@ pub(crate) struct Folded {
 }
 
 impl Folded {
-    /// Fold `text`; `None` when folding changes nothing (all of ASCII, or
-    /// non-ASCII text that is already in folded form), so the caller scans the
-    /// original. With `invisible_as_space`, an invisible character becomes a
-    /// space instead of vanishing, which reads `password\u{200B}is x` as the
-    /// words it was meant to be.
+    /// Fold `text`; `None` when folding changes nothing (ASCII without control
+    /// characters, or non-ASCII text that is already in folded form), so the
+    /// caller scans the original. With `invisible_as_space`, an invisible
+    /// character or ASCII control becomes a space instead of vanishing, which
+    /// reads `password\u{200B}is x` as the words it was meant to be.
     pub(crate) fn new(text: &str, invisible_as_space: bool) -> Option<Self> {
-        if text.is_ascii() {
+        if text.is_ascii() && !has_dropped_control(text) {
             return None;
         }
         let mut out = String::with_capacity(text.len());
@@ -125,7 +147,7 @@ impl Folded {
         while let Some((start, first)) = chars.next() {
             let norm_start = out.len();
             let mut end = start + first.len_utf8();
-            if is_invisible(first) {
+            if is_invisible(first) || is_dropped_control(first) {
                 if invisible_as_space {
                     out.push(' ');
                 }
@@ -247,6 +269,35 @@ pub fn fold_for_detection(text: &str) -> Vec<String> {
     folds(text).into_iter().map(|f| f.text).collect()
 }
 
+/// Run a `mask` that works on plain strings (a keyword mask, a regex) over
+/// `text` read in every folded spelling, and return the masked text.
+///
+/// `mask` runs on `text` as it is, then on each folded copy of that result
+/// ([`fold_for_detection`]); the first copy it changes gives the result. So a
+/// secret that only one spelling shows (`Bearer<ZWSP>abc` reads as two words
+/// with the invisible character as a space, as one with it dropped) is masked.
+/// The result is always a folded spelling (invisible characters dropped), as
+/// these display sinks always showed, never the original: use it for display
+/// and logs, never to store.
+///
+/// When both folded copies have something to mask, the first (invisible
+/// characters dropped) wins and a secret that only the other shows stays in
+/// the output: a caller that needs every hit uses the spans of
+/// [`crate::detect_secrets`] instead.
+pub fn mask_folded(text: &str, mask: impl Fn(&str) -> String) -> String {
+    let own = mask(text);
+    let folds = fold_for_detection(&own);
+    let first = folds.first().cloned();
+    folds
+        .into_iter()
+        .find_map(|f| {
+            let m = mask(&f);
+            (m != f).then_some(m)
+        })
+        .or(first)
+        .unwrap_or(own)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,6 +311,45 @@ mod tests {
             fold_for_detection("Merhaba dünya, 你好 👋"),
             Vec::<String>::new()
         );
+    }
+
+    #[test]
+    fn ascii_control_characters_are_folded_and_line_separators_are_invisible() {
+        // Every C0 control and DEL but tab, line feed and carriage return
+        // splits a keyword in ASCII-only text.
+        for b in (0u8..=0x1F).chain([0x7F]) {
+            if matches!(b, b'\t' | b'\n' | b'\r') {
+                continue;
+            }
+            let t = format!("pass{}word", char::from(b));
+            let f = Folded::new(&t, false).unwrap_or_else(|| panic!("{b:#04x}"));
+            assert_eq!(f.text, "password", "{b:#04x}");
+            assert_eq!(&t[f.span(0..8)], t, "{b:#04x}");
+            assert_eq!(fold_for_detection(&t), vec!["password"], "{b:#04x}");
+        }
+        // U+2028 / U+2029 are invisible, so they also get a spaced copy.
+        assert!(is_invisible('\u{2028}') && is_invisible('\u{2029}'));
+        assert_eq!(
+            fold_for_detection("pass\u{2028}word"),
+            vec!["password", "pass word"]
+        );
+        // The spaced copy turns an ASCII control into a space as well.
+        let t = "a\u{000B}b\u{200B}c";
+        assert_eq!(Folded::new(t, false).unwrap().text, "abc");
+        assert_eq!(Folded::new(t, true).unwrap().text, "a b c");
+        // The separators of ordinary text stay: nothing to fold.
+        assert!(Folded::new("one\ttwo\r\nthree\n", false).is_none());
+        assert_eq!(
+            fold_for_detection("one\ttwo\r\nthree\n"),
+            Vec::<String>::new()
+        );
+        // Next to a real control they are kept, and spans still map back.
+        let t = "one\ttwo\u{000B}three\nfour";
+        let f = Folded::new(t, false).unwrap();
+        assert_eq!(f.text, "one\ttwothree\nfour");
+        let at = f.text.find("three").unwrap();
+        assert_eq!(&t[f.span(at..at + 5)], "three");
+        assert_eq!(&t[f.span(3..at + 5)], "\ttwo\u{000B}three");
     }
 
     #[test]
@@ -308,6 +398,18 @@ mod tests {
         assert_eq!(f.text, "x kg y");
         assert_eq!(&t[f.span(2..3)], "㎏");
         assert_eq!(&t[f.span(3..4)], "㎏");
+    }
+
+    #[test]
+    fn mask_folded_tries_every_copy_and_keeps_text_nothing_masks() {
+        let bearer = |s: &str| s.replace("Bearer abc", "Bearer [x]");
+        // Dropped: `Bearerabc`; spaced: `Bearer abc`: only the second masks.
+        assert_eq!(mask_folded("a Bearer\u{200B}abc", bearer), "a Bearer [x]");
+        // The text as it is wins when it has something to mask.
+        assert_eq!(mask_folded("Bearer abc \u{200B}", bearer), "Bearer [x] ");
+        // Nothing to mask: the dropped copy comes back (the text, when there is nothing to fold).
+        assert_eq!(mask_folded("pl\u{200B}ain", bearer), "plain");
+        assert_eq!(mask_folded("plain", bearer), "plain");
     }
 
     #[test]

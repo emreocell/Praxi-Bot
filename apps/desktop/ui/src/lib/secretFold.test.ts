@@ -31,6 +31,15 @@ const PASSWORD_SPELLINGS: Array<[string, string]> = [
   ["combining grapheme joiner", "pass\u{034F}word"],
   ["variation selector", "pass\u{FE0F}word"],
   ["tag character", "pass\u{E0041}word"],
+  ["line separator", "pass\u{2028}word"],
+  ["paragraph separator", "pass\u{2029}word"],
+  // ASCII-only text: nothing but a control character splits the word.
+  ["NUL", "pass\u{0000}word"],
+  ["backspace", "pass\u{0008}word"],
+  ["vertical tab", "pass\u{000B}word"],
+  ["form feed", "pass\u{000C}word"],
+  ["escape", "pa\u{001B}ss\u{001B}word"],
+  ["DEL", "pass\u{007F}word"],
   ["full-width letters", "ｐａｓｓｗｏｒｄ"],
   ["mathematical bold letters (NFKC)", "\u{1D429}\u{1D41A}\u{1D42C}\u{1D42C}\u{1D430}\u{1D428}\u{1D42B}\u{1D41D}"],
   ["upper case", "PASSWORD"],
@@ -142,8 +151,28 @@ test("folding drops invisible characters, turns them into spaces, and maps spans
   assert.equal("x ㎏ y".slice(kg.start(3), kg.end(4)), "㎏");
 });
 
+test("ordinary multi-line and tab-separated text is not a secret and is not copied", () => {
+  for (const text of [
+    "Hello,\nthe build finished.\nPlease check the logs\nand reply when done.\n",
+    "Hello,\r\nthe build finished.\r\nSee you at the pass\r\nword list review.\r\n",
+    "name\temail\tcity\nAda\tada@example.com\tParis\nGrace\tgrace@example.com\tNYC\n",
+    "pass\tword\tlist\ttoken\tring\nthe password\n\nreset page\n",
+    "fn main() {\n\tlet token_ring = 1;\n}\n"
+  ]) {
+    assert.deepEqual(detectSecrets(text), [], JSON.stringify(text));
+    assert.deepEqual(foldedTexts(text), [], JSON.stringify(text));
+  }
+  // A real control is dropped and the value stays cut at the line end.
+  const text = `Hi,\nthe pass\u{000B}word: ${PASSWORD_VALUE}\nthanks\n`;
+  const found = detectSecrets(text);
+  assert.equal(found.length, 1, JSON.stringify(found));
+  assert.equal(text.slice(found[0].start, found[0].end), PASSWORD_VALUE);
+  const [dropped] = foldedTexts("a\u{000B}b\tc");
+  assert.equal(dropped.text, "ab\tc");
+});
+
 test("isInvisible knows the format characters", () => {
-  for (const c of [ZWSP, "\u{200D}", SHY, RLO, "\u{2066}", BOM, "\u{2060}", "\u{FE0F}", "\u{E0041}"]) {
+  for (const c of [ZWSP, "\u{200D}", SHY, RLO, "\u{2066}", BOM, "\u{2060}", "\u{FE0F}", "\u{E0041}", "\u{2028}", "\u{2029}"]) {
     assert.ok(isInvisible(c), JSON.stringify(c));
   }
   for (const c of ["a", " ", "ş", "中", "😀", "-"]) assert.ok(!isInvisible(c), c);

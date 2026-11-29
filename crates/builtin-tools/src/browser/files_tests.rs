@@ -594,8 +594,38 @@ fn invisible_and_full_width_characters_do_not_hide_a_secret_file() {
     ] {
         assert!(secret_file_reason(&make(rel, body)).is_some(), "{rel}");
     }
+    // Provider prefixes are read in any letter case, as the memory store does, and a hidden
+    // character that only reads as a space in one folded spelling does not matter either.
+    for (rel, body) in [
+        ("f.txt", "key id: akiaIOSFODNN7EXAMPLE"),
+        ("g.txt", "key id: AsIAIOSFODNN7EXAMPLE"),
+        (
+            "h.txt",
+            "token GHP_0123456789abcdefghijklmnopqrstuvwxyz0123",
+        ),
+        ("i.txt", "Sk-Ant-0123456789abcdefghijklmnopqrstuvwxyz"),
+        ("j.txt", "slack XOXB-0123456789abcdefghijkl"),
+        // ASCII control characters and line separators split a keyword too.
+        ("k.txt", "-----BEGIN RSA PRIVATE\u{000B} KEY-----"),
+        ("l.txt", "aws_sec\u{0000}ret_access_key = abc"),
+        (
+            "m.txt",
+            "key g\u{000C}hp_0123456789abcdefghijklmnopqrstuvwxyz0123",
+        ),
+        (
+            "n.txt",
+            "token g\u{2028}hp_0123456789abcdefghijklmnopqrstuvwxyz0123",
+        ),
+    ] {
+        assert!(secret_file_reason(&make(rel, body)).is_some(), "{rel}");
+    }
     for (rel, body) in [
         ("Türkçe özet.txt", "Merhaba dünya 😀 zero\u{200B}width"),
+        (
+            "notes.txt",
+            "Skills: sk-learn and ghp notes, akia is a word\nline two\n",
+        ),
+        ("table.tsv", "name\temail\nAda\tada@example.com\n"),
         ("笔记.md", "中文内容，没有密钥"),
         ("ｆｕｌｌ.txt", "ｆｕｌｌ ｗｉｄｔｈ"),
     ] {
