@@ -39,7 +39,9 @@ fn layout() -> Layout {
     );
     let token = home.join(".gemini/antigravity-cli");
     std::fs::create_dir_all(&token).unwrap();
-    std::fs::write(token.join("antigravity-oauth-token"), "SENTINEL_TOKEN").unwrap();
+    let token_file = token.join("antigravity-oauth-token");
+    std::fs::write(&token_file, "SENTINEL_TOKEN").unwrap();
+    std::fs::set_permissions(&token_file, std::fs::Permissions::from_mode(0o600)).unwrap();
     // Private, like the service's own home: nobody but the owner can write any folder of it
     // (the temp directory and what `create_dir_all` makes may be group-writable here).
     for dir in [
@@ -115,7 +117,10 @@ fn status_in_words_says_what_to_run_for_each_cli() {
     assert!(out.status.success(), "{out:?}");
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.contains("looked up as"), "{text}");
-    assert!(text.contains("sign-in file found (not checked)"), "{text}");
+    assert!(
+        text.contains("signed in (seen locally, not verified)"),
+        "{text}"
+    );
     assert!(text.contains("login agy"), "{text}");
     assert!(text.contains("install codex"), "{text}");
 }
