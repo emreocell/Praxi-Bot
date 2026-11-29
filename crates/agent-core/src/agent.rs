@@ -246,6 +246,7 @@ impl AgentLoop {
                 control: RwLock::new(None),
                 computer_provider: RwLock::new(None),
                 mission_store: RwLock::new(None),
+                mission_child_wake: RwLock::new(None),
                 mail: Arc::new(builtin_tools::connector_email::MailHandle::new()),
                 server_links: RwLock::new(None),
                 static_desktop: RwLock::new(None),
@@ -268,6 +269,7 @@ impl AgentLoop {
                 mention_chain: Mutex::new(HashMap::new()),
                 tasks: Mutex::new(HashMap::new()),
                 bg: Mutex::new(Vec::new()),
+                summaries: Mutex::new(HashMap::new()),
                 gseq: AtomicU64::new(first_gseq),
                 emit_gate: Mutex::new(()),
                 send_gate: Mutex::new(()),
@@ -560,6 +562,16 @@ impl AgentLoop {
     /// Install the mission ledger (`serve` wires the daemon's `missions.db` here).
     pub fn set_mission_store(&self, store: Arc<missions::MissionStore>) {
         *self.sh.mission_store.write() = Some(store);
+    }
+
+    /// Deliver child-run finishes to the mission supervisor's wake loop.
+    pub fn set_mission_child_wake(&self, sink: Arc<dyn missions::ChildWakeSink>) {
+        *self.sh.mission_child_wake.write() = Some(sink);
+    }
+
+    /// Stop delivering child-run finishes (leader hand-off or missions shutdown).
+    pub fn clear_mission_child_wake(&self) {
+        *self.sh.mission_child_wake.write() = None;
     }
 
     /// Install the paired servers a bot may use as its own computer
@@ -3812,6 +3824,7 @@ impl AgentLoop {
                 let _ = m.store.index_message(&msg);
             }
             self.enqueue_memory(run, &text);
+            self.enqueue_summary(run);
         }
         if let Some(ctx) = &ctx {
             if let Some(message) = &error {
@@ -3959,6 +3972,36 @@ impl AgentLoop {
             bg.retain(|h| !h.is_finished());
             bg.push(handle);
         }
+    }
+
+    /// Fold the older part of a long chat into its rolling summary (background task, see
+    /// `summary`). Cheap when the chat is under the thresholds: one count query. The chat is
+    /// claimed here, before the task exists: a second turn that ends meanwhile spawns nothing.
+    pub(crate) fn enqueue_summary(&self, run: &storage::Run) {
+        let Some(chat) = run.chat_id else {
+            return;
+        };
+        if run.parent_run_id.is_some()
+            || missions::mission_of_kind(&run.kind).is_some()
+            || !crate::summary::due(&self.sh, chat, run.bot_id)
+        {
+            return;
+        }
+        let Some(claim) = crate::summary::claim(&self.sh, chat) else {
+            return;
+        };
+        let Ok(ctx) = self.sh.ctx(run) else {
+            return;
+        };
+        let sh = Arc::clone(&self.sh);
+        let activity = crate::usage::Activity::new(&sh, run.id);
+        let handle = tokio::spawn(async move {
+            let _activity = activity;
+            crate::summary::run(sh, ctx, claim).await;
+        });
+        let mut bg = self.sh.bg.lock();
+        bg.retain(|h| !h.is_finished());
+        bg.push(handle);
     }
 
     fn final_text(&self, run_id: RunId) -> Option<String> {

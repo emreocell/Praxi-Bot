@@ -7637,7 +7637,7 @@ export interface components {
             providers?: string[];
             /**
              * @description Also move the schedules and triggers of the moved bots (the local copies are then
-             *     disabled and marked "moved to <server>").
+             *     disabled and marked moved to the destination host).
              */
             schedules?: boolean;
             /**
@@ -8242,7 +8242,19 @@ export interface components {
             opt_out_line: boolean;
             /**
              * Format: int32
-             * @description Warn when a recipient got mail within this many days (`0` = no warning). Default 14.
+             * @description Hard daily budget per mailbox for outreach (mail an unattended bot or a mission
+             *     sends): a send past it is refused. `0` = no budget. Default 20.
+             */
+            outreach_daily_budget?: number;
+            /**
+             * Format: int32
+             * @description Days a mailbox with no sending history takes to ramp up to the budget (`0` = no ramp).
+             *     Default 14.
+             */
+            outreach_warmup_days?: number;
+            /**
+             * Format: int32
+             * @description Warn when a recipient got mail within this many days (`0` = no warning). Default 0 (off).
              */
             same_recipient_days: number;
             /**
@@ -8288,8 +8300,15 @@ export interface components {
             added_at: number;
             /** @description `address` or `domain`. */
             kind: string;
+            /** @description The `Message-ID` of the mail we sent that the bounce or reply answered. Empty: none. */
+            message_id?: string;
             /** @description The owner's note. */
             note: string;
+            /**
+             * @description Why the program added it: `hard_bounce` (the address bounced for good) or `stop_reply`
+             *     (the person answered STOP). Empty when the owner added it.
+             */
+            reason?: string;
             /** @description `ann@example.com` or `example.com`. */
             value: string;
         };
@@ -10403,6 +10422,15 @@ export interface components {
             /** @description The full address the browser was redirected to (`http://127.0.0.1:<port>/callback?...`). */
             redirect_url: string;
         };
+        /** @description `POST /v1/mcp/servers/{name}/auth/logout` result. */
+        McpAuthLogoutDto: {
+            /**
+             * @description The provider confirmed revocation. When `false`, sign-out here succeeded
+             *     but the owner may need to revoke access at the provider manually.
+             */
+            remote_revoked: boolean;
+            state: components["schemas"]["McpAuthState"];
+        };
         /** @description Browser destination for a user-started, five-minute sign-in. */
         McpAuthStart: {
             authorization_url: string;
@@ -10616,7 +10644,7 @@ export interface components {
             is_browser?: boolean;
             /** @description Tools cannot send data off the machine. Default `false`: every tool is egress. */
             local_only?: boolean;
-            /** @description Server name (the `<server>` of `mcp:<server>/<tool>`). */
+            /** @description Server name (the server segment of a qualified `mcp:…/…` tool name). */
             name: string;
             oauth?: null | components["schemas"]["McpOAuthConfig"];
             /** @description Tool results are public data. Default `false`: a result is a private read. */
@@ -10840,7 +10868,7 @@ export interface components {
             description: string;
             /** @description `read`, `write` or `destructive` (`destructive` unless the server is trusted). */
             effect: string;
-            /** @description Qualified tool name (`mcp:<server>/<tool>`). */
+            /** @description Qualified tool name (`mcp:server/tool`). */
             name: string;
         };
         /**
@@ -12453,6 +12481,16 @@ export interface components {
              *     `{"every": {"seconds": 600}}` or `{"at": {"unix_ms": 1767225600000}}`.
              */
             spec: unknown;
+            /**
+             * Format: int32
+             * @description Standing order: daily run cap from its payload.
+             */
+            standing_max_runs_per_day?: number | null;
+            /**
+             * Format: int32
+             * @description Standing order: runs already started today (in the counter's calendar day).
+             */
+            standing_runs_today?: number | null;
             /** @description Non-webhook trigger definition; never includes webhook secrets. */
             trigger?: unknown;
         };
@@ -12482,6 +12520,8 @@ export interface components {
              * @description Linked run id, if a run was created.
              */
             run_id?: string | null;
+            /** @description Standing order: `ok`, `needs_owner` or `unclear` from the last assistant line of the run. */
+            standing_verdict?: string | null;
             /**
              * Format: int64
              * @description When the run started (Unix ms), if it started.
@@ -23876,7 +23916,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["McpAuthState"];
+                    "application/json": components["schemas"]["McpAuthLogoutDto"];
                 };
             };
             404: {

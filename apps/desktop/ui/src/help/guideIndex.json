@@ -455,6 +455,7 @@
       "Why you create a Google client yourself",
       "Set it up (about five minutes, once)",
       "Read-only first",
+      "Letting a bot send mail or create events",
       "Praxi on a server",
       "What can go wrong",
       "Sign out and remove",
@@ -626,6 +627,17 @@
       "If a server does not answer"
     ],
     "summary": "Your bots run on the computer where you installed Praxi. They work while Praxi is open and your computer is awake."
+  },
+  {
+    "doc": "long-chats.md",
+    "title": "Long chats: how a bot keeps the thread",
+    "headings": [
+      "What happens",
+      "What the note is, and what it is not",
+      "Switch it off",
+      "Good to know"
+    ],
+    "summary": "In another language: Türkçe."
   },
   {
     "doc": "mcp-server.md",
@@ -906,7 +918,9 @@
   {
     "doc": "triggers.md",
     "title": "When something happens",
-    "headings": [],
+    "headings": [
+      "Feeds, web pages, calendar events and Home Assistant"
+    ],
     "summary": "Open a bot's panel, choose Automation, then When something happens."
   },
   {

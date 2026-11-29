@@ -715,6 +715,7 @@
       "signIn": "Oturum aç",
       "signOut": "Oturumu kapat",
       "signedInToast": "{{name}}: oturum açıldı",
+      "signedOutRemoteRevokeFailed": "{{name}}: burada oturum kapandı, ancak sağlayıcıya iptal bildirilemedi — gerekirse erişimi sağlayıcıdan kaldır",
       "signedOutToast": "{{name}}: oturum kapatıldı",
       "waiting": "Tarayıcıda oturum açılması bekleniyor…"
     },
@@ -1431,7 +1432,11 @@
       "noHooks": "Bu botun henüz imzalı adresi yok. Aşağıdaki “İmzalı adresler”den bir tane oluştur, sonra burada seç.",
       "shouldPlaceholder": "Örneğin: özetle, yalnızca bugün yanıtlamam gerekiyorsa haber ver.",
       "title": {
+        "calendar": "Bir takvim etkinliğinden önce",
+        "feed": "Bir akışta yeni öğe çıktığında",
+        "home_assistant": "Bir ev cihazı değiştiğinde",
         "mail": "Bir e-posta geldiğinde",
+        "page": "Bir web sayfası değiştiğinde",
         "time": "Belirli bir saatte",
         "webhook": "Bir uygulama haber verdiğinde"
       }
@@ -1449,14 +1454,30 @@
     },
     "empty": "Henüz kendiliğinden çalışan bir şey yok. Yukarıya ne zaman ve ne yapacağını yaz; örneğin “Her pazartesi 8:00'de haftamı planla”.",
     "events": {
+      "calendar": {
+        "line": "Bir takvim etkinliği başlamak üzeredir; bot sizi hazırlayabilir.",
+        "title": "Bir takvim etkinliğinden önce"
+      },
+      "feed": {
+        "line": "Bir blog, haber ya da sürüm akışına (RSS veya Atom) yeni öğe eklenir.",
+        "title": "Bir akışta yeni öğe çıktığında"
+      },
       "file": {
         "line": "Bir klasöre dosya eklenince ya da dosya değişince. Sohbette iste (“İndirilenler'e yeni fatura gelince klasörüne taşı”); bot önce klasör iznini sorar.",
         "title": "Bir dosya geldiğinde"
+      },
+      "home_assistant": {
+        "line": "Bir Home Assistant sensörü, anahtarı ya da kilidi durum değiştirir.",
+        "title": "Bir ev cihazı değiştiğinde"
       },
       "intro": "Belirli bir saat yerine bir şey olunca başlasın:",
       "mail": {
         "line": "Bir kişiden, bir alan adından ya da bir konuyla gelen posta. Bot yalnızca başlıkları okur, gövdeyi okumaz.",
         "title": "Bir e-posta geldiğinde"
+      },
+      "page": {
+        "line": "Sayfada seçtiğiniz metin, örneğin bir fiyat ya da durum, değişir.",
+        "title": "Bir web sayfası değiştiğinde"
       },
       "title": "Bir şey olduğunda",
       "webhook": {
@@ -1531,10 +1552,14 @@
     "toggle": "{{name}} açılsın ya da kapansın",
     "what": {
       "anyone": "herkes",
+      "calendar": "Takvim etkinliğinden {{minutes}} dk önce",
+      "feed": "{{host}} adresinde yeni öğe",
       "file": "{{path}} içinde bir dosya değişince",
       "fileShort": "Bir dosya değişince",
+      "home_assistant": "{{entity}} değişir",
       "mail": "E-posta · gönderen: {{from}}",
       "mailShort": "Bir e-posta gelince",
+      "page": "{{host}} sayfasında metin değişir",
       "webhook": "Bir uygulama imzalı adresini çağırınca"
     }
   },
@@ -1982,8 +2007,11 @@
     "triggers": {
       "account": "Posta kutusu",
       "add": "Kural ekle",
+      "anyCalendar": "Varsayılan takvim",
       "approvalHint": "Bu botun izinleri geçerlidir. Onayınız gereken işlemler bekler ve size bildirilir.",
       "attachment": "Eki varsa",
+      "calendar": "Takvim",
+      "calendarHint": "Botu her etkinlik için bir kez, birkaç dakikaya kadar gecikmeyle başlatır. Bunu açtığınızda zaten bu aralığa girmiş etkinlikler ve tüm gün süren etkinlikler botu başlatmaz. Bu botun okuyabildiği bağlı bir takvim gerekir.",
       "chooseAccount": "Posta kutusu seçin",
       "chooseHook": "Webhook seçin",
       "close": "Düzenleyiciyi kapat",
@@ -1996,12 +2024,15 @@
       "duringQuiet": "Sessiz saatlerde",
       "edit": "Kuralı düzenle",
       "end": "Bitiş",
+      "entity": "Varlık",
       "equals": "Adresi şu olan",
       "exampleDraft": "İncelemem için bir yanıt taslağı hazırla.",
       "exampleNotify": "Yalnızca işlem gerekiyorsa bana haber ver.",
       "exampleSummary": "İlgilenmem gerekenleri özetle.",
       "existingHint": "Önceden ayarlanmış. Sessiz saat ve sınır eklemek için açın; kaydedince kapalı başlar.",
+      "feedHint": "Bir RSS ya da Atom adresi. İlk kontrol yalnızca mevcut öğeleri not eder; sonradan çıkan yeni öğeler botu başlığı, bağlantısı ve kısa özetiyle başlatır.",
       "folder": "Klasör / etiket",
+      "haHint": "Home Assistant’ın bağlı olması ve bu bota izin verilmesi gerekir. Yaklaşık dakikada bir kontrol edilir; çok hızlı gidip gelen değişiklikler kaçabilir.",
       "hook": "İmzalı webhook",
       "hookHint": "Aşağıda imzalı bir adres oluşturup buraya bağlayın. Bağlanan çağrılar önceki talimat yerine bu kurala uyar.",
       "limitSummary": "{{hour}} / saat · {{day}} / gün",
@@ -2010,29 +2041,34 @@
       "mail": "Bir e-posta geldiğinde",
       "mailHint": "Yalnızca IMAP posta kutuları. Gövdeyi değil, başlıkları okur. İlk kontrol yeni postaları izlemeyi başlatır.",
       "manageHooks": "İmzalı adresler",
+      "minutesBefore": "Başlamadan kaç dakika önce",
       "name": "Ad",
       "off": "Kapalı",
+      "pageHint": "Sayfa nazikçe, en sık 15 dakikada bir getirilir ve bu bilgisayarın kendi ağından asla getirilmez. İlk kontrol yalnızca o anki metni not eder.",
       "per_day": "Günlük çalıştırma",
       "per_hour": "Saatlik çalıştırma",
       "poll": "Kontrol aralığı (saniye)",
+      "pollMinutes": "Kontrol aralığı (dakika, en az 15)",
       "preview": "Botun alacağı metni göster",
       "previewHint": "Boyutu sınırlanmış, tam talimat ve korumalı olay metni. Çalıştırma başlamaz, araç kullanılmaz.",
       "queueError": "Çok fazla olay bekliyor. Filtreleri daraltıp bu kuralı yeniden açın.",
       "quietHours": "Sessiz saatler",
       "remove": "Kuralı kaldır",
       "runError": "Son çalıştırma tamamlanmadı veya kuyruk dolu. Etkinliği ve filtreleri kontrol edip yeniden açın.",
-      "sample": "Örnek konu veya çağrı metni",
+      "sample": "Örnek konu, çağrı veya olay metni",
       "sampleMatches": "Bu örnek filtrelere uyuyor.",
       "sampleMisses": "Bu örnek filtrelere uymuyor.",
       "save": "Değişiklikleri kaydet",
       "saveOff": "Kaydet · kapalı başlar",
       "schedule": "Zamanlama",
       "scheduleHint": "Örnek: 0 9 * * * Europe/Istanbul (her gün 09.00). En az beş dakika arayla.",
+      "selector": "Sayfada izlenecek bölüm (CSS seçici)",
+      "selectorHint": "Örneğin #price, h1.title ya da .stock. Yalnızca seçtiği bölümün metni karşılaştırılır. Seçici hiçbir şey bulamaz olursa kural, değişiklik bildirmek yerine duraklar.",
       "sender": "Gönderen",
       "senderError": "Gönderen filtresi bir adres ya da alan adı değil; bu yüzden kural kapalı ve hiçbir postayla eşleşmiyor. Tam bir adres (ann@example.com) ya da alan adı (example.com) girip yeniden açın.",
       "senderMatch": "Gönderen kuralı",
       "should": "Bot şunu yapsın",
-      "sourceError": "Posta kutusu kontrolleri art arda başarısız oldu. Bağlantıyı ve izinleri kontrol edip yeniden açın.",
+      "sourceError": "Kaynak kontrolleri art arda başarısız oldu. Bağlantıyı, adresi ve izinleri kontrol edip yeniden açın.",
       "start": "Başlangıç",
       "subject": "Konu şunu içeriyorsa (isteğe bağlı)",
       "test": "Örnekle dene",
@@ -2041,9 +2077,16 @@
       "time": "Belirli bir zamanda",
       "timezone": "Saat dilimi",
       "title": "Bir şey olduğunda",
+      "toState": "Yalnızca şu duruma geçince (isteğe bağlı)",
+      "toStateHint": "Örneğin on, off, home ya da unlocked. Boş bırakırsanız her değişiklik sayılır.",
+      "url": "Web adresi",
       "useQuiet": "Bu bot geceleri sessiz kalsın",
       "webhook": "Bir webhook çağrıldığında",
-      "when": "Ne zaman"
+      "when": "Ne zaman",
+      "when_calendar": "Bir takvim etkinliği başlamak üzereyken",
+      "when_feed": "Bir akışta yeni öğe çıktığında",
+      "when_home_assistant": "Bir Home Assistant cihazı değiştiğinde",
+      "when_page": "Bir web sayfasındaki metin değiştiğinde"
     },
     "untitled": "Yeni sohbet",
     "upcoming": {
@@ -4262,6 +4305,18 @@
       "hint": "Praxi'yi ana bilgisayarın kendisinde kullan ya da yönetici masaüstünden kaldır.",
       "title": "Bunu yalnızca ana bilgisayarın başındaki kişi yapabilir"
     },
+    "mailGuardBlocked": {
+      "hint": "Ayarlar → Güvenli gönderim bölümünde kuralı gözden geçirin veya gönderimi sizin onaylayabilmeniz için botun erişim düzeyini Sor olarak ayarlayın.",
+      "title": "Posta koruması bu gönderimi engelledi"
+    },
+    "mailGuardOptOut": {
+      "hint": "Ayarlar → Güvenli gönderim → Yazmayacağım kişiler listesinden kaldırın ya da kendiniz yazın.",
+      "title": "Bu kişi yazmayacağım listesinde"
+    },
+    "mailGuardUnreadable": {
+      "hint": "Ana bilgisayardaki hasarlı posta koruması dosyalarını düzeltip yeniden deneyin.",
+      "title": "Posta koruması kayıtlı kurallarını okuyamadı"
+    },
     "modelFailed": {
       "hint": "Yeniden dene ya da Ayarlar'dan başka bir model seç.",
       "title": "Model yanıt veremedi"
@@ -4811,6 +4866,15 @@
       "tokensPerMinute": "Dakikadaki metin miktarı"
     }
   },
+  "historySummary": {
+    "bot": "Bot",
+    "description": "Uzun sohbetler: eski mesajlar kısa bir nota özetlenir, böylece bot konuyu kaybetmez.",
+    "hint": "Uzun bir sohbetin eski mesajları kısa bir nota özetlenir. Mesajlar kayıtlı ve aranabilir kalır.",
+    "label": "Uzun sohbetlerin eski mesajlarını özetle",
+    "noBot": "Önce bir bot oluştur.",
+    "note": "Bir sohbet çok uzayınca botun kendi modeli (özel veri varsa yalnızca o, yoksa daha ucuz yardımcı modeli) eski kısım için kısa bir not yazar. Bot da bu notu ve son mesajlarını okur. Not, güvenilmeyen metin olarak işaretlenir; asla senin sözün sayılmaz, web sayfası ya da postadan gelen yazı da öyle işaretli kalır. Asıl mesajlar değişmez ve silinmez. Kapalıyken bot, eskisi gibi yalnızca en yeni mesajları görür.",
+    "title": "Uzun sohbetler"
+  },
   "home": {
     "admin": {
       "byDesign": "{{name}} bazı şeyleri kendine saklar: yürütme politikası, komut satırı araç sunucuları, beceriler ve kodlama CLI girişleri doğrudan {{name}} üzerinde değiştirilir. E-posta, arama ve dikte hesapları bu bilgisayardan bağlanabilir.",
@@ -4850,7 +4914,6 @@
       "none": "Sunucu hiç kodlama CLI'ı bildirmedi.",
       "notInstalled": "Kurulu değil.",
       "note": "Bunlar sunucunun kendi araçları. Kurulum ve giriş {{name}} üzerinde yapılır.",
-      "officialPage": "{{name}} için resmî sayfadan kur",
       "ready": "Hazır",
       "readyAs": "Hazır · {{account}}",
       "reinstall": "Sunucuda yeniden kur",
@@ -4861,8 +4924,7 @@
       "signIn": "Giriş için sunucuda şunu çalıştır:",
       "signInAsUser": "Elle giriş yapmak için, buradaki terminalde ya da SSH ile, “{{user}}” kullanıcısı olarak:",
       "signInNote": "Giriş sunucuda bir web adresi (çoğu zaman bir kodla) gösterir. Adresi bu bilgisayarda aç, orada giriş yap ve istenirse kodu sunucudaki terminale yapıştır. Bu bilgisayardaki oturumlar sunucuya kopyalanmaz.",
-      "signInOnServer": "{{server}} üzerinde giriş yap",
-      "title": "{{name}} üzerindeki kodlama CLI'ları"
+      "signInOnServer": "{{server}} üzerinde giriş yap"
     },
     "hint": "{{name}} üzerinde",
     "menu": {
@@ -5877,7 +5939,6 @@
     "hint": {
       "new": "Yeni"
     },
-    "howToInstall": "Nasıl kurulur",
     "install": "{{name}} kur",
     "levels": {
       "high": "Yüksek",
@@ -5888,9 +5949,9 @@
     "listAge": "{{hours}} sa önce güncellendi",
     "listBundled": "Yerleşik yedek liste: CLI'ya sorulamadı.",
     "listFresh": "Az önce güncellendi",
+    "missingCliShort": "{{name}} · {{server}} üzerinde hazır değil",
     "noModels": "Kullanmak için aramaya model kimliği yaz.",
     "none": "Model yok",
-    "notOnServer": "{{name}} · {{server}} üzerinde henüz yok",
     "noteLocalClis": "Bu bilgisayardaki abonelik CLI'ları, bot “bu bilgisayarda” çalışırken kullanılır.",
     "otherId": "“{{id}}” modelini {{provider}} ile kullan",
     "recent": "Son kullanılanlar",
@@ -5900,6 +5961,7 @@
     "search": "Model ara",
     "sectionApi": "API sağlayıcıları",
     "sectionCli": "Kodlama CLI'ları (aboneliğin)",
+    "setUpCli": "Kurulum",
     "showAll": "Tüm modeller ({{count}})",
     "switched": "{{model}} modeline geçildi",
     "switchedDefault": "Varsayılan model {{model}} olarak ayarlandı",
@@ -6732,7 +6794,12 @@
       },
       "invalid": {
         "bot": "Bir bot seç.",
+        "checklist": "Kontrol listesini yaz.",
         "cron": "Bir cron ifadesi gir.",
+        "hoursEnd": "Bitiş saatini gir (ör. 22:00; başlangıçla aynı olmasın).",
+        "hoursStart": "Başlangıç saatini gir (ör. 08:00).",
+        "hoursTz": "Etkin saatler için bilinen bir saat dilimi seç.",
+        "maxRuns": "Günlük çalışma sayısı 1 ile 288 arasında olmalı.",
         "name": "Zamanlamaya bir ad ver.",
         "prompt": "Botun ne yapacağını yaz.",
         "text": "Ne zaman çalışacağını yaz."
@@ -6763,7 +6830,7 @@
         "problems": "Sadece bir sorun olursa"
       },
       "payloadKept": "Bu zamanlama bir iş akışı ya da araç çalıştırır; o kısım değişmez.",
-      "payloadKeptStanding": "Bu zamanlama bir kalıcı talimat: sana bir şey gerekmedikçe sessiz kalır. Kontrol listesi, etkin saatler ve günlük sınır burada değişmez.",
+      "payloadKeptStanding": "Bu kalıcı talimatı bir bot, onayından sonra oluşturdu. Kontrol listesini burada değiştiremezsin.",
       "preview": "Önizle",
       "prompt": "İstem",
       "promptHint": "Bottan her seferinde yapması istenen şey.",
@@ -6772,6 +6839,23 @@
         "date": "Çalışacağı günü seçin.",
         "past": "Bu zaman geçti. Daha ileri bir zaman seçin.",
         "time": "09:00 gibi bir saat seçin."
+      },
+      "standing": {
+        "activeHours": "Yalnızca belirli saatlerde",
+        "checklist": "Kontrol listesi",
+        "checklistHint": "Bot her çalışmada bunu kontrol eder. Yalnızca bir şey gerekince haber verir.",
+        "from": "Başlangıç",
+        "hoursHint": "Gece yarısını geçebilir (bitiş hariçtir). Bu pencere dışında zamanlanmış tetiklemeler atlanır. Şimdi çalıştır yine de çalışır.",
+        "hoursZone": "Etkin saat dilimi",
+        "maxRuns": "Günde kaç kez",
+        "maxRunsHint": "Varsayılan 24, en fazla 288 (beş dakikada bir).",
+        "to": "Bitiş"
+      },
+      "taskKind": {
+        "label": "Ne tür bir görev?",
+        "prompt": "Her seferinde bota sor",
+        "standing": "Kalıcı talimat (yalnızca bir şey gerekince haber verir)",
+        "standingHint": "Her çalışma OK (bildirim yok) ya da NEEDS_OWNER (haber alırsın) ile biter."
       },
       "text": "Zamanlama cümlesi",
       "textHint": "Türkçe ya da İngilizce. Saatler {{tz}} diliminde.",
@@ -6845,6 +6929,14 @@
         "seconds_one": "Her saniye"
       },
       "unknown": "Özel zamanlama"
+    },
+    "standing": {
+      "runsToday": "Bugün {{runs}} / {{cap}} çalışma",
+      "verdict": {
+        "needs_owner": "Son: senden bir şey istiyor",
+        "ok": "Son: sorun yok",
+        "unclear": "Son: net yanıt yok"
+      }
     },
     "subtitle": "Botlarının zamanlayıcıyla yaptığı işler: her sabah, her saat ya da bir kez.",
     "title": "Zamanlanmış görevler",
@@ -7180,14 +7272,11 @@
       },
       "detected": {
         "copied": "Komut kopyalandı",
-        "copyCommand": "Komutu kopyala",
         "copyDetails": "Ayrıntıları kopyala",
-        "description": "Bu bilgisayarda oturum açtığın yapay zekâ uygulamaları kendiliğinden açılır. Birini kapatırsan kapalı kalır.",
+        "description": "Tüm kodlama CLI'ları tek listede: bu bilgisayar ve sunucun. İşlemler her satırın menüsünde.",
         "detailsCopied": "Ayrıntılar kopyalandı",
-        "detailsToggle": "Ayrıntılar",
         "detectError": "Kurulu kodlama araçları denetlenemedi.",
         "dismissExpired": "Süresi dolan onayı kapat",
-        "docs": "Belgeler",
         "enabledToast": "{{name}} etkinleştirildi.",
         "experimentalChip": "Deneysel",
         "install": "Kur",
@@ -7202,16 +7291,12 @@
           "powershell_missing": "PowerShell bulunamadı. Komutu kopyalayıp terminalinden çalıştır.",
           "timeout": "Kurulum on dakikayı aştığı için durduruldu. Yeniden denemeden önce çıktıyı kontrol et."
         },
-        "installLabel": "Kurulum komutu",
         "installRunning": "Kuruluyor… bu bölümden ayrılmak verilmiş onayı iptal etmez.",
         "installSummary": "{{engine}} kur veya güncelle",
-        "loginLabel": "Giriş için",
-        "moreEngines": "Kurabileceğin diğer motorlar ({{count}})",
         "noteNative": "Kendi araçlarıyla çalışır: botun Motor ayarlarından seç.",
         "noteUnsupported": "Praxi bunu algılıyor ama henüz motor olarak çalıştıramıyor.",
         "noteUnverified": "Doğrulanmamış komut: satıcı belgelerine bak, sonra kopyalayıp kendin çalıştır.",
         "offline": "Yerel servis çalışmıyor; algılanan kodlama araçları gösterilemiyor.",
-        "onThisComputer": "Bu bilgisayarda",
         "pathLabel": "Konum",
         "problem": "İşlem başarısız oldu.",
         "refresh": "Yeniden tara",
@@ -7224,8 +7309,7 @@
           "unsupported": "Henüz desteklenmiyor"
         },
         "termsNotice": "Sağlayıcının abonelik koşulları geçerlidir; etkinleştirmeden önce otomatik kullanıma izin verildiğini doğrula.",
-        "title": "Bu bilgisayarda bulunanlar",
-        "toggle": "{{name}} kullan"
+        "title": "Kodlama CLI'ları"
       },
       "keys": {
         "add": "Ekle",
@@ -7606,6 +7690,7 @@
       "allGood": "Her şey yolunda görünüyor",
       "checkedAt": "Son kontrol: {{time}}",
       "checks": {
+        "account_health": "Hesap oturumları",
         "browser": "Tarayıcı",
         "capabilities": "Yetenekler",
         "catalog_freshness": "Model kataloğu güncelliği",
@@ -7630,6 +7715,7 @@
       "description": "Botun neden çalışmadığını kontrol eder ve sık görülen sorunları düzeltir.",
       "empty": "Hiç denetim sonucu gelmedi",
       "hints": {
+        "account_health": "Bildirimde listelenen posta, Composio uygulamaları veya site oturumları için Uygulamalar ya da bot tarayıcı profilinden yeniden bağlan.",
         "browser": "Chrome, Edge ya da Chromium kur (snap paketini değil).",
         "catalog_freshness": "Önerilen model listesi 90 günden eski; güncel modelleri görmek için Praxi'yi güncelleyin veya `bot catalog check` çalıştırın.",
         "cli_accounts": "Bir kez terminal açıp CLI'da oturum aç (örneğin `claude` ya da `codex login`).",
@@ -7955,6 +8041,10 @@
       }
     },
     "mailGuard": {
+      "budget": "Posta kutusu başına günde en fazla e-posta (0 = sınır yok)",
+      "budgetHelp": "Bu sınırı aşan gönderim, sayı düşene kadar reddedilir. Varsayılan 20.",
+      "budgetHint": "Yukarıdaki uyarıların aksine bu sınır engeller. Botlarınızın siz başında değilken arka planda gönderdiği e-postalar ile görevler için geçerlidir. Sohbette sizin istediğiniz bir e-posta bu sınıra takılmaz. Son 24 saat üzerinden sayılır.",
+      "budgetTitle": "Toplu gönderim bütçesi",
       "colBot": "Bot",
       "colNote": "Not",
       "colSubject": "Konu",
@@ -7970,7 +8060,7 @@
       "footerHint": "{sender} gönderen adresle değiştirilir. Satırı bot değil uygulama ekler ve bot onu silemez. Bir e-postayı satırsız göndermek için kartta onaylayabilirsiniz; kartta bir uyarı görünür. Program yanıtları okumaz: biri “DURDUR” diye yanıtlarsa adresini bu listeye kendiniz ekleyin.",
       "footerPlaceholder": "Boş bırakırsanız yerleşik metin kullanılır (Türkçe ve İngilizce)",
       "footerShort": "Boş bırakırsanız yerleşik Türkçe ve İngilizce metin kullanılır.",
-      "intro": "Bir botun göndereceği her e-posta yine önce size sorulur. Bu ayarlar yalnızca sorunun ne zaman uyarıyla geldiğini belirler. Uyarı sizi hiçbir zaman engellemez: her zaman \"Yine de gönder\" diyebilirsiniz ve bu seçim günlüğe yazılır.",
+      "intro": "Sor düzeyindeki botlarda her gönderim önce size sorulur; günlük sınır ve aynı kişiye tekrar yazma uyarılarını \"Yine de gönder\" ile geçebilirsiniz. Tam erişim düzeyinde bu ikisi yalnızca çalışma adımına not olarak yazılır — engellemez ve sormaz. Aşağıdaki çıkış listesi ise siz listeden çıkarana ya da kendiniz yazana kadar her zaman engeller.",
       "kindAddress": "adres",
       "kindDomain": "tüm alan adı",
       "limitsTitle": "Gönderim uyarıları",
@@ -7980,17 +8070,19 @@
       "logTitle": "Gönderilen e-posta günlüğü",
       "optOutAdd": "Ekle",
       "optOutEmpty": "Listede henüz kimse yok.",
-      "optOutHint": "Bir adres (ayse@ornek.com) ya da tüm bir alan adı (ornek.com) ekleyin. Onlara yazmaya çalışan bot, onay kartınızda bir uyarı alır.",
+      "optOutHint": "Bir adres (ayse@ornek.com) ya da tüm bir alan adı (ornek.com) ekleyin. Onlara yazmaya çalışan her bot durdurulur — Sor düzeyinde uyarıyı onay kartında görürsünüz; Tam erişimde gönderim kart olmadan reddedilir.",
       "optOutLine": "E-postalara varsayılan olarak çıkış satırı ekle",
       "optOutLineHint": "Satırı uygulama ekler; bot kaldıramaz.",
       "optOutPlaceholder": "ayse@ornek.com ya da ornek.com",
       "optOutRemove": "{{value}} kaydını kaldır",
       "optOutTitle": "Yazmayacağım kişiler",
+      "reasonHardBounce": "kalıcı olarak geri döndü",
+      "reasonStopReply": "durdurmayı istedi",
       "retry": "Tekrar dene",
       "save": "Kaydet",
       "saved": "Kaydedildi",
       "sentAnyway": "Yine de gönderildi",
-      "softHint": "Bu ikisi engel değil, uyarıdır.",
+      "softHint": "Bunlar Sor düzeyinde uyarıdır (yine de gönderebilirsiniz). Tam erişim düzeyinde yalnızca çalışma adımına yazılır.",
       "status": {
         "saved": "Tüm değişiklikler kaydedildi.",
         "unsaved": "Kaydedilmemiş değişiklikler var."
@@ -7999,7 +8091,9 @@
       "verifyDomains": "Doğrulama e-postasının bağlantı verebileceği ek siteler",
       "verifyDomainsHint": "Bir sitede kayıt olan bot, doğrulama e-postasından yalnızca o sitenin bağlantılarını alır. Bir site e-postalarını başka bir hizmet üzerinden gönderiyorsa (örneğin bir izleme alan adı), o alan adını buraya satır başına bir tane ekleyin (example.com). Emin değilseniz boş bırakın: bot o zaman size sorar.",
       "verifyDomainsPlaceholder": "posta.ornek.com",
-      "verifyDomainsShort": "Doğrulama bağlantıları başka bir sunucudaysa satır başına bir alan adı."
+      "verifyDomainsShort": "Doğrulama bağlantıları başka bir sunucudaysa satır başına bir alan adı.",
+      "warmup": "Yeni bir posta kutusunun bu sayıya ulaşması için gün (0 = kademeli artış yok)",
+      "warmupHelp": "Hiç gönderim geçmişi olmayan bir posta kutusu günde 5 e-postayla başlar ve bu günler boyunca sınıra çıkar. Daha önce gönderim yapmış bir posta kutusu doğrudan tam sınırla başlar."
     },
     "mode": {
       "moreHint": "Nadiren gerekir. Ayarları bir dahaki açışında yine kapalı gelir.",
@@ -8243,6 +8337,41 @@
     }
   },
   "settingsUi": {
+    "codingClis": {
+      "accountOnServer": "{{name}} hesabı: {{account}}",
+      "actions": "{{name}} için işlemler",
+      "copyInstallLocal": "Bu bilgisayar kurulum komutunu kopyala",
+      "copyInstallServer": "Sunucu kurulum komutunu kopyala",
+      "copyLoginLocal": "Bu bilgisayar giriş komutunu kopyala",
+      "copyLoginServer": "Sunucu giriş komutunu kopyala",
+      "howToInstall": "Nasıl kurulur",
+      "local": {
+        "not_installed": "kurulu değil",
+        "off": "kapalı",
+        "on": "açık",
+        "unreachable": "denetlenemiyor"
+      },
+      "myServer": "{{name}}:",
+      "note": "Botlar bu bilgisayarda çalışırken CLI'ları buradan açıp kapat; botlar sunucudaysa girişi sunucuda yap.",
+      "pathOnServer": "{{name}} üzerindeki yol",
+      "quotaAge": "{{hours}} sa önce güncellendi",
+      "quotaFresh": "Az önce güncellendi",
+      "quotaLeft": "Planda %{{pct}} kaldı",
+      "server": {
+        "loading": "denetleniyor…",
+        "logged_in": "giriş yapıldı",
+        "not_installed": "kurulu değil",
+        "not_logged_in": "giriş yapılmadı",
+        "unknown": "giriş bilinmiyor",
+        "unreachable": "ulaşılamıyor"
+      },
+      "serverNotConnected": "Şu an bu bilgisayarda çalışıyorsun, bu yüzden {{name}} bağlı değil. Kodlama CLI'larını yönetmek için ona geri dön.",
+      "serverUnreachable": "{{name}} sunucusuna ulaşılamadı; bu yüzden kodlama CLI'ları kurulu ya da eksik diye gösterilmiyor. Yenile'yi dene.",
+      "thisComputer": "Bu bilgisayar:",
+      "title": "Kodlama CLI'ları",
+      "turnOff": "Bu bilgisayarda kapat",
+      "turnOn": "Bu bilgisayarda aç"
+    },
     "groups": {
       "troubleshooting": "Sorun giderme",
       "updates": "Güncellemeler ve sürüm"
@@ -8269,11 +8398,6 @@
         "description": "Botlarının kullanabileceği girişler ve sırlar; bu bilgisayarda saklanır.",
         "name": "Kasa"
       }
-    },
-    "serverCli": {
-      "repair": "Onar",
-      "signIn": "Giriş yap",
-      "unknown": "Giriş durumu bilinmiyor"
     },
     "updates": {
       "description": "Yeni sürüm var mı bak, nelerin değiştiğini oku ve kur.",
@@ -8986,7 +9110,7 @@
       "listLabel": "Kasa öğesine göre kalıcı izinler",
       "open": "Kalıcı izinler",
       "revoke": "İptal et",
-      "revokeAria": "{{name}} için {{origin}} üzerindeki kalıcı izni iptal et",
+      "revokeAria": "{{action}}: {{name}} için {{origin}} üzerindeki kalıcı izin",
       "revoked": "Kalıcı izin iptal edildi",
       "seeGrants": "Kalıcı izinleri gör",
       "since": "{{date}} tarihinden beri",
