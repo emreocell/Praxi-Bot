@@ -286,6 +286,12 @@ fn render(p: &Page, typed: &HashMap<String, String>) -> String {
 
 #[async_trait]
 impl BrowserDriver for SiteBrowser {
+    // These sign-up sites have no payment controls. The driver default (`true`) is the
+    // fail-closed answer for a browser that cannot tell, and would make every fill here a
+    // money ask.
+    async fn has_payment_form(&self) -> bool {
+        false
+    }
     // The page the owner solves in the live view (`owner_solves_captcha`).
     fn live_handover(&self) -> bool {
         true
