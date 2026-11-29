@@ -1103,7 +1103,9 @@ impl Shared {
     fn payment_verdict(approval: &PaymentApproval, now: Option<u64>) -> Result<(), ToolError> {
         let ok = match approval {
             PaymentApproval::Unchecked => true,
-            PaymentApproval::Check => now.is_none(),
+            // A phone approval covers one click in the managed browser only, never a payment
+            // window on the desktop (such a card is never offered on the phone).
+            PaymentApproval::Check | PaymentApproval::Remote(_) => now.is_none(),
             // An approval binds one window; a payment surface that is not it is withheld.
             PaymentApproval::Approved(approved) => {
                 now.is_none() || (*approved != 0 && now == Some(*approved))

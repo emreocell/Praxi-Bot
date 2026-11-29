@@ -2080,6 +2080,7 @@ version = "0.1.0"
 dependencies = [
  "account-health",
  "agent-core",
+ "argon2",
  "assistant-import",
  "async-trait",
  "axum",

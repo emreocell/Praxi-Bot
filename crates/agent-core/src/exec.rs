@@ -2072,21 +2072,28 @@ impl TurnExecutor {
                             &resolved.input,
                             details,
                             target.clone(),
+                            payment_page,
                         )
                         .await
                     {
-                        Ok(permit) => Slot::Run {
-                            tool,
-                            name: resolved.name.clone(),
-                            input,
-                            call: call_uuid,
-                            meta,
-                            permit: Some(permit),
-                            auto_reason: None,
-                            grant: None,
-                            payment,
-                            class,
-                            target,
+                        Ok(permit) => match permit.payment(payment) {
+                            Ok(payment) => Slot::Run {
+                                tool,
+                                name: resolved.name.clone(),
+                                input,
+                                call: call_uuid,
+                                meta,
+                                permit: Some(permit),
+                                auto_reason: None,
+                                grant: None,
+                                payment,
+                                class,
+                                target,
+                            },
+                            Err(reason) => Slot::Done {
+                                text: user_denied(Some(reason)),
+                                is_error: true,
+                            },
                         },
                         Err(reason) => Slot::Done {
                             text: user_denied(reason),

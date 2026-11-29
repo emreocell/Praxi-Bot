@@ -116,6 +116,9 @@ fn level_of_mode(mode: AutonomyMode) -> AutonomyLevel {
 pub(crate) const FULL_POLICY_REASON: &str = "mode.full.policy";
 static FULL_POLICY: OnceLock<Policy> = OnceLock::new();
 
+/// Checkout screenshots kept for parked money asks at once (each at most 4 MB).
+const MAX_CHECKOUT_SHOTS: usize = 8;
+
 /// Stable audit code for the existing Full browser and public web waiver.
 const FULL_BROWSE_REASON: &str = "mode.full.owner_browse";
 /// Audit reason when the Full level let a bot's own sign-up through without a card.
@@ -2694,6 +2697,37 @@ impl Shared {
         }
     }
 
+    /// What the checkout page of a money ask shows (see `Tool::checkout_facts`).
+    async fn checkout_facts(
+        &self,
+        ctx: &RunCtx,
+        name: &str,
+        input: &Value,
+    ) -> Option<tool_registry::CheckoutFacts> {
+        let tool = self.tools.get(name)?;
+        tool.checkout_facts(
+            &tool_registry::ToolContext {
+                run_id: ctx.run_id.to_string(),
+                bot_id: Some(ctx.bot_id.to_string()),
+                lane: ctx.lane(),
+                ..tool_registry::ToolContext::default()
+            },
+            input,
+        )
+        .await
+    }
+
+    /// Keep the checkout screenshot of a parked money ask until the ask closes. Only shots of
+    /// asks still waiting are kept, at most [`MAX_CHECKOUT_SHOTS`].
+    fn keep_checkout_shot(&self, call_id: ToolCallId, shot: (Vec<u8>, &'static str)) {
+        let pending = self.pending.lock();
+        let mut shots = self.checkout_shots.lock();
+        shots.retain(|id, _| pending.contains_key(id));
+        if shots.len() < MAX_CHECKOUT_SHOTS && pending.contains_key(&call_id) {
+            shots.insert(call_id, shot);
+        }
+    }
+
     /// What the tool wants the approval card to show for this call, plus the
     /// bot's permission picture (it applies to every future firing).
     ///
@@ -2912,6 +2946,8 @@ impl Shared {
                 gate_grant: false,
                 run_tool: false,
                 always_refused: false,
+                money: false,
+                phone: false,
                 run_id: ctx.run_id,
                 approval_id,
                 kind,
@@ -3285,6 +3321,10 @@ impl Shared {
     /// immediately before invoking the tool: that recheck runs under
     /// [`Shared::exec_gate`] and is what creates a grant. `Err` means the
     /// call is denied (no grant, tool must not run).
+    ///
+    /// `payment` is the payment token the call will run with (`PaymentApproval::Approved`), if
+    /// any: a money card offers the phone approval page only when the checkout facts it shows
+    /// were read for that very token (`checkout.bound`).
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)] // `details` and the control target joined an already wide call
     pub(crate) async fn request_approval(
         self: &Arc<Self>,
@@ -3296,6 +3336,7 @@ impl Shared {
         input: &Value,
         mut details: Option<Value>,
         target: Option<ControlTarget>,
+        payment: Option<u64>,
     ) -> Result<ExecPermit, Option<String>> {
         // The tool's token for this approval: kept for the close guard, never shown.
         let token = details.as_ref().and_then(approval_ref);
@@ -3428,10 +3469,36 @@ impl Shared {
             );
         let always_offered = !once_only && !always_refused;
         let class = self.content_class(ctx, name, input);
+        // What the checkout page shows, for the phone approval page. It is bound to the payment
+        // only when it was read for the token the tool re-checks right before it pays (a
+        // browser checkout on a Full bot); anything else is decided in the app.
+        let mut checkout = if category == PermissionCategory::Money {
+            self.checkout_facts(ctx, name, input).await
+        } else {
+            None
+        };
+        let bound = checkout.as_ref().is_some_and(|c| {
+            payment.is_some_and(|t| t != 0)
+                && c.binding == payment
+                && c.domain.is_some()
+                && c.amount.is_some()
+        });
         if let Some(obj) = details.get_or_insert_with(|| json!({})).as_object_mut() {
             obj.insert("why".into(), json!(why));
             if category == PermissionCategory::Money {
                 obj.insert("money_movement".into(), json!(true));
+                if let Some(c) = &checkout {
+                    let fact = |v: &Option<String>| v.clone().map(|t| self.redact(t));
+                    obj.insert(
+                        "checkout".into(),
+                        json!({
+                            "domain": c.domain,
+                            "merchant": fact(&c.merchant),
+                            "amount": fact(&c.amount),
+                            "bound": bound,
+                        }),
+                    );
+                }
             }
             obj.insert("once_only".into(), json!(once_only));
             obj.insert("run_grant".into(), json!(run_tool));
@@ -3440,6 +3507,7 @@ impl Shared {
             // a missing value counts as "high". Low: an ordinary policy ask, never destructive,
             // never on the owner's PC or browser, never for an external caller.
             let low_risk = why == "policy"
+                && category != PermissionCategory::Money
                 && effect != Effect::Destructive
                 && ctx.initiator == InitiatorKind::Human
                 && !class.in_owner_browser
@@ -3486,6 +3554,11 @@ impl Shared {
             p.gate_grant = gate_grant || (memory.is_some() && !once_only);
             p.run_tool = run_tool;
             p.always_refused = always_refused;
+            p.money = category == PermissionCategory::Money;
+            p.phone = p.money && bound;
+        }
+        if let Some(shot) = checkout.as_mut().and_then(|c| c.screenshot.take()) {
+            self.keep_checkout_shot(call_id, shot);
         }
         let parked_at = policy_revision(self);
         self.remember_parked(
@@ -3511,6 +3584,7 @@ impl Shared {
         );
         let waited = self.wait_verdict(ctx, rx, true).await;
         guard.resume();
+        self.checkout_shots.lock().remove(&call_id);
         let verdict = match waited {
             Waited::Verdict(v) => v,
             Waited::Paused => {
@@ -3551,7 +3625,7 @@ impl Shared {
         };
 
         match verdict {
-            Ok(Verdict::Approved { scope, by }) => {
+            Ok(Verdict::Approved { scope, by, remote }) => {
                 // The policy may have tightened while this card was open.
                 // A hard deny wins over the click: do not run the tool and do
                 // not mint a grant from a decision the current policy rejects.
@@ -3595,6 +3669,7 @@ impl Shared {
                     showed_disclosure,
                     page_origin,
                     target: target.filter(|_| grantable),
+                    remote,
                 })
             }
             Ok(Verdict::Denied { by, reason }) => {
@@ -4613,9 +4688,25 @@ pub(crate) struct ExecPermit {
     /// The eligible control target the card offered a grant for. `Some` only
     /// when the card offered [`ApprovalScope::RunControl`].
     target: Option<ControlTarget>,
+    /// Approved on the phone approval page ([`AgentLoop::approve_from_phone`](crate::AgentLoop::approve_from_phone)).
+    remote: bool,
 }
 
 impl ExecPermit {
+    /// The payment guard the approved call runs with: an approval from the phone narrows an
+    /// approved checkout to [`PaymentApproval::Remote`]. A phone approval of anything but a
+    /// browser checkout bound to its payment token is refused (such a card never gets a link).
+    pub(crate) fn payment(&self, payment: PaymentApproval) -> Result<PaymentApproval, String> {
+        match payment {
+            PaymentApproval::Approved(token) if self.remote => Ok(PaymentApproval::Remote(token)),
+            _ if self.remote => Err(
+                "a payment approved from the phone covers a bound browser checkout only: decide it in the app"
+                    .into(),
+            ),
+            other => Ok(other),
+        }
+    }
+
     /// Last check before the tool runs. Holds `exec_gate` so
     /// [`install_global_policy`] cannot change the policy between this
     /// `decide` and the caller's decision to invoke the tool.
@@ -5273,9 +5364,18 @@ impl LoopGate {
                 &req.input,
                 details,
                 req.control.clone(),
+                // A script's call is never offered on the phone: its card is not bound.
+                None,
             )
             .await
-            .and_then(ExecPermit::commit)
+            .and_then(|permit| {
+                if permit.remote {
+                    return Err(Some(
+                        "a script's payment is decided in the app, not from the phone".into(),
+                    ));
+                }
+                permit.commit()
+            })
             .map_err(|reason| {
                 format!(
                     "permission denied by the user{}",

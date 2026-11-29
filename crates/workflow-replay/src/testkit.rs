@@ -231,6 +231,9 @@ impl FakeBrowser {
 
 #[async_trait]
 impl BrowserDriver for FakeBrowser {
+    async fn has_payment_form(&self) -> bool {
+        false // This fake has no payment controls.
+    }
     fn on_desktop(&self) -> bool {
         self.on_screen.load(std::sync::atomic::Ordering::SeqCst)
     }

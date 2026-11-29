@@ -116,6 +116,15 @@ the window ends, marked as held back; a progress note that was missed is dropped
 The same digests appear in the app's notifications panel. The settings live on the
 daemon, so they also apply when it runs on a server and the app is closed.
 
+## Approving a payment from your phone
+
+Payments must currently be decided in the desktop app. Telegram shows “decide in the app”;
+no payment approval link is offered. A browser checkout can send a charge for a different
+amount during a click, so checking what the page displays cannot enforce the actual charge.
+Phone approval may be reconsidered for an integration with a trusted payment boundary, such
+as a provider API that authorizes the exact amount. See the
+[phone approval ADR](../design/phone-money-approval-adr.md).
+
 ## Language
 
 Commands, approval cards, buttons and notices from the channel itself are in

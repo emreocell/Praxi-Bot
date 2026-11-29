@@ -622,9 +622,9 @@ impl Page {
     /// its `<iframe>` element sits in the document that embeds it and is matched by its host.
     pub async fn has_payment_form(&self) -> Result<bool> {
         let tree = self.cmd("Page.getFrameTree", json!({})).await?;
-        let mut frames = vec![(&tree["frameTree"], true)];
+        let mut frames = vec![&tree["frameTree"]];
         let mut seen = 0usize;
-        while let Some((node, is_main)) = frames.pop() {
+        while let Some(node) = frames.pop() {
             seen += 1;
             if seen > MAX_PAYMENT_FRAMES {
                 // Too many frames to read them all: unreadable counts as checkout, never as not.
@@ -635,13 +635,12 @@ impl Page {
             }
             match self.frame_shows_payment_input(&node["frame"]["id"]).await {
                 Ok(true) => return Ok(true),
-                // The top document must answer.
-                Err(e) if is_main => return Err(e),
-                // A child that detached while we looked is gone.
-                Ok(false) | Err(_) => {}
+                // An unreadable frame may contain a payment surface.
+                Err(e) => return Err(e),
+                Ok(false) => {}
             }
             if let Some(children) = node["childFrames"].as_array() {
-                frames.extend(children.iter().map(|child| (child, false)));
+                frames.extend(children.iter());
             }
         }
         Ok(false)
@@ -680,7 +679,10 @@ impl Page {
                 }),
             )
             .await?;
-        Ok(result.pointer("/result/value").and_then(Value::as_bool) == Some(true))
+        result
+            .pointer("/result/value")
+            .and_then(Value::as_bool)
+            .ok_or_else(|| Error::Js("payment surface inspection returned no boolean".into()))
     }
 
     /// Evaluate JavaScript in the main frame and return the result as JSON.

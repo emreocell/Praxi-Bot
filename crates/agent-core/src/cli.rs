@@ -135,6 +135,7 @@ impl TurnHost for Host {
                         &r.input,
                         details,
                         None,
+                        None,
                     )
                     .await
                 else {
@@ -224,6 +225,7 @@ impl Host {
                 protocol::PermissionCategory::Meta,
                 &json!({"summary": request.summary, "input": request.input}),
                 Some(details),
+                None,
                 None,
             )
             .await
