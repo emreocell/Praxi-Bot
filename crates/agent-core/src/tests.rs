@@ -3172,20 +3172,20 @@ async fn report_inner_write_requires_its_own_approval(approve_write: bool) {
     });
     let mut rx = lp.subscribe();
     let run = lp.run_turn(env.chat, "report").unwrap();
-    let Event::ApprovalNeeded(outer) =
-        until(&mut rx, |e| matches!(e, Event::ApprovalNeeded(_))).await
-    else {
-        unreachable!()
-    };
-    assert_eq!(outer.tool_name, "web_research_report");
-    lp.approve(outer.call_id, ApprovalScope::Once, env.user)
-        .unwrap();
     let Event::ApprovalNeeded(inner) =
         until(&mut rx, |e| matches!(e, Event::ApprovalNeeded(_))).await
     else {
         unreachable!()
     };
     assert_eq!(inner.tool_name, "fs_write");
+    assert_eq!(
+        inner
+            .details
+            .as_ref()
+            .and_then(|d| d.get("research_report"))
+            .and_then(|v| v.as_bool()),
+        Some(true)
+    );
     assert!(
         std::fs::read_dir(workspace.join("research"))
             .unwrap()

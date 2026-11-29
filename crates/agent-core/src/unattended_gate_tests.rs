@@ -59,6 +59,7 @@ impl Tool for GateProbe {
                 input: json!({}),
                 content: spec.map_or_else(ContentClass::none, |s| s.content),
                 control: None,
+                report: false,
             };
             answers.push((*name, self.gate.authorize_unattended(&req).await));
         }

@@ -19,7 +19,6 @@
 //! may not use `fs_write` cannot use this tool either (the loop checks that when it resolves
 //! the call, see `BotProfile::spec_visible`).
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -74,7 +73,6 @@ struct ReportTool {
     pack_dir: PathBuf,
     approval_gate: Arc<dyn ToolGate>,
     today: Arc<dyn Fn() -> String + Send + Sync>,
-    plans: parking_lot::Mutex<HashMap<String, FrozenPlan>>,
 }
 
 /// Build the report tool. `registry` is where `fs_write` is looked up when the tool runs;
@@ -124,7 +122,6 @@ fn tool_with_clock(
         pack_dir,
         approval_gate,
         today,
-        plans: parking_lot::Mutex::new(HashMap::new()),
     })
 }
 
@@ -142,13 +139,6 @@ struct Draft {
     rel: String,
     /// The file name alone.
     file: String,
-}
-
-/// The registered file tool and the call it would get.
-type PlannedWrite = (Arc<dyn Tool>, Value);
-enum FrozenPlan {
-    Write(Draft, PathBuf, Arc<dyn Tool>, Value),
-    Return(Draft),
 }
 
 fn unsaved(draft: &Draft) -> ToolOutput {
@@ -199,33 +189,6 @@ impl ReportTool {
     fn write_input(dir: &Path, draft: &Draft) -> Value {
         json!({"path": dir.join(&draft.file).display().to_string(), "content": draft.markdown})
     }
-
-    /// The registered file tool and the exact call it would get for this input, for the
-    /// approval hooks. `Ok(None)`: this call would not be saved as a file (no workspace folder
-    /// or no file tool), so there is no write to ask about.
-    fn planned_write(
-        &self,
-        ctx: &ToolContext,
-        input: &Value,
-    ) -> Result<Option<PlannedWrite>, ToolError> {
-        let Some(writer) = self.registry.get(FS_WRITE) else {
-            return Ok(None);
-        };
-        let draft = self.draft(ctx.bot_id.as_deref(), input.clone())?;
-        let Some(dir) = self.gate.workspace_dir(ctx.bot_id.as_deref(), REPORT_DIR) else {
-            return Ok(None);
-        };
-        Ok(Some((writer, Self::write_input(&dir, &draft))))
-    }
-
-    fn plan_key(ctx: &ToolContext, input: &Value) -> String {
-        format!(
-            "{}:{}:{}",
-            ctx.run_id,
-            ctx.bot_id.as_deref().unwrap_or(""),
-            input
-        )
-    }
 }
 
 #[async_trait]
@@ -246,35 +209,13 @@ impl ToolWrapper for ReportTool {
     }
 
     async fn call(&self, ctx: &ToolContext, input: Value) -> Result<ToolOutput, ToolError> {
-        let key = Self::plan_key(ctx, &input);
-        let frozen = self.plans.lock().remove(&key);
-        let frozen = match frozen {
-            Some(FrozenPlan::Return(draft)) => return Ok(unsaved(&draft)),
-            Some(FrozenPlan::Write(draft, dir, writer, input)) => Some((draft, dir, writer, input)),
-            None => None,
+        let draft = self.draft(ctx.bot_id.as_deref(), input)?;
+        let dir = self.gate.workspace_dir(ctx.bot_id.as_deref(), REPORT_DIR);
+        let writer = self.registry.get(FS_WRITE);
+        let (Some(dir), Some(writer)) = (dir, writer) else {
+            return Ok(unsaved(&draft));
         };
-        let (draft, dir, writer, write_input) =
-            if let Some((draft, dir, writer, write_input)) = frozen {
-                let current = self.gate.workspace_dir(ctx.bot_id.as_deref(), REPORT_DIR);
-                let current_writer = self.registry.get(FS_WRITE);
-                if current.as_ref() != Some(&dir)
-                    || !current_writer
-                        .as_ref()
-                        .is_some_and(|w| Arc::ptr_eq(w, &writer))
-                {
-                    return Err(exec_err("the report destination changed after approval"));
-                }
-                (draft, dir, writer, write_input)
-            } else {
-                let draft = self.draft(ctx.bot_id.as_deref(), input)?;
-                let dir = self.gate.workspace_dir(ctx.bot_id.as_deref(), REPORT_DIR);
-                let writer = self.registry.get(FS_WRITE);
-                let (Some(dir), Some(writer)) = (dir, writer) else {
-                    return Ok(unsaved(&draft));
-                };
-                let write_input = Self::write_input(&dir, &draft);
-                (draft, dir, writer, write_input)
-            };
+        let write_input = Self::write_input(&dir, &draft);
         if !self.gate.mark_untrusted_tree(&dir, ORIGIN) {
             return Ok(unsaved(&draft));
         }
@@ -289,6 +230,7 @@ impl ToolWrapper for ReportTool {
             input: write_input.clone(),
             content: spec.content,
             control: None,
+            report: true,
         };
         self.approval_gate
             .authorize_tool(&request)
@@ -331,83 +273,30 @@ impl ToolWrapper for ReportTool {
         Ok(out)
     }
 
-    // Input-only hooks have no bot context, so they cannot reconstruct the exact write.
-    // Ask conservatively here; the inner gate evaluates the writer on the frozen input.
-
+    // The concrete write is checked by the inner gate, not by an outer card.
     fn always_ask(&self) -> bool {
-        self.registry.get(FS_WRITE).is_some_and(|w| w.always_ask())
+        false
     }
-
-    fn always_ask_for(&self, input: &Value) -> bool {
-        let _ = input;
-        self.registry.get(FS_WRITE).is_some()
+    fn always_ask_for(&self, _input: &Value) -> bool {
+        false
     }
-
-    fn full_access_asks_for(&self, input: &Value) -> bool {
-        let _ = input;
-        self.registry.get(FS_WRITE).is_some()
+    fn full_access_asks_for(&self, _input: &Value) -> bool {
+        false
     }
-
     async fn standing_grant(&self, _ctx: &ToolContext, _input: &Value) -> Option<StandingGrant> {
-        // A grant for the inner writer cannot waive the report tool's own decision.
         None
     }
-
-    async fn payment_page(&self, ctx: &ToolContext, input: &Value) -> Option<u64> {
-        let (writer, i) = self.planned_write(ctx, input).ok()??;
-        writer.payment_page(ctx, &i).await
+    async fn payment_page(&self, _ctx: &ToolContext, _input: &Value) -> Option<u64> {
+        None
     }
-
     async fn approval_details(
         &self,
-        ctx: &ToolContext,
-        input: &Value,
+        _ctx: &ToolContext,
+        _input: &Value,
     ) -> Result<Option<Value>, ToolError> {
-        let Some((writer, write_input)) = self.planned_write(ctx, input)? else {
-            let draft = self.draft(ctx.bot_id.as_deref(), input.clone())?;
-            let key = Self::plan_key(ctx, input);
-            let mut plans = self.plans.lock();
-            if plans.contains_key(&key) {
-                return Err(exec_err("an identical report is already awaiting approval"));
-            }
-            plans.insert(key, FrozenPlan::Return(draft));
-            return Ok(None);
-        };
-        let draft = self.draft(ctx.bot_id.as_deref(), input.clone())?;
-        let dir = self
-            .gate
-            .workspace_dir(ctx.bot_id.as_deref(), REPORT_DIR)
-            .ok_or_else(|| exec_err("the report destination changed"))?;
-        if Self::write_input(&dir, &draft) != write_input {
-            return Err(exec_err("the report destination changed"));
-        }
-        let mut details = writer
-            .approval_details(ctx, &write_input)
-            .await?
-            .unwrap_or_else(|| json!({}));
-        let Some(object) = details.as_object_mut() else {
-            return Err(exec_err(
-                "the file writer returned invalid approval details",
-            ));
-        };
-        object.insert("kind".into(), json!("research_report"));
-        object.insert("path".into(), write_input["path"].clone());
-        let key = Self::plan_key(ctx, input);
-        let mut plans = self.plans.lock();
-        if plans.contains_key(&key) {
-            return Err(exec_err("an identical report is already awaiting approval"));
-        }
-        plans.insert(key, FrozenPlan::Write(draft, dir, writer, write_input));
-        Ok(Some(details))
+        Ok(None)
     }
-
-    fn approval_closed(&self, ctx: &ToolContext, input: &Value, token: Option<&str>) {
-        if let Some(FrozenPlan::Write(_, _, writer, write_input)) =
-            self.plans.lock().remove(&Self::plan_key(ctx, input))
-        {
-            writer.approval_closed(ctx, &write_input, token);
-        }
-    }
+    fn approval_closed(&self, _ctx: &ToolContext, _input: &Value, _token: Option<&str>) {}
 }
 
 #[cfg(test)]
@@ -460,8 +349,6 @@ mod tests {
         _tmp: tempfile::TempDir,
         ws: PathBuf,
         ledger: Arc<Ledger>,
-        access: Arc<Access>,
-        today: Arc<parking_lot::Mutex<String>>,
         tool: Arc<dyn Tool>,
     }
 
@@ -514,8 +401,6 @@ mod tests {
             ws: root.join("bot-a"),
             _tmp: tmp,
             ledger,
-            access,
-            today,
             tool,
         }
     }
@@ -649,22 +534,6 @@ mod tests {
         }
     }
 
-    /// The report tool in front of a probe `fs_write` (the real gate and ledger).
-    fn probe_rig() -> (Rig, Arc<parking_lot::Mutex<Vec<String>>>) {
-        let seen = Arc::new(parking_lot::Mutex::new(Vec::new()));
-        let probe: Arc<dyn Tool> = Arc::new(ProbeWrite {
-            seen: Arc::clone(&seen),
-            spec: spec(
-                "fs_write",
-                "probe",
-                json!({"type":"object"}),
-                Effect::Write,
-                PermissionCategory::Fs,
-            ),
-        });
-        (rig_with(|_| vec![probe]), seen)
-    }
-
     struct RecordingGate {
         requests: parking_lot::Mutex<Vec<GateRequest>>,
         deny: bool,
@@ -750,183 +619,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn approved_plan_keeps_its_path_and_content_if_the_pack_changes() {
-        let gate = Arc::new(RecordingGate {
-            requests: parking_lot::Mutex::new(Vec::new()),
-            deny: false,
-        });
-        let rig = rig_with_gate(|tools| tools, gate.clone());
-        let mut pack = pack();
-        let input = input(&pack, TEXT);
-        let context = ctx("bot-a", false);
-        let card = rig
-            .tool
-            .approval_details(&context, &input)
-            .await
-            .unwrap()
-            .unwrap();
-        pack.sources[1].title = "Changed after approval".into();
-        put_pack(None, &pack);
-        rig.tool.call(&context, input).await.unwrap();
-        let requests = gate.requests.lock();
-        assert_eq!(requests[0].input["path"], card["path"]);
-        assert!(
-            requests[0].input["content"]
-                .as_str()
-                .unwrap()
-                .contains("Source B")
-        );
-        assert!(
-            !requests[0].input["content"]
-                .as_str()
-                .unwrap()
-                .contains("Changed after approval")
-        );
-    }
-
-    #[tokio::test]
-    async fn approval_across_utc_midnight_writes_the_approved_filename() {
-        let rig = rig(true);
-        *rig.today.lock() = "2026-01-01".into();
-        let pack = pack();
-        let input = input(&pack, TEXT);
-        let context = ctx("bot-a", false);
-        let card = rig
-            .tool
-            .approval_details(&context, &input)
-            .await
-            .unwrap()
-            .unwrap();
-        *rig.today.lock() = "2026-01-02".into();
-        rig.tool.call(&context, input).await.unwrap();
-        let files = files_in(&rig.ws.join("research"));
-        assert_eq!(files.len(), 1);
-        assert_eq!(
-            std::fs::canonicalize(&files[0]).unwrap(),
-            std::fs::canonicalize(card["path"].as_str().unwrap()).unwrap()
-        );
-        assert!(card["path"].as_str().unwrap().contains("2026-01-01"));
-    }
-
-    #[tokio::test]
-    async fn a_workspace_added_after_an_unsaved_approval_does_not_cause_a_write() {
-        let rig = rig(true);
-        let pack = pack();
-        let input = input(&pack, TEXT);
-        let context = ctx("bot-a", false);
-        *rig.access.enabled.lock() = false;
-        assert!(
-            rig.tool
-                .approval_details(&context, &input)
-                .await
-                .unwrap()
-                .is_none()
-        );
-        *rig.access.enabled.lock() = true;
-        let output = rig.tool.call(&context, input).await.unwrap();
-        assert!(text(&output).starts_with("Not saved"));
-        assert_eq!(files_in(&rig.ws.join("research")), Vec::<PathBuf>::new());
-    }
-
-    #[tokio::test]
-    async fn changed_workspace_after_approval_is_rejected() {
-        let rig = rig(true);
-        let pack = pack();
-        let input = input(&pack, TEXT);
-        let context = ctx("bot-a", false);
-        rig.tool.approval_details(&context, &input).await.unwrap();
-        let other = rig.ws.parent().unwrap().join("bot-b");
-        std::fs::create_dir_all(&other).unwrap();
-        *rig.access.workspace.lock() = other.clone();
-        assert!(rig.tool.call(&context, input).await.is_err());
-        assert_eq!(files_in(&rig.ws.join("research")), Vec::<PathBuf>::new());
-        assert_eq!(files_in(&other.join("research")), Vec::<PathBuf>::new());
-    }
-
-    #[tokio::test]
-    async fn the_approval_hooks_go_to_fs_write_with_the_call_it_would_get() {
-        let (r, seen_log) = probe_rig();
+    async fn outer_hooks_never_create_a_card_or_directory() {
+        let r = rig(true);
         let p = pack();
         let c = ctx("bot-a", false);
         let i = input(&p, TEXT);
-
-        // Every hook the loop asks before and after a card is answered by fs_write.
-        assert!(r.tool.always_ask());
-        assert!(r.tool.always_ask_for(&i));
-        assert!(r.tool.full_access_asks_for(&i));
-        let card = r.tool.approval_details(&c, &i).await.unwrap().unwrap();
-        assert!(r.tool.standing_grant(&c, &i).await.is_none());
-        r.tool.approval_closed(&c, &i, Some("tok-1"));
-
-        // The card shows the file the write really targets: inside the bot's workspace.
-        let shown = card["path"].as_str().unwrap();
-        let dir = r.ws.join("research").display().to_string();
-        let dir = dir.strip_prefix(r"\\?\").unwrap_or(&dir).to_owned();
-        assert!(
-            shown.starts_with(&dir) && shown.contains("heat-pumps-vs-boilers"),
-            "{shown}"
-        );
-
-        let seen = seen_log.lock().clone();
-        for want in ["always_ask", "details:", "closed(tok-1):"] {
-            assert!(
-                seen.iter().any(|s| s.starts_with(want)),
-                "{want} missing in {seen:?}"
-            );
-        }
-        assert!(
-            !seen.iter().any(|s| s.starts_with("call")),
-            "nothing is written yet: {seen:?}"
-        );
-
-        // The same input the card showed is what the write then gets.
-        r.tool.call(&c, i).await.unwrap();
-        let seen = seen_log.lock().clone();
-        let wrote = seen.iter().find(|s| s.starts_with("call:")).unwrap();
-        assert_eq!(wrote.trim_start_matches("call:"), shown, "{seen:?}");
-    }
-
-    #[tokio::test]
-    async fn an_invalid_call_is_refused_before_a_card_is_offered() {
-        let (r, seen_log) = probe_rig();
-        let p = pack();
-        let bad = input(&p, "A claim nobody read.[9]");
-        let err = r
-            .tool
-            .approval_details(&ctx("bot-a", false), &bad)
-            .await
-            .unwrap_err();
-        assert!(matches!(err, ToolError::InvalidInput(_)), "{err:?}");
-        assert!(
-            seen_log.lock().clone().is_empty(),
-            "{:?}",
-            seen_log.lock().clone()
-        );
-    }
-
-    #[tokio::test]
-    async fn malformed_unicode_id_is_rejected_by_approval_hooks() {
-        let (r, _) = probe_rig();
-        let input = json!({"research_id": "r-aaaaaé", "title": "T", "text": TEXT});
-        assert!(r.tool.always_ask_for(&input));
-        assert!(r.tool.full_access_asks_for(&input));
-        assert!(
-            r.tool
-                .approval_details(&ctx("bot-a", false), &input)
-                .await
-                .is_err()
-        );
-    }
-
-    #[tokio::test]
-    async fn without_a_file_tool_there_is_nothing_to_ask_about() {
-        let r = rig(false);
-        let p = pack();
-        let (c, i) = (ctx("bot-a", false), input(&p, TEXT));
         assert!(!r.tool.always_ask());
         assert!(!r.tool.always_ask_for(&i));
+        assert!(!r.tool.full_access_asks_for(&i));
         assert!(r.tool.approval_details(&c, &i).await.unwrap().is_none());
-        assert!(r.tool.standing_grant(&c, &i).await.is_none());
+        assert!(!r.ws.join("research").exists());
     }
 
     #[test]

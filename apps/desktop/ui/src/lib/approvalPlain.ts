@@ -436,7 +436,7 @@ export function lookalikeHost(rawTarget: string, host: string): { host: string; 
 export function reportApprovalPath(tool: string, input: unknown, details: unknown): string | null {
   const call = resolveToolCall(tool, input);
   const path = asObj(details)?.path;
-  return call.name === "web_research_report" && typeof path === "string" && path
+  return (call.name === "web_research_report" || (call.name === "fs_write" && asObj(details)?.research_report === true)) && typeof path === "string" && path
     ? escapeInvisible(path)
     : null;
 }

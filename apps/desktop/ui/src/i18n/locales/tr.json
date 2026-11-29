@@ -2485,6 +2485,9 @@
         }
       },
       "reasonPlaceholder": "Neden reddettiğin (isteğe bağlı)",
+      "report": {
+        "path": "Rapor dosyasının yolu"
+      },
       "risk": {
         "allowDelete": "Silmeye izin ver",
         "allowSend": "Göndermeye izin ver",

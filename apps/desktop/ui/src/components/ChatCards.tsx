@@ -824,7 +824,7 @@ export function ApprovalCard({
           </div>
           {reportPath ? (
             <div data-testid="approval-report-path">
-              <p className={styles.bodyLabel}>{t("knowledge.path")}</p>
+              <p className={styles.bodyLabel}>{t("chat.approval.report.path")}</p>
               <pre className={styles.code} tabIndex={0}>{reportPath}</pre>
             </div>
           ) : null}

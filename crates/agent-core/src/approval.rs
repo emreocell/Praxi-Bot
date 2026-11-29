@@ -5087,6 +5087,16 @@ impl LoopGate {
             .approval_details(ctx, &req.tool, &req.input)
             .await
             .map_err(|e| format!("{}: {e}", req.tool))?;
+        let details = if req.report && req.tool == "fs_write" {
+            let mut details = details.unwrap_or_else(|| serde_json::json!({}));
+            if let Some(object) = details.as_object_mut() {
+                object.insert("research_report".into(), serde_json::json!(true));
+                object.insert("path".into(), req.input["path"].clone());
+            }
+            Some(details)
+        } else {
+            details
+        };
         if category != PermissionCategory::Money
             && sh
                 .standing_grant(ctx, &req.tool, &req.input)
