@@ -253,7 +253,7 @@ Packages whose effective licence requires an entry in `THIRD_PARTY_NOTICES.md`:
 | `ctor-proc-macro` | `0.0.7` | `Apache-2.0 OR MIT` | [https://github.com/mmastrac/rust-ctor](https://github.com/mmastrac/rust-ctor) |
 | `ctr` | `0.9.2` | `MIT OR Apache-2.0` | [https://github.com/RustCrypto/block-modes](https://github.com/RustCrypto/block-modes) |
 | `ctutils` | `0.4.8` | `Apache-2.0 OR MIT` | [https://github.com/RustCrypto/utils](https://github.com/RustCrypto/utils) |
-| `curve25519-dalek` | `5.0.0` | `BSD-3-Clause` | [https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek](https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek) |
+| `curve25519-dalek` | `5.1.0` | `BSD-3-Clause` | [https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek](https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek) |
 | `curve25519-dalek-derive` | `0.1.1` | `MIT/Apache-2.0` | [https://github.com/dalek-cryptography/curve25519-dalek](https://github.com/dalek-cryptography/curve25519-dalek) |
 | `darling` | `0.24.1` | `MIT` | [https://github.com/TedDriggs/darling](https://github.com/TedDriggs/darling) |
 | `darling_core` | `0.24.1` | `MIT` | [https://github.com/TedDriggs/darling](https://github.com/TedDriggs/darling) |
