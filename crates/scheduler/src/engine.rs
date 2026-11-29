@@ -622,9 +622,13 @@ fn handle_misfire(
 ) -> Result<()> {
     match schedule.misfire_policy {
         MisfirePolicy::Skip => {
+            // Skipped by policy, never silently: every slot that went by is a `missed` row the
+            // owner sees in the history (and can run by hand).
+            let (slots, _) = schedule
+                .spec
+                .collect_due_occurrences(first_due_ms, now_wall_ms)?;
             let next_future = schedule.spec.next_after_due(first_due_ms, now_wall_ms)?;
-            inner.store.advance_if_current(schedule, next_future)?;
-            Ok(())
+            reserve_and_spawn_with_missed(inner, schedule, Vec::new(), &slots, next_future)
         }
         MisfirePolicy::RunOnce if schedule.catchup_window_secs.is_none() => {
             handle_on_time(inner, schedule, first_due_ms, now_wall_ms)

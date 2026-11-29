@@ -1418,7 +1418,7 @@ pub(crate) async fn retry_notice(
                 .ok_or_else(|| ApiError::conflict("this run cannot be retried"))?;
             let _ = crate::routes::retry_schedule_occurrence(
                 State(s.clone()),
-                AxumPath((kind.0.to_string(), kind.1)),
+                AxumPath((kind.0.to_string(), kind.1.to_string())),
             )
             .await?;
         }

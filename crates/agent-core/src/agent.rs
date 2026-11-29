@@ -1185,6 +1185,44 @@ impl AgentLoop {
         }
     }
 
+    /// Whether this bot's model is a coding CLI (the executor, a fallback, or the default
+    /// provider the executor falls back to). Such a bot cannot take a run that comes from
+    /// outside (a signed webhook): a CLI session runs its own tools outside the per-call gate,
+    /// so the daemon refuses to start one on text a stranger sent (see `exec_cli_watched`).
+    #[must_use]
+    pub fn bot_runs_on_cli(&self, bot: BotId) -> bool {
+        let Ok(profile) = self.sh.profile_for(bot) else {
+            return false;
+        };
+        let models = &profile.models;
+        std::iter::once(&models.executor)
+            .chain(&models.fallback)
+            .any(|m| m.starts_with("cli:"))
+            || (!models.executor.contains('/')
+                && self.sh.providers.read().default_id().starts_with("cli:"))
+    }
+
+    /// The closing answer of a mission session whose bot runs its own tools through a CLI
+    /// (`native_tools`). Such a session cannot call the `mission_*` tools, so its work never
+    /// shows in the ledger; the answer is the only account of it. `None` for any other bot,
+    /// or when the session said nothing.
+    #[must_use]
+    pub fn native_session_summary(&self, run_id: RunId) -> Option<String> {
+        let run = self.sh.storage.get_run(run_id).ok().flatten()?;
+        let profile = self.sh.profile_for(run.bot_id).ok()?;
+        if profile.engine.mode != cli_provider::EngineMode::NativeTools {
+            return None;
+        }
+        let steps = self.sh.storage.list_steps(run_id).ok()?;
+        let last = steps
+            .iter()
+            .rev()
+            .filter(|s| s.name == STEP_MODEL)
+            .find_map(step_output::<ModelOut>)?;
+        let text = last.text.trim();
+        (!text.is_empty()).then(|| text.to_owned())
+    }
+
     /// Human-only replay entry: parameter values never enter persisted turn
     /// text, route inputs or model context. Lost memory (restart) fails closed.
     ///
