@@ -13,6 +13,7 @@ import {
   deleteOptions,
   deletedCounts,
   focusAfterStep,
+  isHandoverOpenConflict,
   keptMailboxes,
   leftovers,
   nameMatches,
@@ -23,6 +24,7 @@ import {
 import { openExternal } from "../lib/externalLink";
 import { humanLine } from "../lib/humanError";
 import { useDaemon } from "../state/DaemonContext";
+import { useOptionalLiveView } from "../state/LiveViewContext";
 import { Callout, DialogBody, DialogFooter, DialogHeader, Field } from "./DialogParts";
 import { Modal } from "./Modal";
 import { useToast } from "./Toast";
@@ -57,6 +59,7 @@ export function DeleteBotDialog({
   const { t } = useTranslation();
   const toast = useToast();
   const { client, refreshBots, refreshChats, refreshRuns } = useDaemon();
+  const liveView = useOptionalLiveView();
   const [step, setStep] = useState<DeleteStep>("review");
   const [preview, setPreview] = useState<BotDeletePreview | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -65,6 +68,7 @@ export function DeleteBotDialog({
   const [stopping, setStopping] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [handoverOpen, setHandoverOpen] = useState(false);
   const nameInput = useRef<HTMLInputElement | null>(null);
   const cancelButton = useRef<HTMLButtonElement | null>(null);
   const shownStep = useRef<DeleteStep | null>(null);
@@ -77,7 +81,13 @@ export function DeleteBotDialog({
       setPreview(next);
       return next;
     } catch (e) {
-      setLoadError(humanLine(e));
+      if (isHandoverOpenConflict(e)) {
+        setHandoverOpen(true);
+        setLoadError(null);
+      } else {
+        setHandoverOpen(false);
+        setLoadError(humanLine(e));
+      }
       return null;
     }
   }, [client, bot.id]);
@@ -90,6 +100,7 @@ export function DeleteBotDialog({
     setAlsoInbox(false);
     setTyped("");
     setError(null);
+    setHandoverOpen(false);
     void load();
   }, [open, load]);
 
@@ -103,6 +114,7 @@ export function DeleteBotDialog({
   const block = preview ? deleteBlock(preview) : null;
   const inboxes = preview ? deletableInboxes(preview) : [];
   const busy = stopping || deleting;
+  const blocked = block !== null || handoverOpen;
   // The name the daemon just reported: the one to type, even if the screen behind kept an old one.
   const name = preview?.name ?? bot.name;
 
@@ -198,18 +210,55 @@ export function DeleteBotDialog({
         // It started working since step 1: look again and say so on step 1.
         setStep("review");
         setTyped("");
+        if (isHandoverOpenConflict(e)) {
+          setHandoverOpen(true);
+          setError(null);
+        } else {
+          setHandoverOpen(false);
+          setError(humanLine(e));
+        }
         await load();
+      } else {
+        setError(humanLine(e));
       }
-      setError(humanLine(e));
     }
   };
 
   const mailboxLine = (m: BotDeletePreview["mailboxes"][number]) =>
     t(`botDelete.mailbox.${m.fate}`, { address: m.address });
 
+  const handoverCallout = handoverOpen ? (
+    <Callout tone="warning" title={t("botDelete.handover.title")} role="alert">
+      <p className={styles.line} data-testid="delete-bot-handover">
+        {t("botDelete.handover.body", { name })}
+      </p>
+      <div className={styles.handoverActions}>
+        {liveView ? (
+          <Button size="sm" variant="secondary" data-testid="delete-bot-handover-live" onClick={() => liveView.openViewer()}>
+            {t("botDelete.handover.openLive")}
+          </Button>
+        ) : null}
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={busy}
+          data-testid="delete-bot-handover-retry"
+          onClick={() => {
+            setHandoverOpen(false);
+            setError(null);
+            void load();
+          }}
+        >
+          {t("botDelete.handover.checkAgain")}
+        </Button>
+      </div>
+    </Callout>
+  ) : null;
+
   const review = (
     <>
       <DialogBody testId="delete-bot-review">
+        {handoverCallout}
         {loadError ? (
           <Callout tone="danger" title={t("botDelete.loadFailed")} role="alert">
             <p className={styles.line}>{loadError}</p>
@@ -218,7 +267,7 @@ export function DeleteBotDialog({
             </Button>
           </Callout>
         ) : !preview ? (
-          <p className={dialog.hint}>{t("botDelete.loading")}</p>
+          handoverOpen ? null : <p className={dialog.hint}>{t("botDelete.loading")}</p>
         ) : (
           <>
             {block ? (
@@ -312,7 +361,7 @@ export function DeleteBotDialog({
         </Button>
         <Button
           variant="secondary"
-          disabled={!preview || block !== null || busy}
+          disabled={!preview || blocked || busy}
           data-testid="delete-bot-continue"
           onClick={() => setStep("confirm")}
         >
