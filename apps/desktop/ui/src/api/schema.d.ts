@@ -8784,6 +8784,11 @@ export interface components {
         EnableCliProviderInput: {
             /** @description Engine id (`claude` is currently runnable). */
             id: string;
+            /**
+             * @description Also make this engine the global default provider. Off by default: enabling an
+             *     engine never changes the default on its own.
+             */
+            make_default?: boolean;
         };
         /** @description JSON body of an error response. */
         ErrorBody: {

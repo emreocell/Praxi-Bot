@@ -531,3 +531,50 @@ async fn listing_engines_does_not_write_provider_configuration() {
     assert_eq!(response.status, StatusCode::OK);
     assert_eq!(std::fs::read(&path).ok(), before);
 }
+
+#[tokio::test]
+async fn enabling_an_engine_keeps_the_default_unless_asked() {
+    let t = setup();
+    let enable = |id: &'static str, make_default: bool| {
+        let t = &t;
+        async move {
+            let r = call(
+                t,
+                Method::POST,
+                "/v1/providers/cli/enable",
+                Some(json!({ "id": id, "make_default": make_default })),
+            )
+            .await;
+            assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
+            r.json()
+        }
+    };
+    let default_id = || {
+        provider_catalog::ProviderConfig::load(&provider_catalog::config_path(
+            t.state.storage().data_dir(),
+        ))
+        .unwrap()
+        .effective_default()
+        .map(|d| d.id.clone())
+    };
+    // The first enabled engine is the default because nothing else can be.
+    assert_eq!(enable("cursor", false).await["is_default"], true);
+    assert_eq!(default_id().as_deref(), Some("cli:cursor"));
+    // Enabling another one does not move it, not even to the older "claude" entry.
+    assert_eq!(enable("claude", false).await["is_default"], false);
+    assert_eq!(default_id().as_deref(), Some("cli:cursor"));
+    // Re-enabling the current default is a no-op for the default too.
+    assert_eq!(enable("cursor", false).await["is_default"], true);
+    // Only an explicit request changes it.
+    assert_eq!(enable("claude", true).await["is_default"], true);
+    assert_eq!(default_id().as_deref(), Some("cli:claude"));
+    // An unknown extra field is still refused.
+    let bad = call(
+        &t,
+        Method::POST,
+        "/v1/providers/cli/enable",
+        Some(json!({ "id": "claude", "default": true })),
+    )
+    .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+}

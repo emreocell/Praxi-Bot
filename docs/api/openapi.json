@@ -29106,6 +29106,10 @@
           "id": {
             "type": "string",
             "description": "Engine id (`claude` is currently runnable)."
+          },
+          "make_default": {
+            "type": "boolean",
+            "description": "Also make this engine the global default provider. Off by default: enabling an\nengine never changes the default on its own."
           }
         },
         "additionalProperties": false

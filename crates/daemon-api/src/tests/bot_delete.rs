@@ -1117,7 +1117,7 @@ async fn the_last_bot_can_be_deleted_too() {
         &t,
         Method::POST,
         "/v1/bots",
-        Some(json!({"profile_toml": PROFILE})),
+        Some(json!({"profile_toml": crate::tests::unique(PROFILE)})),
     )
     .await;
     let bot = r.json()["id"].as_str().unwrap().to_owned();
