@@ -16934,7 +16934,7 @@
         "tags": [
           "approvals"
         ],
-        "summary": "Turn phone approval on, or change the address or the PIN. Any change drops every open link.",
+        "summary": "Turn phone approval on, or change the address or the PIN (only at this computer's own app,\nnever from a paired device). Any change drops every open link.",
         "operationId": "put_phone_approval",
         "requestBody": {
           "content": {
@@ -16953,6 +16953,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PhoneApprovalStatus"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "not the person at this computer's own app",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "the settings changed meanwhile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -16978,7 +16998,7 @@
         "tags": [
           "approvals"
         ],
-        "summary": "Turn phone approval off: the PIN is deleted and every open link stops working.",
+        "summary": "Turn phone approval off: the PIN is deleted and every open link stops working. Turning it\noff only takes the phone path away, so the host's administrator desktop may do it too.",
         "operationId": "delete_phone_approval",
         "responses": {
           "200": {

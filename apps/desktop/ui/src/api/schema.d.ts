@@ -4458,10 +4458,16 @@ export interface paths {
         };
         /** Phone approval settings. */
         get: operations["get_phone_approval"];
-        /** Turn phone approval on, or change the address or the PIN. Any change drops every open link. */
+        /**
+         * Turn phone approval on, or change the address or the PIN (only at this computer's own app,
+         *     never from a paired device). Any change drops every open link.
+         */
         put: operations["put_phone_approval"];
         post?: never;
-        /** Turn phone approval off: the PIN is deleted and every open link stops working. */
+        /**
+         * Turn phone approval off: the PIN is deleted and every open link stops working. Turning it
+         *     off only takes the phone path away, so the host's administrator desktop may do it too.
+         */
         delete: operations["delete_phone_approval"];
         options?: never;
         head?: never;
@@ -25397,6 +25403,24 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PhoneApprovalStatus"];
+                };
+            };
+            /** @description not the person at this computer's own app */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description the settings changed meanwhile */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             422: {

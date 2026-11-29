@@ -1,14 +1,38 @@
 //! Phone approval of money asks (ADR `docs/design/phone-money-approval-adr.md`): the link is
-//! single-use, bound to one money ask, expires, and never works without the PIN; a chat
-//! channel alone can never approve money.
+//! single-use, bound to one money ask and to the checkout the tool re-checks before it pays,
+//! expires, and never works without the PIN; a chat channel alone can never approve money, and
+//! only the person at the host's own app chooses the PIN and the address.
+
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use super::*;
 
 const ADDRESS: &str = "https://pay.example.org";
 const PIN: &str = "246810";
 
-/// A tool that moves money: the money floor asks on every level.
-struct Pay;
+/// The checkout the fake payment tool acts on, standing in for the managed browser's page: the
+/// total it shows now, and the payments that really went out.
+struct Checkout {
+    amount: parking_lot::Mutex<String>,
+    /// The card's facts are read off another state of the page than the call is bound to (the
+    /// page changed between the two reads).
+    drift: AtomicBool,
+    paid: AtomicUsize,
+}
+
+impl Checkout {
+    /// The payment token of the page as it is now (like the browser's: document and claims).
+    fn token(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.amount.lock().hash(&mut h);
+        h.finish().max(1)
+    }
+}
+
+/// A browser-like tool that moves money: the money floor asks on every level. Like the browser,
+/// it reports a payment token and re-checks it right before it pays.
+struct Pay(Arc<Checkout>);
 
 #[async_trait]
 impl Tool for Pay {
@@ -24,27 +48,77 @@ impl Tool for Pay {
             content: tool_registry::ContentClass::none(),
         })
     }
-    async fn call(&self, _: &ToolContext, _: Value) -> Result<ToolOutput, ToolError> {
-        Ok(ToolOutput::text("paid"))
+    async fn call(&self, ctx: &ToolContext, _: Value) -> Result<ToolOutput, ToolError> {
+        match ctx.payment {
+            tool_registry::PaymentApproval::Approved(t) if t == self.0.token() => {
+                self.0.paid.fetch_add(1, Ordering::SeqCst);
+                Ok(ToolOutput::text("paid"))
+            }
+            _ => Err(ToolError::PermissionDenied(
+                "Payment input withheld: the checkout is not the one the owner approved".into(),
+            )),
+        }
+    }
+    async fn payment_page(&self, _: &ToolContext, _: &Value) -> Option<u64> {
+        Some(self.0.token())
     }
     async fn checkout_facts(
         &self,
         _: &ToolContext,
         _: &Value,
     ) -> Option<tool_registry::CheckoutFacts> {
+        let token = self.0.token();
         Some(tool_registry::CheckoutFacts {
             domain: Some("shop.example".into()),
             merchant: Some("<b>Evil</b> Shop".into()),
-            amount: Some("€12.00".into()),
+            amount: Some(self.0.amount.lock().clone()),
             screenshot: Some((SHOT.to_vec(), "image/png")),
+            binding: Some(if self.0.drift.load(Ordering::SeqCst) {
+                token ^ 1
+            } else {
+                token
+            }),
         })
+    }
+}
+
+/// A payment program (no browser checkout): money, but nothing binds the card to what it pays.
+struct PayCli;
+
+#[async_trait]
+impl Tool for PayCli {
+    fn spec(&self) -> &ToolSpec {
+        static SPEC: std::sync::OnceLock<ToolSpec> = std::sync::OnceLock::new();
+        SPEC.get_or_init(|| ToolSpec {
+            name: "pay_cli".to_owned(),
+            description: "pays from a program".to_owned(),
+            input_schema: json!({"type": "object"}),
+            effect: Effect::Write,
+            category: PermissionCategory::Money,
+            platforms: vec![Platform::All],
+            content: tool_registry::ContentClass::none(),
+        })
+    }
+    async fn call(&self, _: &ToolContext, _: Value) -> Result<ToolOutput, ToolError> {
+        Ok(ToolOutput::text("paid"))
     }
 }
 
 /// The checkout screenshot the fake payment tool reports.
 const SHOT: &[u8] = b"\x89PNG-checkout-pixels";
 
+/// A daemon with the payment tools on the Full level (a browser checkout is bound to its
+/// payment there).
 fn setup_money() -> T {
+    setup_checkout(true).0
+}
+
+fn setup_checkout(full: bool) -> (T, Arc<Checkout>) {
+    let checkout = Arc::new(Checkout {
+        amount: parking_lot::Mutex::new("€12.00".into()),
+        drift: AtomicBool::new(false),
+        paid: AtomicUsize::new(0),
+    });
     let config = LoopConfig {
         legacy_tool_surface: true,
         ..LoopConfig::default()
@@ -53,21 +127,28 @@ fn setup_money() -> T {
     let storage = Arc::new(Storage::open(dir.path()).unwrap());
     let tools = ToolRegistry::new();
     tools.register(Arc::new(Danger));
-    tools.register(Arc::new(Pay));
+    tools.register(Arc::new(Pay(Arc::clone(&checkout))));
+    tools.register(Arc::new(PayCli));
     let agent = AgentLoop::new(
         Arc::clone(&storage),
         tools,
         Providers::single(Arc::new(FakeProvider)),
         config,
     );
+    if full {
+        agent.set_global_policy(permission_engine::Policy::full());
+    }
     let state = AppState::new(agent.clone(), storage, DaemonConfig::new(TOKEN)).unwrap();
     state.set_owner_key(OWNER_KEY.into());
-    T {
-        app: router(state.clone()),
-        state,
-        agent,
-        _dir: dir,
-    }
+    (
+        T {
+            app: router(state.clone()),
+            state,
+            agent,
+            _dir: dir,
+        },
+        checkout,
+    )
 }
 
 async fn turn_on(t: &T) {
@@ -182,7 +263,7 @@ async fn approval_state(t: &T, run: &str, call_id: &str) -> Value {
 
 #[tokio::test]
 async fn a_payment_is_approved_from_the_phone_once_with_the_pin() {
-    let t = setup_money();
+    let (t, checkout) = setup_checkout(true);
     turn_on(&t).await;
     let (call_id, run) = ask(&t, "pay_now").await;
     let nonce = mint(&t, &call_id).await;
@@ -219,6 +300,7 @@ async fn a_payment_is_approved_from_the_phone_once_with_the_pin() {
     assert!(text(&r).contains("Approved"));
     wait_state(&t, &run, "succeeded").await;
     assert_eq!(approval_state(&t, &run, &call_id).await, "approved");
+    assert_eq!(checkout.paid.load(Ordering::SeqCst), 1, "paid once");
 
     // Replay: the link was used up.
     let r = decide(&t, &nonce, &confirm, "approve").await;
@@ -299,7 +381,7 @@ async fn a_chat_channel_alone_can_never_approve_money() {
 
 #[tokio::test]
 async fn a_channel_still_decides_an_ordinary_card() {
-    let t = setup_money();
+    let (t, _) = setup_checkout(false);
     let (call_id, _) = ask(&t, "danger_run").await;
     let (k, v) = auth();
     let r = send(
@@ -417,7 +499,7 @@ async fn five_wrong_pins_lock_phone_approval() {
 
 #[tokio::test]
 async fn links_are_minted_only_for_pending_money_asks_by_the_owner() {
-    let t = setup_money();
+    let (t, _) = setup_checkout(false);
     let (call_id, run) = ask(&t, "danger_run").await;
     let body = || Some(json!({"call_id": call_id}));
     // Off: no link.
@@ -651,4 +733,298 @@ async fn a_link_is_bound_to_its_own_ask() {
         approval_state(&t, &run, &second).await.is_null(),
         "still pending"
     );
+}
+
+/// Security review of #1067, finding 2: the approval is bound to the live checkout. The owner
+/// approved what the page showed (€12.00); the same page now asks €99.00. The tool re-checks
+/// the checkout right before it pays and withholds the payment: nothing is paid on the old
+/// approval, and paying needs a new ask.
+#[tokio::test]
+async fn a_checkout_that_changes_after_the_phone_approval_is_not_paid() {
+    let (t, checkout) = setup_checkout(true);
+    turn_on(&t).await;
+    let (call_id, run) = ask(&t, "pay_now").await;
+    let nonce = mint(&t, &call_id).await;
+    let r = unlock(&t, &nonce, PIN).await;
+    assert!(text(&r).contains("€12.00"), "{}", text(&r));
+    let confirm = confirm_of(&r);
+    // Same document, new total (a page script rewrote it after the card was built).
+    *checkout.amount.lock() = "€99.00".into();
+    let r = decide(&t, &nonce, &confirm, "approve").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", text(&r));
+    wait_state(&t, &run, "succeeded").await;
+    assert_eq!(
+        checkout.paid.load(Ordering::SeqCst),
+        0,
+        "an approval of €12.00 never pays €99.00"
+    );
+    // The model is told to ask again: a new card, read off the page as it is now.
+    let log = storage::read_event_log(
+        t.state.storage().data_dir(),
+        protocol::RunId(run.parse().unwrap()),
+    )
+    .unwrap();
+    assert!(
+        format!("{log:?}").contains("not the one the owner approved"),
+        "{log:?}"
+    );
+    let (_, chat) = make_chat(&t).await;
+    send_msg(&t, &chat, "call:pay_now {}", "queue").await;
+    let (again, run) = pending_call(&t).await;
+    let card = call(
+        &t,
+        Method::GET,
+        &format!("/v1/approvals?run_id={run}"),
+        None,
+    )
+    .await;
+    assert_eq!(card.json()[0]["details"]["checkout"]["amount"], "€99.00");
+    let nonce = mint(&t, &again).await;
+    let confirm = confirm_of(&unlock(&t, &nonce, PIN).await);
+    decide(&t, &nonce, &confirm, "approve").await;
+    wait_state(&t, &run, "succeeded").await;
+    assert_eq!(checkout.paid.load(Ordering::SeqCst), 1);
+}
+
+/// Finding 2, second half: when the card cannot be bound to the payment the tool re-checks,
+/// phone approval is not offered for it (the app still decides as before).
+#[tokio::test]
+async fn only_a_checkout_bound_to_its_payment_gets_a_phone_link() {
+    let (t, checkout) = setup_checkout(true);
+    turn_on(&t).await;
+    let link = |call_id: String| {
+        let t = &t;
+        async move {
+            call(
+                t,
+                Method::POST,
+                "/v1/phone-approval/links",
+                Some(json!({"call_id": call_id})),
+            )
+            .await
+        }
+    };
+    // A payment program: money, but no checkout to bind.
+    let (call_id, run) = ask(&t, "pay_cli").await;
+    let r = link(call_id.clone()).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{:?}", r.json());
+    assert_eq!(r.json()["error"]["code"], "phone_approval_unbound");
+    call(
+        &t,
+        Method::POST,
+        &format!("/v1/approvals/{call_id}"),
+        Some(json!({"decision": "deny"})),
+    )
+    .await;
+    wait_state(&t, &run, "succeeded").await;
+    // A page that changed between the payment check and reading its facts: the card shows
+    // facts the call is not bound to.
+    checkout.drift.store(true, Ordering::SeqCst);
+    let (call_id, run) = ask(&t, "pay_now").await;
+    let card = call(
+        &t,
+        Method::GET,
+        &format!("/v1/approvals?run_id={run}"),
+        None,
+    )
+    .await;
+    assert_eq!(card.json()[0]["details"]["checkout"]["bound"], false);
+    let r = link(call_id.clone()).await;
+    assert_eq!(r.json()["error"]["code"], "phone_approval_unbound");
+    call(
+        &t,
+        Method::POST,
+        &format!("/v1/approvals/{call_id}"),
+        Some(json!({"decision": "deny"})),
+    )
+    .await;
+    wait_state(&t, &run, "succeeded").await;
+    // Below the Full level a browser click is not bound to a payment token either.
+    let (t, _) = setup_checkout(false);
+    turn_on(&t).await;
+    let (call_id, _) = ask(&t, "pay_now").await;
+    let r = call(
+        &t,
+        Method::POST,
+        "/v1/phone-approval/links",
+        Some(json!({"call_id": call_id})),
+    )
+    .await;
+    assert_eq!(r.json()["error"]["code"], "phone_approval_unbound");
+}
+
+/// Finding 3: the daemon-wide budget of wrong PINs is taken before each PIN is checked, so a
+/// holder of several links cannot have more than five wrong PINs checked at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn parallel_wrong_pins_over_many_links_never_exceed_the_budget() {
+    let t = setup_money();
+    turn_on(&t).await;
+    for _ in 0..3 {
+        let (_, chat) = make_chat(&t).await;
+        send_msg(&t, &chat, "call:pay_now {}", "queue").await;
+    }
+    let mut calls = Vec::new();
+    for _ in 0..200 {
+        let r = call(&t, Method::GET, "/v1/approvals", None).await;
+        calls = r
+            .json()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| a["call_id"].as_str().unwrap().to_owned())
+            .collect();
+        if calls.len() == 3 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(calls.len(), 3);
+    let mut links = Vec::new();
+    for c in &calls {
+        links.push(mint(&t, c).await);
+    }
+    // Every link, all its three tries, at once: nine guesses.
+    let guesses = links
+        .iter()
+        .flat_map(|n| std::iter::repeat_n(n.clone(), 3))
+        .map(|n| {
+            let t = &t;
+            async move { unlock(t, &n, "000000").await.status }
+        });
+    let statuses = futures::future::join_all(guesses).await;
+    let audit = t.state.storage().list_audit(t.state.user_id()).unwrap();
+    let checked = audit
+        .iter()
+        .filter(|a| a.action == "phone_approval.wrong_pin" || a.action == "phone_approval.locked")
+        .count();
+    assert!(checked <= 5, "{checked} wrong PINs checked: {statuses:?}");
+    assert!(
+        audit.iter().any(|a| a.action == "phone_approval.locked"),
+        "{statuses:?}"
+    );
+    // Locked: no link works, the right PIN included.
+    for n in &links {
+        assert_ne!(unlock(&t, n, PIN).await.status, StatusCode::OK);
+    }
+}
+
+/// Finding 4: a link minted across a change of the settings is never stored; one minted before
+/// a change never works after it, even once phone approval is turned on again.
+#[tokio::test]
+async fn a_settings_change_kills_links_minted_before_or_during_it() {
+    let t = setup_money();
+    turn_on(&t).await;
+    let (call_id, _) = ask(&t, "pay_now").await;
+    let nonce = mint(&t, &call_id).await;
+    // Off and on again with the same PIN: the old link stays dead.
+    let r = call(&t, Method::DELETE, "/v1/phone-approval", None).await;
+    assert_eq!(r.status, StatusCode::OK);
+    turn_on(&t).await;
+    assert_eq!(unlock(&t, &nonce, PIN).await.status, StatusCode::NOT_FOUND);
+    // Mint and change at once, many times: whichever wins, no link of the old settings
+    // survives the change.
+    for _ in 0..10 {
+        let (minted, changed) = tokio::join!(
+            call(
+                &t,
+                Method::POST,
+                "/v1/phone-approval/links",
+                Some(json!({"call_id": call_id})),
+            ),
+            call(
+                &t,
+                Method::PUT,
+                "/v1/phone-approval",
+                Some(json!({"address": ADDRESS})),
+            )
+        );
+        assert_eq!(changed.status, StatusCode::OK, "{:?}", changed.json());
+        if minted.status == StatusCode::OK {
+            let url = minted.json()["url"].as_str().unwrap().to_owned();
+            let n = url.rsplit('/').next().unwrap().to_owned();
+            // Minted before the change: dropped by it. (Minted after it: works.)
+            let r = unlock(&t, &n, PIN).await;
+            assert!(
+                r.status == StatusCode::NOT_FOUND || r.status == StatusCode::OK,
+                "{}",
+                text(&r)
+            );
+        } else {
+            assert_eq!(minted.json()["error"]["code"], "phone_approval_changed");
+        }
+    }
+}
+
+/// Finding 1: the host's administrator desktop must not choose the second factor. It may read
+/// the settings and turn phone approval off; setting its own PIN or tunnel address (to approve
+/// a payment through the owner's tunnel with a link it reaches there) is refused, at the peer
+/// guard and in the handler.
+#[tokio::test]
+async fn an_administrator_desktop_cannot_set_the_phone_pin_or_address() {
+    let r = super::host_admin::rig().await;
+    let admin = Some((r.admin_key.as_str(), crate::PeerRole::Desktop));
+    let owner_on = call(
+        &r.t,
+        Method::PUT,
+        "/v1/phone-approval",
+        Some(json!({"address": ADDRESS, "pin": PIN})),
+    )
+    .await;
+    assert_eq!(owner_on.status, StatusCode::OK, "{:?}", owner_on.json());
+    let stored = std::fs::read(r.t.state.data_dir().join("phone-approval.json")).unwrap();
+    for body in [
+        json!({"address": "https://attacker.example", "pin": "999999"}),
+        json!({"address": "https://attacker.example"}),
+        json!({"address": ADDRESS, "pin": "999999"}),
+    ] {
+        let resp = super::host_admin::peer_call(
+            &r.t,
+            admin,
+            Method::PUT,
+            "/v1/phone-approval",
+            Some(body.clone()),
+        )
+        .await;
+        assert_eq!(resp.status, StatusCode::FORBIDDEN, "{body}");
+    }
+    // Nothing changed: the owner's address and PIN hash are as the owner set them.
+    assert_eq!(
+        std::fs::read(r.t.state.data_dir().join("phone-approval.json")).unwrap(),
+        stored
+    );
+    let resp =
+        super::host_admin::peer_call(&r.t, admin, Method::GET, "/v1/phone-approval", None).await;
+    assert_eq!(resp.status, StatusCode::OK, "{:?}", resp.json());
+    assert_eq!(resp.json()["address"], ADDRESS);
+    // Even past the peer guard, the handler takes the PIN only from the host's own app.
+    let req = Request::builder()
+        .method(Method::PUT)
+        .uri("/v1/phone-approval")
+        .header("content-type", "application/json")
+        .extension(crate::live_view::Actor {
+            local: false,
+            admin: true,
+            ..crate::live_view::Actor::local(&r.t.state)
+        })
+        .body(Body::from(
+            json!({"address": "https://attacker.example", "pin": "999999"}).to_string(),
+        ))
+        .unwrap();
+    let handler = axum::Router::new()
+        .route(
+            "/v1/phone-approval",
+            axum::routing::put(crate::phone_approval::put_phone_approval),
+        )
+        .with_state(r.t.state.clone());
+    let resp = handler.oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        std::fs::read(r.t.state.data_dir().join("phone-approval.json")).unwrap(),
+        stored
+    );
+    // Turning it off only takes the phone path away: the administrator may.
+    let resp =
+        super::host_admin::peer_call(&r.t, admin, Method::DELETE, "/v1/phone-approval", None).await;
+    assert_eq!(resp.status, StatusCode::OK, "{:?}", resp.json());
+    assert_eq!(resp.json()["enabled"], false);
 }

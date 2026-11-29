@@ -9,7 +9,12 @@
 //! Routes: `GET|PUT|DELETE /v1/phone-approval` and `POST /v1/phone-approval/links` are owner
 //! routes; `GET /v1/phone-approval/p/{nonce}`, `POST …/unlock` and `POST …/decide` are public
 //! (no bearer: the nonce plus the PIN are the credential, see `auth::guard`). Peers never mint
-//! or open the page (`peer.rs`).
+//! or open the page, and only the person at this computer's own app sets or changes the PIN and
+//! the address (`peer.rs`, and [`put_phone_approval`] itself): an administrator desktop may read
+//! the settings and turn phone approval off, never choose the second factor.
+//!
+//! Only a money ask whose checkout is bound to the payment the tool re-checks before it pays
+//! (`checkout.bound` on the card, see `agent-core`'s `request_approval`) gets a link.
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
@@ -17,7 +22,7 @@ use std::fmt::Write as _;
 use agent_core::ApprovalScope;
 use axum::Json;
 use axum::body::Bytes;
-use axum::extract::{Path, State};
+use axum::extract::{Extension, Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use base64::Engine as _;
@@ -29,6 +34,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::dto::ApprovalDto;
+use crate::live_view::Actor;
 use crate::{ApiError, AppState, error::ErrorBody, routes::ApiJson};
 
 /// How long a phone link works after it was minted.
@@ -63,6 +69,13 @@ pub mod codes {
     pub const NOT_MONEY: &str = "not_a_money_ask";
     /// The PIN or the address is not acceptable.
     pub const INVALID: &str = "phone_approval_invalid";
+    /// The payment is not bound to a checkout the tool re-checks before it pays: decide it in
+    /// the app.
+    pub const UNBOUND: &str = "phone_approval_unbound";
+    /// The settings changed while the link was being made: ask again.
+    pub const CHANGED: &str = "phone_approval_changed";
+    /// Setting the PIN or the address is done at this computer's own app.
+    pub const LOCAL_ONLY: &str = "phone_approval_local_only";
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -75,6 +88,8 @@ struct Stored {
 
 struct Link {
     call_id: ToolCallId,
+    /// The settings generation the link was minted under ([`PhoneBook::generation`]).
+    generation: u64,
     digest: [u8; 32],
     expires_ms: i64,
     attempts: u8,
@@ -87,9 +102,15 @@ struct Link {
 pub(crate) struct PhoneBook {
     loaded: bool,
     config: Option<Stored>,
+    /// Bumped by every change of the settings (on, new PIN or address, off): a link of an older
+    /// generation never works, and a link being minted across a change is never stored.
+    generation: u64,
     /// SHA-256 of the nonce → link. The nonce itself is never kept.
     links: HashMap<[u8; 32], Link>,
     failures: VecDeque<i64>,
+    /// PIN checks running now. Each holds one slot of the daemon-wide wrong-PIN budget, taken
+    /// before the check starts ([`PhoneBook::reserve`]).
+    in_flight: usize,
     locked_until_ms: i64,
     /// Test clock offset.
     #[cfg(test)]
@@ -125,9 +146,13 @@ impl PhoneBook {
         self.links.clear();
     }
 
-    /// Record a wrong PIN; `true` when this locked phone approval.
-    fn wrong_pin(&mut self, now: i64) -> bool {
-        self.failures.push_back(now);
+    /// A new generation of the settings: every open link stops working.
+    fn changed(&mut self) {
+        self.generation += 1;
+        self.drop_all();
+    }
+
+    fn forget_old_failures(&mut self, now: i64) {
         while self
             .failures
             .front()
@@ -135,6 +160,24 @@ impl PhoneBook {
         {
             self.failures.pop_front();
         }
+    }
+
+    /// Take one slot of the daemon-wide wrong-PIN budget before a PIN is checked: wrong PINs
+    /// in the window plus checks still running never exceed [`LOCK_FAILURES`], whatever number
+    /// of links the guesses come through. `false`: no slot left, the PIN is not checked.
+    fn reserve(&mut self, now: i64) -> bool {
+        self.forget_old_failures(now);
+        if self.locked(now) || self.failures.len() + self.in_flight >= LOCK_FAILURES {
+            return false;
+        }
+        self.in_flight += 1;
+        true
+    }
+
+    /// Record a wrong PIN; `true` when this locked phone approval.
+    fn wrong_pin(&mut self, now: i64) -> bool {
+        self.failures.push_back(now);
+        self.forget_old_failures(now);
         if self.failures.len() >= LOCK_FAILURES {
             self.locked_until_ms = now + LOCK_WINDOW_MS;
             self.failures.clear();
@@ -142,6 +185,42 @@ impl PhoneBook {
             return true;
         }
         false
+    }
+}
+
+/// One slot of the wrong-PIN budget held while a PIN is checked ([`PhoneBook::reserve`]). A
+/// check that never finishes (the request was dropped) gives its slot back unspent.
+struct Reservation {
+    state: AppState,
+    settled: bool,
+}
+
+impl Reservation {
+    /// Take a slot under the same lock that checks the link; see [`PhoneBook::reserve`].
+    fn take(state: &AppState, book: &mut PhoneBook, now: i64) -> Option<Self> {
+        book.reserve(now).then(|| Self {
+            state: state.clone(),
+            settled: false,
+        })
+    }
+
+    /// The PIN check finished: a wrong PIN is spent from the budget. `true` when this locked
+    /// phone approval.
+    fn settle(mut self, right: bool) -> bool {
+        self.settled = true;
+        let mut book = self.state.phone_book().lock();
+        book.in_flight = book.in_flight.saturating_sub(1);
+        let now = book.now();
+        !right && book.wrong_pin(now)
+    }
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        if !self.settled {
+            let mut book = self.state.phone_book().lock();
+            book.in_flight = book.in_flight.saturating_sub(1);
+        }
     }
 }
 
@@ -181,6 +260,18 @@ fn ask_digest(a: &ApprovalDto) -> [u8; 32] {
     })
     .to_string()
     .as_bytes())
+}
+
+/// The card says its checkout facts were read for the payment token the tool re-checks right
+/// before it pays (`agent-core` sets `checkout.bound`): only such an ask may be approved on the
+/// phone. A money ask from a payment program, an app or a page that changed while it was read
+/// is decided in the app.
+fn checkout_bound(a: &ApprovalDto) -> bool {
+    a.details
+        .as_ref()
+        .and_then(|d| d.pointer("/checkout/bound"))
+        .and_then(serde_json::Value::as_bool)
+        == Some(true)
 }
 
 /// The pending money ask `call`, if it still waits.
@@ -329,16 +420,35 @@ pub(crate) async fn get_phone_approval(State(s): State<AppState>) -> Json<PhoneA
     Json(status_of(&s))
 }
 
-/// Turn phone approval on, or change the address or the PIN. Any change drops every open link.
+/// Turn phone approval on, or change the address or the PIN (only at this computer's own app,
+/// never from a paired device). Any change drops every open link.
 #[utoipa::path(put, path = "/v1/phone-approval", tag = "approvals", security(("bearer" = [])),
     request_body = PhoneApprovalSetup,
-    responses((status = 200, body = PhoneApprovalStatus), (status = 422, body = ErrorBody)))]
+    responses((status = 200, body = PhoneApprovalStatus),
+        (status = 403, body = ErrorBody, description = "not the person at this computer's own app"),
+        (status = 409, body = ErrorBody, description = "the settings changed meanwhile"),
+        (status = 422, body = ErrorBody)))]
 pub(crate) async fn put_phone_approval(
     State(s): State<AppState>,
+    actor: Option<Extension<Actor>>,
     ApiJson(input): ApiJson<PhoneApprovalSetup>,
 ) -> Result<Json<PhoneApprovalStatus>, ApiError> {
+    // The PIN and the address are the second factor of a payment: only the person at this
+    // computer's own app chooses them. A paired device, even the host's administrator desktop,
+    // must not (it could set its own PIN and approve through the owner's tunnel). The peer
+    // guard refuses it too (`peer::admin_desktop_never`).
+    if !actor.is_some_and(|Extension(a)| a.local) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            codes::LOCAL_ONLY,
+            "the phone approval PIN and address are set at this computer's own app",
+        ));
+    }
     let address = normalize_address(&input.address)?;
-    let current = s.phone_book().lock().config(&s);
+    let (current, generation) = {
+        let mut book = s.phone_book().lock();
+        (book.config(&s), book.generation)
+    };
     let pin_hash = match (input.pin.as_deref(), current) {
         (Some(pin), _) if pin_ok(pin) => {
             let pin = pin.to_owned();
@@ -352,13 +462,22 @@ pub(crate) async fn put_phone_approval(
     };
     let stored = Stored { address, pin_hash };
     let bytes = serde_json::to_string(&stored).map_err(ApiError::internal)?;
-    crate::auth::write_private(&s.data_dir().join(CONFIG_FILE), &bytes)
-        .map_err(ApiError::internal)?;
     {
+        // The file and the settings in memory change together, under the lock, and only if
+        // nothing else changed them while the PIN was hashed (a kept PIN is that one's hash).
         let mut book = s.phone_book().lock();
+        if book.generation != generation {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                codes::CHANGED,
+                "the phone approval settings changed meanwhile: try again",
+            ));
+        }
+        crate::auth::write_private(&s.data_dir().join(CONFIG_FILE), &bytes)
+            .map_err(ApiError::internal)?;
         book.loaded = true;
         book.config = Some(stored.clone());
-        book.drop_all();
+        book.changed();
         book.failures.clear();
         book.locked_until_ms = 0;
     }
@@ -370,22 +489,23 @@ pub(crate) async fn put_phone_approval(
     Ok(Json(status_of(&s)))
 }
 
-/// Turn phone approval off: the PIN is deleted and every open link stops working.
+/// Turn phone approval off: the PIN is deleted and every open link stops working. Turning it
+/// off only takes the phone path away, so the host's administrator desktop may do it too.
 #[utoipa::path(delete, path = "/v1/phone-approval", tag = "approvals", security(("bearer" = [])),
     responses((status = 200, body = PhoneApprovalStatus)))]
 pub(crate) async fn delete_phone_approval(
     State(s): State<AppState>,
 ) -> Result<Json<PhoneApprovalStatus>, ApiError> {
-    match std::fs::remove_file(s.data_dir().join(CONFIG_FILE)) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(ApiError::internal(e)),
-    }
     {
         let mut book = s.phone_book().lock();
+        match std::fs::remove_file(s.data_dir().join(CONFIG_FILE)) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(ApiError::internal(e)),
+        }
         book.loaded = true;
         book.config = None;
-        book.drop_all();
+        book.changed();
     }
     audit(&s, "phone_approval.disabled", &json!({}));
     Ok(Json(status_of(&s)))
@@ -420,12 +540,16 @@ pub(crate) async fn create_phone_link(
     ApiJson(input): ApiJson<PhoneLinkRequest>,
 ) -> Result<Json<PhoneLink>, ApiError> {
     let call = ToolCallId(input.call_id);
-    let Some(config) = s.phone_book().lock().config(&s) else {
-        return Err(ApiError::new(
+    let off = || {
+        ApiError::new(
             StatusCode::CONFLICT,
             codes::OFF,
             "phone approval is off: turn it on in the app",
-        ));
+        )
+    };
+    let (config, generation) = {
+        let mut book = s.phone_book().lock();
+        (book.config(&s).ok_or_else(off)?, book.generation)
     };
     if !s.agent().is_pending(call) {
         return Err(ApiError::not_found(format!("approval {}", input.call_id)));
@@ -437,8 +561,27 @@ pub(crate) async fn create_phone_link(
             "only a payment can be approved from the phone",
         ));
     };
+    if !checkout_bound(&ask) {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            codes::UNBOUND,
+            "this payment is not bound to a checkout the bot re-checks before it pays: decide it in the app",
+        ));
+    }
     let nonce = random32();
     let mut book = s.phone_book().lock();
+    // The settings may have changed (new PIN or address, turned off) since they were read
+    // above; a link minted for older settings is never stored.
+    if book.generation != generation {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            codes::CHANGED,
+            "the phone approval settings changed meanwhile: ask for a new link",
+        ));
+    }
+    if book.config.is_none() {
+        return Err(off());
+    }
     let now = book.now();
     if book.locked(now) {
         return Err(ApiError::new(
@@ -464,6 +607,7 @@ pub(crate) async fn create_phone_link(
         sha(&nonce),
         Link {
             call_id: call,
+            generation,
             digest: ask_digest(&ask),
             expires_ms,
             attempts: 0,
@@ -498,8 +642,9 @@ fn live_link(s: &AppState, key: &[u8; 32]) -> Option<(ToolCallId, [u8; 32])> {
     if book.locked(now) {
         return None;
     }
+    let generation = book.generation;
     match book.links.get(key) {
-        Some(l) if l.expires_ms > now => Some((l.call_id, l.digest)),
+        Some(l) if l.expires_ms > now && l.generation == generation => Some((l.call_id, l.digest)),
         Some(_) => {
             book.links.remove(key);
             None
@@ -517,7 +662,7 @@ fn bound_ask(
 ) -> Option<ApprovalDto> {
     let ask = pending_money_ask(s, call).ok().flatten();
     match ask {
-        Some(a) if ct_eq(&ask_digest(&a), digest) => Some(a),
+        Some(a) if ct_eq(&ask_digest(&a), digest) && checkout_bound(&a) => Some(a),
         _ => {
             s.phone_book().lock().links.remove(key);
             None
@@ -565,41 +710,54 @@ pub(crate) async fn unlock(
     let Some(ask) = bound_ask(&s, &key, call, &digest) else {
         return dead(t);
     };
-    // Take one attempt before the PIN is checked, so parallel guesses cannot exceed the cap.
-    let Some(hash) = ({
+    // Before the PIN is checked, under one lock: one attempt of this link and one slot of the
+    // daemon-wide wrong-PIN budget are taken, so parallel guesses through one link or through
+    // many cannot exceed either cap.
+    let taken = {
         let mut book = s.phone_book().lock();
+        let now = book.now();
         let hash = book.config(&s).map(|c| c.pin_hash);
-        match book.links.get_mut(&key) {
-            Some(l) if l.attempts < LINK_ATTEMPTS => {
-                l.attempts += 1;
-                hash
+        let generation = book.generation;
+        match (book.links.get(&key), hash) {
+            (Some(l), Some(hash)) if l.attempts < LINK_ATTEMPTS && l.generation == generation => {
+                match Reservation::take(&s, &mut book, now) {
+                    Some(slot) => {
+                        if let Some(l) = book.links.get_mut(&key) {
+                            l.attempts += 1;
+                        }
+                        Ok((hash, slot))
+                    }
+                    // No slot: not a wrong PIN, and the link keeps its attempt.
+                    None => Err(book.locked(now)),
+                }
             }
             _ => {
                 book.links.remove(&key);
-                None
+                return dead(t);
             }
         }
-    }) else {
-        return dead(t);
+    };
+    let (hash, budget) = match taken {
+        Ok(taken) => taken,
+        Err(true) => return html(StatusCode::TOO_MANY_REQUESTS, t, t.locked),
+        Err(false) => return html(StatusCode::TOO_MANY_REQUESTS, t, t.busy),
     };
     let pin = form(&body).remove("pin").unwrap_or_default();
     let right = tokio::task::spawn_blocking(move || verify_pin(&hash, pin.trim()))
         .await
         .unwrap_or(false);
+    let locked = budget.settle(right);
     let call_uuid = call.0;
     if !right {
-        let (locked, left) = {
+        let left = {
             let mut book = s.phone_book().lock();
-            let now = book.now();
-            let locked = book.wrong_pin(now);
-            let left = match book.links.get(&key) {
+            match book.links.get(&key) {
                 Some(l) if l.attempts < LINK_ATTEMPTS => LINK_ATTEMPTS - l.attempts,
                 _ => {
                     book.links.remove(&key);
                     0
                 }
-            };
-            (locked, left)
+            }
         };
         audit(
             &s,
@@ -625,9 +783,10 @@ pub(crate) async fn unlock(
     let confirm = random32();
     {
         let mut book = s.phone_book().lock();
+        let generation = book.generation;
         match book.links.get_mut(&key) {
-            Some(l) => l.confirm = Some(confirm),
-            None => return dead(t),
+            Some(l) if l.generation == generation => l.confirm = Some(confirm),
+            _ => return dead(t),
         }
     }
     let shot = s.agent().checkout_screenshot(call);
@@ -663,9 +822,10 @@ pub(crate) async fn decide(
         let mut book = s.phone_book().lock();
         let now = book.now();
         let locked = book.locked(now);
+        let generation = book.generation;
         book.links
             .remove(&key)
-            .filter(|l| !locked && l.expires_ms > now)
+            .filter(|l| !locked && l.expires_ms > now && l.generation == generation)
     };
     let Some(link) = link else {
         return dead(t);
@@ -752,6 +912,7 @@ pub(crate) struct Texts {
     denied: &'static str,
     dead: &'static str,
     locked: &'static str,
+    busy: &'static str,
     screenshot: &'static str,
 }
 
@@ -773,6 +934,7 @@ const EN: Texts = Texts {
     denied: "Denied. The bot will not make this payment.",
     dead: "This link no longer works. It may have been used, expired after 10 minutes, or the payment was decided in the app. Decide in the Praxi app.",
     locked: "Too many wrong PINs. Phone approval is locked for 15 minutes; decide in the Praxi app.",
+    busy: "Too many PIN tries at once. Wait a moment and try again, or decide in the Praxi app.",
     screenshot: "Checkout page",
 };
 
@@ -794,6 +956,7 @@ const TR: Texts = Texts {
     denied: "Reddedildi. Bot bu ödemeyi yapmayacak.",
     dead: "Bu bağlantı artık çalışmıyor. Kullanılmış, 10 dakika dolmuş ya da ödeme uygulamada karara bağlanmış olabilir. Praxi uygulamasında karar verin.",
     locked: "Çok fazla yanlış PIN girildi. Telefondan onay 15 dakika kilitli; Praxi uygulamasında karar verin.",
+    busy: "Aynı anda çok fazla PIN denendi. Biraz bekleyip tekrar deneyin ya da Praxi uygulamasında karar verin.",
     screenshot: "Ödeme sayfası",
 };
 
