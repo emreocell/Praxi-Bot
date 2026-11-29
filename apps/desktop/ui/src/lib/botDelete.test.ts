@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { ApiError } from "../api/client.ts";
 import type { BotDeletePreview, BotDeleteReport, Run } from "../api/types.ts";
 import {
   BACKUP_GUIDE_URL,
@@ -9,6 +10,7 @@ import {
   deleteOptions,
   deletedCounts,
   focusAfterStep,
+  isHandoverOpenConflict,
   keptMailboxes,
   leftovers,
   nameMatches,
@@ -16,6 +18,9 @@ import {
   STOPPED_MISSION_STATES,
   unfinishedRunIds
 } from "./botDelete.ts";
+
+const HANDOVER_MSG =
+  "a CAPTCHA of the bot's mission is waiting for you on its page: finish or cancel that hand-over (or cancel the mission) first, then delete the bot";
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
 const locale = (lang: string) => JSON.parse(read(`../i18n/locales/${lang}.json`)) as Record<string, unknown>;
@@ -118,6 +123,15 @@ test("the inbox choice appears only for an AgentMail inbox only this bot used, a
   assert.deepEqual(deleteOptions(some, true), { deleteInbox: true });
 });
 
+test("an open CAPTCHA hand-over is recognised on the delete 409", () => {
+  assert.equal(isHandoverOpenConflict(new ApiError(409, "conflict", HANDOVER_MSG)), true);
+  assert.equal(isHandoverOpenConflict(new ApiError(409, "handover_open", "x")), true);
+  assert.equal(isHandoverOpenConflict(new ApiError(409, "conflict", RUN_ACTIVE)), false);
+  assert.equal(isHandoverOpenConflict(new ApiError(500, "conflict", HANDOVER_MSG)), false);
+});
+
+const RUN_ACTIVE = "the bot has a run in progress: stop it first, then delete it";
+
 test("a working bot blocks Continue, with the reason; stopping its runs lets it go on", () => {
   assert.equal(deleteBlock(preview()), null);
   assert.equal(deleteBlock(preview({ active_runs: 1 })), "run");
@@ -201,6 +215,15 @@ test("focus moves to the name box on step 2 and back to Cancel on the way back t
 
 // ---- the dialog and its wiring --------------------------------------------------------------
 
+test("an open hand-over blocks Continue and points at the live view", () => {
+  const src = read("../components/DeleteBotDialog.tsx");
+  assert.match(src, /isHandoverOpenConflict/);
+  assert.match(src, /data-testid="delete-bot-handover"/);
+  assert.match(src, /data-testid="delete-bot-handover-live"/);
+  assert.match(src, /botDelete\.handover\./);
+  assert.match(src, /const blocked = block !== null \|\| handoverOpen/);
+});
+
 test("the dialog has the two steps in order: what goes, then the typed name and the red button", () => {
   const src = read("../components/DeleteBotDialog.tsx");
   // Step 1 shows counts, what stays, the optional inbox, the backup advice; Continue goes to step 2.
@@ -209,7 +232,7 @@ test("the dialog has the two steps in order: what goes, then the typed name and 
   }
   assert.match(src, /onClick=\{\(\) => setStep\("confirm"\)\}/);
   // Continue waits for the preview and for a bot that is not working.
-  assert.match(src, /disabled=\{!preview \|\| block !== null \|\| busy\}/);
+  assert.match(src, /disabled=\{!preview \|\| blocked \|\| busy\}/);
   // Step 2: the delete button is danger-toned and disabled until the name matches.
   assert.match(src, /variant="danger"[\s\S]{0,120}disabled=\{deleting \|\| !nameMatches\(typed, name\)\}/);
   // The delete call also checks the name, so Enter in the box cannot skip it.
@@ -245,7 +268,11 @@ test("every string of the dialog has English and Turkish text", () => {
     ...["removed", "handed_over", "unlinked"].map((k) => `botDelete.mailbox.${k}`),
     "botDelete.working.run",
     "botDelete.working.mission",
-    "botDelete.working.waiting"
+    "botDelete.working.waiting",
+    "botDelete.handover.title",
+    "botDelete.handover.body",
+    "botDelete.handover.openLive",
+    "botDelete.handover.checkAgain"
   ];
   for (const lang of ["en", "tr"]) {
     const json = locale(lang);
