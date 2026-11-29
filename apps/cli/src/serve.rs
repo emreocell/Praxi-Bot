@@ -79,6 +79,16 @@ fn env_secret_values(
         .collect()
 }
 
+/// Built-in provider catalog entries (same sources as startup).
+#[must_use]
+pub fn builtin_provider_catalog() -> Catalog {
+    Catalog::from_entries(
+        BUILTIN_CATALOG_SOURCES
+            .iter()
+            .filter_map(|src| toml::from_str(src).ok()),
+    )
+}
+
 const BUILTIN_CATALOG_SOURCES: &[&str] = &[
     include_str!("../../../providers/catalog/anthropic.toml"),
     include_str!("../../../providers/catalog/deepseek.toml"),
@@ -279,6 +289,7 @@ pub fn build_agent_with_live_views(
         None,
         false,
         false,
+        None,
     )
     .expect("test agent skill wiring")
 }
@@ -304,6 +315,7 @@ fn build_agent_with_skills(
     fill_secrets: Option<Arc<secret_store::FillSecrets>>,
     safe_mode: bool,
     owner_desktop: bool,
+    secret_store: Option<Arc<dyn SecretStore>>,
 ) -> Result<AgentLoop> {
     if !skills.has_assignments() {
         return Err("skill index must carry the per-bot assignment source".into());
@@ -345,6 +357,9 @@ fn build_agent_with_skills(
     tools.knowledge = Some(Arc::new(
         builtin_tools::knowledge::LocalKnowledgeBackend::new(Arc::clone(storage)),
     ));
+    if let Some(store) = secret_store.filter(|_| !safe_mode) {
+        tools.image_wiring = Some((Arc::new(builtin_provider_catalog()), store));
+    }
     let host_limits = std::fs::read_to_string(data_dir.join("host.toml")).unwrap_or_default();
     let (max_computer_runs, idle) = computer_limits(
         &host_limits,
@@ -801,6 +816,7 @@ pub fn load_web_file(data_dir: &Path) -> (WebConfigFile, Vec<String>) {
 /// Build the [`web_tools::WebToolsConfig`] for `file`. Invalid single values are
 /// dropped with a warning in `warnings`; the SSRF policy is always the default.
 #[must_use]
+#[allow(clippy::too_many_lines)]
 pub fn web_tools_config(
     data_dir: &Path,
     file: &WebConfigFile,
@@ -815,6 +831,7 @@ pub fn web_tools_config(
         }),
         secrets: store.cloned(),
         spill_dir: Some(data_dir.join("spill")),
+        research_dir: Some(web_tools::research::pack_dir(data_dir)),
         ..web_tools::WebToolsConfig::default()
     };
     // The optional web scraping add-on: `web_scrape` exists only on a computer where the owner
@@ -1229,6 +1246,7 @@ pub fn serve(
         fill_secrets.clone(),
         safe_mode,
         *desktop_session && owner_key.is_some() && !host_is_host,
+        telegram_store.clone(),
     )?;
     step("agent built");
     // Same registry the loop calls tools from: MCP servers, email and web tools register into it.
@@ -2426,7 +2444,7 @@ host = "smtp.example.com"
 
         let dir = tempfile::tempdir().unwrap();
         let reg = ToolRegistry::new();
-        assert_eq!(register_web(dir.path(), 0, &reg, None), 5);
+        assert_eq!(register_web(dir.path(), 0, &reg, None), 6);
         assert_eq!(web_names(&reg), web_tools::TOOL_NAMES);
         for name in web_tools::TOOL_NAMES {
             let t = reg.get(name).unwrap();
@@ -2497,7 +2515,7 @@ max_redirects = 2
             "searxng (http://127.0.0.1:8080) > brave"
         );
         let reg = ToolRegistry::new();
-        assert_eq!(register_web(dir.path(), 0, &reg, Some(&store)), 5);
+        assert_eq!(register_web(dir.path(), 0, &reg, Some(&store)), 6);
     }
 
     #[test]
@@ -2515,7 +2533,7 @@ unknown_key = 1
             assert_eq!(warnings.len(), 1, "{bad}");
             assert!(warnings[0].contains("web.toml"), "{warnings:?}");
             let reg = ToolRegistry::new();
-            assert_eq!(register_web(dir.path(), 0, &reg, None), 5, "{bad}");
+            assert_eq!(register_web(dir.path(), 0, &reg, None), 6, "{bad}");
         }
     }
 
@@ -2531,7 +2549,7 @@ searxng_url = \"not a url\"
         )
         .unwrap();
         let reg = ToolRegistry::new();
-        assert_eq!(register_web(dir.path(), 0, &reg, None), 5);
+        assert_eq!(register_web(dir.path(), 0, &reg, None), 6);
 
         // A Brave key without a secret store is dropped with a warning.
         std::fs::write(
@@ -2553,7 +2571,7 @@ max_bytes = 99999999999
         assert_eq!(cfg.http.timeout, web_tools::HttpConfig::default().timeout);
         assert_eq!(cfg.http.max_bytes, WEB_MAX_BYTES_CAP);
         let reg = ToolRegistry::new();
-        assert_eq!(register_web(dir.path(), 0, &reg, None), 5);
+        assert_eq!(register_web(dir.path(), 0, &reg, None), 6);
     }
 
     #[test]
@@ -2802,6 +2820,7 @@ body
             None,
             false,
             false,
+            None,
         );
         assert!(
             result.is_err(),

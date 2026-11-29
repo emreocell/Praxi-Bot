@@ -2378,6 +2378,9 @@
         "read": "This run read: {{list}}",
         "reviewFull": "Read everything that will be sent"
       },
+      "image": {
+        "cost": "Paid image: up to ${{cost}} with {{model}} at {{host}}"
+      },
       "input": {
         "label": "Full input (check before you allow)",
         "shortened": "Shortened: only the first {{shown}} characters are shown."
@@ -2485,6 +2488,9 @@
         }
       },
       "reasonPlaceholder": "Why you deny (optional)",
+      "report": {
+        "path": "Report file path"
+      },
       "risk": {
         "allowDelete": "Allow delete",
         "allowSend": "Allow send",
@@ -3132,6 +3138,11 @@
         "failed": "Couldn't look at a code repository",
         "running": "Looking at a code repository"
       },
+      "image_generate": {
+        "done": "Generated an image",
+        "failed": "Couldn't generate an image",
+        "running": "Generating an image"
+      },
       "knowledge_search": {
         "done": "Searched knowledge sources",
         "failed": "Couldn't search knowledge sources",
@@ -3186,6 +3197,11 @@
         "done": "Saved a note",
         "failed": "Didn't save a note",
         "running": "Saving a note"
+      },
+      "research_report": {
+        "done": "Saved a research report",
+        "failed": "Couldn't save the report",
+        "running": "Saving a research report"
       },
       "schedule_create": {
         "done": "Created a recurring task",
@@ -3251,6 +3267,11 @@
         "done": "Read a page",
         "failed": "Couldn't read a page",
         "running": "Reading a page"
+      },
+      "web_research": {
+        "done": "Researched a question",
+        "failed": "Couldn't research the question",
+        "running": "Researching a question"
       },
       "web_search": {
         "done": "Searched the web",

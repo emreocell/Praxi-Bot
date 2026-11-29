@@ -283,7 +283,9 @@ async fn a_submit_that_overlaps_the_timeout_is_reported_as_stored() {
     let env = setup();
     let fake = Fake::new(vec![calls(&[("c1", "secret_request", ask())]), text("ok")]);
     let mut config = on(cfg(Policy::full()));
-    config.secret_request_timeout = Duration::from_millis(300);
+    // Long enough that the claim below always happens before the timer, even on a loaded
+    // Windows runner (300 ms was not: CI saw the form expire before the claim).
+    config.secret_request_timeout = Duration::from_millis(1500);
     let (lp, secrets) = loop_and_vault(&env, &fake, config);
     let mut rx = lp.subscribe();
     let run = owner_turn(&lp, env.chat, "go");
@@ -292,7 +294,7 @@ async fn a_submit_that_overlaps_the_timeout_is_reported_as_stored() {
     };
     assert!(lp.claim_secret_request(card.call_id).is_some());
     // The timer fires while the submit is still writing.
-    tokio::time::sleep(Duration::from_millis(900)).await;
+    tokio::time::sleep(Duration::from_millis(2500)).await;
     assert_eq!(lp.runtime().state(run).unwrap(), RunState::WaitingApproval);
     secrets
         .upsert("login/example", Some(CANARY), None, None)

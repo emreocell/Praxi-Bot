@@ -941,6 +941,7 @@ dependencies = [
  "permission-engine",
  "process-wrap",
  "protocol",
+ "provider-catalog",
  "pty-session",
  "rustix",
  "script-runtime",
@@ -2041,9 +2042,9 @@ dependencies = [
 
 [[package]]
 name = "curve25519-dalek"
-version = "5.0.0"
+version = "5.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5eed333089e2e1c1ac8c6c0398e5e2497b4c9926ca6d0365ed1e099afa5bc23"
+checksum = "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
@@ -7053,6 +7054,7 @@ name = "provider-catalog"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "cli-provider",
  "flate2",
  "fs4",

@@ -53,6 +53,19 @@ struct Page {
     stop_on_snapshot: StdMutex<Option<String>>,
     /// How many times the bot's own pointer was taken off the page.
     cursor_hidden: std::sync::atomic::AtomicUsize,
+    /// A window on the screen (a headed browser); `false`: a headless one.
+    on_screen: std::sync::atomic::AtomicBool,
+    /// While set, `snapshot` waits for this before it answers (a call still running).
+    stall: StdMutex<Option<Arc<tokio::sync::Notify>>>,
+    /// Number of `snapshot` calls that started.
+    snapshots: std::sync::atomic::AtomicUsize,
+    /// While set, `fill` waits for this before it ends (backend work still running).
+    fill_stall: StdMutex<Option<Arc<tokio::sync::Notify>>>,
+    /// Number of `fill` calls that started, and that ended.
+    fills: (
+        std::sync::atomic::AtomicUsize,
+        std::sync::atomic::AtomicUsize,
+    ),
 }
 
 impl Page {
@@ -65,7 +78,19 @@ impl Page {
             epoch: StdMutex::new(None),
             stop_on_snapshot: StdMutex::new(None),
             cursor_hidden: std::sync::atomic::AtomicUsize::new(0),
+            on_screen: std::sync::atomic::AtomicBool::new(true),
+            stall: StdMutex::new(None),
+            snapshots: std::sync::atomic::AtomicUsize::new(0),
+            fill_stall: StdMutex::new(None),
+            fills: Default::default(),
         })
+    }
+    /// The same page in a headless browser: not a window on the screen.
+    fn headless(snapshot: &str, url: &str) -> Arc<Self> {
+        let page = Self::new(snapshot, url);
+        page.on_screen
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        page
     }
     fn show(&self, snapshot: &str, url: &str) {
         *self.snapshot.lock().unwrap() = snapshot.to_owned();
@@ -75,6 +100,12 @@ impl Page {
 
 #[async_trait]
 impl BrowserDriver for Page {
+    fn live_handover(&self) -> bool {
+        true
+    }
+    async fn show_to_owner(&self) -> Result<(), String> {
+        Ok(())
+    }
     async fn bot_cursor_hide(&self) {
         self.cursor_hidden
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -83,6 +114,12 @@ impl BrowserDriver for Page {
         Ok(self.snapshot.lock().unwrap().clone())
     }
     async fn snapshot(&self, _i: bool) -> Result<String, String> {
+        self.snapshots
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let stall = self.stall.lock().unwrap().clone();
+        if let Some(stall) = stall {
+            stall.notified().await;
+        }
         if let Some(run) = self.stop_on_snapshot.lock().unwrap().take() {
             handover_hub().forget(&run);
         }
@@ -92,6 +129,16 @@ impl BrowserDriver for Page {
         Ok(String::new())
     }
     async fn fill(&self, _r: &str, _t: &str) -> Result<String, String> {
+        self.fills
+            .0
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let stall = self.fill_stall.lock().unwrap().clone();
+        if let Some(stall) = stall {
+            stall.notified().await;
+        }
+        self.fills
+            .1
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(String::new())
     }
     async fn fill_secret(
@@ -164,7 +211,7 @@ impl BrowserDriver for Page {
             .or_else(|| self.url.lock().unwrap().clone())
     }
     fn on_desktop(&self) -> bool {
-        true
+        self.on_screen.load(std::sync::atomic::Ordering::SeqCst)
     }
 }
 
@@ -1253,4 +1300,632 @@ async fn script_and_data_addresses_are_refused_with_or_without_a_captcha() {
         );
         handover_hub().forget(run);
     }
+}
+
+#[tokio::test]
+async fn a_parked_captcha_locks_the_bot_browser_under_its_call_id_and_outlives_the_run() {
+    let hub = HandoverHub::default();
+    let page = Page::new(HOLD_PAGE, "https://shop.example/x");
+    hub.arm(
+        "run-p1",
+        page.clone(),
+        HandoverKind::Captcha,
+        "https://shop.example:443",
+        HOLD_PAGE,
+    );
+    let held = hub.park("run-p1", "call-p1", "bot-p1").await.unwrap();
+    // Locked from the park on, before the ledger confirmed it; the run ends, the lock stays.
+    assert!(hub.browser_locked("bot-p1"));
+    assert!(hub.committed_parked().is_empty(), "only a reservation yet");
+    assert!(held.commit());
+    assert_eq!(hub.committed_parked(), vec!["call-p1".to_owned()]);
+    hub.forget("run-p1");
+    assert!(hub.browser_locked("bot-p1"));
+    assert!(!hub.browser_locked("bot-other"));
+    assert_eq!(
+        hub.verify_solved("run-p1").await,
+        Err(HandoverError::NotArmed)
+    );
+    // The check reads the bot's page, which nothing of the bot can move meanwhile.
+    assert_eq!(
+        hub.verify_solved("call-p1").await,
+        Err(HandoverError::StillThere)
+    );
+    assert!(hub.release_parked("call-p1"));
+    assert!(!hub.release_parked("call-p1"));
+    assert_eq!(
+        hub.verify_solved("call-p1").await,
+        Err(HandoverError::NotArmed)
+    );
+    assert!(!hub.browser_locked("bot-p1"));
+}
+
+#[tokio::test]
+async fn two_parked_captchas_of_one_run_never_overwrite_each_other() {
+    let hub = HandoverHub::default();
+    for (n, bot) in ["bot-q1", "bot-q2"].iter().enumerate() {
+        hub.arm(
+            "run-q",
+            Page::new(HOLD_PAGE, "https://shop.example/x"),
+            HandoverKind::Captcha,
+            "https://shop.example:443",
+            HOLD_PAGE,
+        );
+        assert!(
+            hub.park("run-q", &format!("call-q{n}"), bot)
+                .await
+                .unwrap()
+                .commit()
+        );
+    }
+    assert!(hub.get("call-q0", HandoverKind::Captcha).is_ok());
+    assert!(hub.get("call-q1", HandoverKind::Captcha).is_ok());
+}
+
+#[tokio::test]
+async fn one_held_page_per_bot_and_a_cap_on_held_pages_that_counts_until_release() {
+    let hub = HandoverHub::default();
+    let park = async |run: &str, call: &str, bot: &str| {
+        hub.arm(
+            run,
+            Page::new(HOLD_PAGE, "https://shop.example/x"),
+            HandoverKind::Captcha,
+            "https://shop.example:443",
+            HOLD_PAGE,
+        );
+        hub.park(run, call, bot).await.map(HeldPage::commit)
+    };
+    assert!(park("run-c0", "call-c0", "bot-c0").await.is_ok());
+    assert_eq!(
+        park("run-c0b", "call-c0b", "bot-c0").await,
+        Err(ParkRefused::BotBusy)
+    );
+    for n in 1..MAX_HELD_PAGES {
+        assert!(
+            park(
+                &format!("run-c{n}"),
+                &format!("call-c{n}"),
+                &format!("bot-c{n}")
+            )
+            .await
+            .is_ok()
+        );
+    }
+    assert_eq!(
+        park("run-full", "call-full", "bot-full").await,
+        Err(ParkRefused::Full)
+    );
+    // A refused park drops the run's request: nothing is left armed for it.
+    assert_eq!(
+        hub.verify_solved("run-full").await,
+        Err(HandoverError::NotArmed)
+    );
+    // Nothing frees a slot by time: only the release after the ledger settled it.
+    assert!(hub.release_parked("call-c0"));
+    assert!(park("run-again", "call-again", "bot-c0").await.is_ok());
+}
+
+/// A browser whose page is gone (`false`), or whose live view never answers (`true`).
+struct Gone(Arc<Page>, bool);
+
+#[async_trait]
+impl BrowserDriver for Gone {
+    fn live_handover(&self) -> bool {
+        true
+    }
+    async fn open(&self, u: &str, p: Option<&str>) -> Result<String, String> {
+        self.0.open(u, p).await
+    }
+    async fn snapshot(&self, i: bool) -> Result<String, String> {
+        self.0.snapshot(i).await
+    }
+    async fn click(&self, r: &str) -> Result<String, String> {
+        self.0.click(r).await
+    }
+    async fn fill(&self, r: &str, t: &str) -> Result<String, String> {
+        self.0.fill(r, t).await
+    }
+    async fn select(&self, r: &str, v: &str) -> Result<String, String> {
+        self.0.select(r, v).await
+    }
+    async fn press(&self, k: &str) -> Result<String, String> {
+        self.0.press(k).await
+    }
+    async fn scroll(&self, r: Option<&str>, x: f64, y: f64) -> Result<String, String> {
+        self.0.scroll(r, x, y).await
+    }
+    async fn wait(&self, c: Wait, t: Option<Duration>) -> Result<String, String> {
+        self.0.wait(c, t).await
+    }
+    async fn back(&self) -> Result<String, String> {
+        self.0.back().await
+    }
+    async fn tabs(&self, s: Option<usize>) -> Result<String, String> {
+        self.0.tabs(s).await
+    }
+    async fn screenshot(
+        &self,
+        f: bool,
+        e: Option<&str>,
+    ) -> Result<(Vec<u8>, &'static str), String> {
+        self.0.screenshot(f, e).await
+    }
+    async fn eval(&self, js: &str) -> Result<Value, String> {
+        self.0.eval(js).await
+    }
+    async fn current_url(&self) -> Option<String> {
+        self.0.current_url().await
+    }
+    async fn show_to_owner(&self) -> Result<(), String> {
+        if self.1 {
+            std::future::pending::<()>().await;
+        }
+        Err("the browser was closed".into())
+    }
+}
+
+#[tokio::test]
+async fn a_page_that_cannot_be_shown_to_the_owner_is_not_parked_and_frees_the_browser() {
+    let hub = HandoverHub::default();
+    hub.arm(
+        "run-g1",
+        Arc::new(Gone(Page::new(HOLD_PAGE, "https://shop.example/x"), false)),
+        HandoverKind::Captcha,
+        "https://shop.example:443",
+        HOLD_PAGE,
+    );
+    assert_eq!(
+        hub.park("run-g1", "call-g1", "bot-g1").await.err(),
+        Some(ParkRefused::PageGone)
+    );
+    assert!(!hub.browser_locked("bot-g1"));
+}
+
+#[tokio::test]
+async fn a_code_request_is_never_parked() {
+    let hub = HandoverHub::default();
+    hub.arm(
+        "run-k1",
+        Page::new(CODE_PAGE, "https://bank.example/2fa"),
+        HandoverKind::Code,
+        "https://bank.example:443",
+        CODE_PAGE,
+    );
+    assert_eq!(
+        hub.park("run-k1", "call-k1", "bot-k1").await.err(),
+        Some(ParkRefused::NotArmed)
+    );
+}
+
+/// A hub of the test's own: the tools it calls inside [`on_own_hub`] see it.
+fn own_hub() -> &'static HandoverHub {
+    Box::leak(Box::new(HandoverHub::default()))
+}
+
+/// Run `fut` with `hub` as the process-wide hub of every tool it calls.
+async fn on_own_hub<T>(hub: &'static HandoverHub, fut: impl std::future::Future<Output = T>) -> T {
+    TEST_HUB.scope(hub, fut).await
+}
+
+#[tokio::test]
+async fn every_browser_tool_of_a_locked_bot_is_refused() {
+    let hub = own_hub();
+    on_own_hub(hub, async {
+        let page = Page::new(LOGIN_PAGE, "https://shop.example/account");
+        hub.arm(
+            "run-lock-tools",
+            Page::new(HOLD_PAGE, "https://shop.example/x"),
+            HandoverKind::Captcha,
+            "https://shop.example:443",
+            HOLD_PAGE,
+        );
+        assert!(
+            hub.park("run-lock-tools", "call-lock-tools", "bot-lock-tools")
+                .await
+                .unwrap()
+                .commit()
+        );
+        let mut c = ctx("run-other");
+        c.bot_id = Some("bot-lock-tools".into());
+        for (name, input) in [
+            ("browser_snapshot", json!({})),
+            ("browser_open", json!({"url": "https://shop.example/"})),
+            ("browser_tabs", json!({})),
+            ("browser_handover", json!({"kind": "captcha"})),
+        ] {
+            let err = tool(&page, name).call(&c, input).await.unwrap_err();
+            assert!(
+                err.to_string().contains("held for the owner"),
+                "{name}: {err}"
+            );
+        }
+        // Another bot's browser is not affected.
+        c.bot_id = Some("bot-free".into());
+        assert!(
+            tool(&page, "browser_snapshot")
+                .call(&c, json!({}))
+                .await
+                .is_ok()
+        );
+        hub.release_parked("call-lock-tools");
+        c.bot_id = Some("bot-lock-tools".into());
+        assert!(
+            tool(&page, "browser_snapshot")
+                .call(&c, json!({}))
+                .await
+                .is_ok()
+        );
+    })
+    .await;
+}
+
+/// Arm a CAPTCHA on `page` for `run`.
+fn arm_on(hub: &HandoverHub, run: &str, page: Arc<dyn BrowserDriver>) {
+    hub.arm(
+        run,
+        page,
+        HandoverKind::Captcha,
+        "https://shop.example:443",
+        HOLD_PAGE,
+    );
+}
+
+/// Poll `fut` for a moment: `None` while it is still waiting.
+async fn within_a_moment<T>(fut: impl std::future::Future<Output = T>) -> Option<T> {
+    tokio::time::timeout(Duration::from_millis(100), fut)
+        .await
+        .ok()
+}
+
+#[tokio::test]
+async fn a_hold_cancelled_while_the_page_is_shown_lets_go_of_the_lock_and_the_slot() {
+    let hub = HandoverHub::default();
+    // Every slot but one is taken.
+    for n in 1..MAX_HELD_PAGES {
+        arm_on(
+            &hub,
+            &format!("run-f{n}"),
+            Page::headless(HOLD_PAGE, "https://shop.example/x"),
+        );
+        assert!(
+            hub.park(
+                &format!("run-f{n}"),
+                &format!("call-f{n}"),
+                &format!("bot-f{n}")
+            )
+            .await
+            .unwrap()
+            .commit()
+        );
+    }
+    // The live view never answers; the future asking for it is dropped meanwhile (the session
+    // was stopped, its task aborted).
+    arm_on(
+        &hub,
+        "run-x1",
+        Arc::new(Gone(
+            Page::headless(HOLD_PAGE, "https://shop.example/x"),
+            true,
+        )),
+    );
+    let mut parking = Box::pin(hub.park("run-x1", "call-x1", "bot-x1"));
+    assert!(within_a_moment(&mut parking).await.is_none());
+    assert!(hub.browser_locked("bot-x1"), "reserved while it is shown");
+    assert_eq!(
+        hub.park("run-none", "call-none", "bot-none").await.err(),
+        Some(ParkRefused::NotArmed)
+    );
+    drop(parking);
+    // Cancelled: no lock, no slot, no request left behind.
+    assert!(!hub.browser_locked("bot-x1"));
+    assert_eq!(hub.held_pages().len(), MAX_HELD_PAGES - 1);
+    assert_eq!(
+        hub.verify_solved("call-x1").await,
+        Err(HandoverError::NotArmed)
+    );
+    arm_on(
+        &hub,
+        "run-x2",
+        Page::headless(HOLD_PAGE, "https://shop.example/x"),
+    );
+    let again = hub.park("run-x2", "call-x2", "bot-x1").await.unwrap();
+    assert!(hub.browser_locked("bot-x1"));
+    // A hold dropped before the ledger recorded it lets go the same way.
+    drop(again);
+    assert!(!hub.browser_locked("bot-x1"));
+    // A committed hold belongs to the ledger: only a release lets go of it.
+    arm_on(
+        &hub,
+        "run-x3",
+        Page::headless(HOLD_PAGE, "https://shop.example/x"),
+    );
+    assert!(
+        hub.park("run-x3", "call-x3", "bot-x1")
+            .await
+            .unwrap()
+            .commit()
+    );
+    assert!(hub.browser_locked("bot-x1"));
+    assert!(hub.release_parked("call-x3"));
+}
+
+#[tokio::test]
+async fn a_hold_waits_for_browser_calls_already_running_and_later_ones_find_it_locked() {
+    let hub = HandoverHub::default();
+    // A call of the bot passed the check and still runs.
+    let running = hub.enter_browser("bot-w1").await.expect("not locked yet");
+    arm_on(
+        &hub,
+        "run-w1",
+        Page::headless(HOLD_PAGE, "https://shop.example/x"),
+    );
+    let mut parking = Box::pin(hub.park("run-w1", "call-w1", "bot-w1"));
+    assert!(
+        within_a_moment(&mut parking).await.is_none(),
+        "waits for it"
+    );
+    assert!(!hub.browser_locked("bot-w1"));
+    // A call arriving now waits behind the hold, then finds the browser locked.
+    let mut late = Box::pin(hub.enter_browser("bot-w1"));
+    assert!(within_a_moment(&mut late).await.is_none());
+    // Another bot's calls never wait.
+    assert!(hub.enter_browser("bot-w2").await.is_some());
+    drop(running);
+    let held = parking.await.unwrap();
+    assert!(late.await.is_none(), "the browser is locked by now");
+    assert!(hub.enter_browser("bot-w1").await.is_none());
+    assert!(held.commit());
+    assert!(hub.release_parked("call-w1"));
+    assert!(hub.enter_browser("bot-w1").await.is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_hold_that_waits_too_long_gives_up_and_keeps_nothing() {
+    let hub = HandoverHub::default();
+    let running = hub.enter_browser("bot-t1").await.unwrap();
+    arm_on(
+        &hub,
+        "run-t1",
+        Page::headless(HOLD_PAGE, "https://shop.example/x"),
+    );
+    // The paused clock jumps to the deadline as soon as nothing else can run.
+    assert_eq!(
+        hub.park("run-t1", "call-t1", "bot-t1").await.err(),
+        Some(ParkRefused::Busy)
+    );
+    assert!(!hub.browser_locked("bot-t1"));
+    assert_eq!(
+        hub.verify_solved("run-t1").await,
+        Err(HandoverError::NotArmed)
+    );
+    drop(running);
+}
+
+#[tokio::test]
+async fn a_page_on_the_screen_locks_the_desktop_for_every_bot_and_waits_for_desktop_calls() {
+    let hub = HandoverHub::default();
+    // A desktop call of ANOTHER bot is running.
+    let looking = hub.enter_desktop().await.expect("nothing held yet");
+    arm_on(
+        &hub,
+        "run-d1",
+        Page::new(HOLD_PAGE, "https://shop.example/x"),
+    );
+    let mut parking = Box::pin(hub.park("run-d1", "call-d1", "bot-d1"));
+    assert!(
+        within_a_moment(&mut parking).await.is_none(),
+        "waits for the screen"
+    );
+    drop(looking);
+    assert!(parking.await.unwrap().commit());
+    assert!(hub.page_held_on_desktop());
+    assert!(hub.enter_desktop().await.is_none());
+    assert!(hub.release_parked("call-d1"));
+    assert!(hub.enter_desktop().await.is_some());
+    // A headless page is no window: the screen stays free.
+    arm_on(
+        &hub,
+        "run-d2",
+        Page::headless(HOLD_PAGE, "https://shop.example/x"),
+    );
+    assert!(
+        hub.park("run-d2", "call-d2", "bot-d1")
+            .await
+            .unwrap()
+            .commit()
+    );
+    assert!(!hub.page_held_on_desktop());
+    assert!(hub.enter_desktop().await.is_some());
+    assert!(hub.release_parked("call-d2"));
+}
+
+#[tokio::test]
+async fn a_browser_tool_call_keeps_its_pass_until_it_ends_and_one_arriving_during_the_hold_is_refused()
+ {
+    let hub = own_hub();
+    on_own_hub(hub, async {
+        let page = Page::headless(LOGIN_PAGE, "https://shop.example/account");
+        let stall = Arc::new(tokio::sync::Notify::new());
+        *page.stall.lock().unwrap() = Some(Arc::clone(&stall));
+        let mut c = ctx("run-g-tool");
+        c.bot_id = Some("bot-g-tool".into());
+        let snap = tool(&page, "browser_snapshot");
+        // The call passed the check and is inside the browser.
+        let mut running = Box::pin(snap.call(&c, json!({})));
+        assert!(within_a_moment(&mut running).await.is_none());
+        assert_eq!(page.snapshots.load(std::sync::atomic::Ordering::SeqCst), 1);
+        arm_on(
+            hub,
+            "run-g-hold",
+            Page::headless(HOLD_PAGE, "https://shop.example/x"),
+        );
+        let mut parking = Box::pin(hub.park("run-g-hold", "call-g-hold", "bot-g-tool"));
+        assert!(
+            within_a_moment(&mut parking).await.is_none(),
+            "the hold waits"
+        );
+        // A call arriving now never reaches the browser.
+        let mut c2 = ctx("run-g-tool-2");
+        c2.bot_id = Some("bot-g-tool".into());
+        let mut late = Box::pin(snap.call(&c2, json!({})));
+        assert!(within_a_moment(&mut late).await.is_none());
+        *page.stall.lock().unwrap() = None;
+        stall.notify_one();
+        assert!(running.await.is_ok(), "the running call ends normally");
+        let held = parking.await.unwrap();
+        let err = late.await.unwrap_err();
+        assert!(err.to_string().contains("held for the owner"), "{err}");
+        assert_eq!(
+            page.snapshots.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "the late call never touched the page"
+        );
+        assert!(held.commit());
+        assert!(hub.release_parked("call-g-hold"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn desktop_tools_of_any_bot_neither_look_nor_drive_while_a_page_is_held_on_the_screen() {
+    let hub = own_hub();
+    on_own_hub(hub, async {
+        arm_on(
+            hub,
+            "run-s1",
+            Page::new(HOLD_PAGE, "https://shop.example/x"),
+        );
+        assert!(
+            hub.park("run-s1", "call-s1", "bot-s1")
+                .await
+                .unwrap()
+                .commit()
+        );
+        // Another bot on the same screen, and a call without a bot at all.
+        for bot in [Some("bot-s2"), None] {
+            let mut c = ctx("run-s2");
+            c.bot_id = bot.map(Into::into);
+            for (name, input) in [
+                ("desktop_get_state", json!({})),
+                ("desktop_focus", json!({"app": "Chrome"})),
+                ("desktop_wait", json!({"seconds": 1})),
+                ("desktop_list_apps", json!({})),
+                ("desktop_key", json!({"key": "Tab"})),
+                ("desktop_type", json!({"text": "x"})),
+                ("desktop_clipboard_read", json!({})),
+            ] {
+                let err = desktop_tool(name).call(&c, input).await.unwrap_err();
+                assert!(
+                    err.to_string().contains("held for the owner"),
+                    "{name}: {err}"
+                );
+            }
+        }
+        assert!(hub.release_parked("call-s1"));
+        let mut c = ctx("run-s2");
+        c.bot_id = Some("bot-s2".into());
+        desktop_tool("desktop_get_state")
+            .call(&c, json!({}))
+            .await
+            .unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_cancelled_browser_call_keeps_the_page_from_the_owner_until_its_backend_work_ends() {
+    let hub = own_hub();
+    on_own_hub(hub, async {
+        let page = Page::headless(LOGIN_PAGE, "https://bank.example/login");
+        let stall = Arc::new(tokio::sync::Notify::new());
+        *page.fill_stall.lock().unwrap() = Some(Arc::clone(&stall));
+        let mut c = ctx("run-cancel-fill");
+        c.bot_id = Some("bot-cancel-fill".into());
+        let fill = tool(&page, "browser_fill");
+        let mut running = Box::pin(fill.call(&c, json!({"ref": "e1", "text": "x"})));
+        assert!(within_a_moment(&mut running).await.is_none());
+        assert_eq!(page.fills.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+        // The tool call is cancelled while the backend still types.
+        drop(running);
+        arm_on(
+            hub,
+            "run-cancel-hold",
+            Page::headless(HOLD_PAGE, "https://shop.example/x"),
+        );
+        let mut parking =
+            Box::pin(hub.park("run-cancel-hold", "call-cancel-fill", "bot-cancel-fill"));
+        assert!(
+            within_a_moment(&mut parking).await.is_none(),
+            "the hold waits for the backend work the cancelled call left running"
+        );
+        assert!(!hub.browser_locked("bot-cancel-fill"));
+        stall.notify_one();
+        let held = parking.await.unwrap();
+        assert_eq!(
+            page.fills.1.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "the page is held only after the backend work ended"
+        );
+        assert!(held.commit());
+        assert!(hub.release_parked("call-cancel-fill"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_cancelled_desktop_call_keeps_the_screen_from_the_owner_until_its_backend_work_ends() {
+    let hub = own_hub();
+    on_own_hub(hub, async {
+        let dir = tempfile::tempdir().unwrap();
+        let backend = Arc::new(crate::desktop::fake::FakeDesktop::new(false));
+        let stall = Arc::new(tokio::sync::Notify::new());
+        *backend.act_stall.lock() = Some(Arc::clone(&stall));
+        let tools = crate::desktop::tools(
+            backend.clone(),
+            None,
+            dir.path(),
+            crate::desktop::DesktopSettings::default(),
+            None,
+        );
+        let get = |name: &str| {
+            tools
+                .iter()
+                .find(|t| t.spec().name == name)
+                .unwrap()
+                .clone()
+        };
+        let key = get("desktop_key");
+        let mut c = ctx("run-cancel-key");
+        c.bot_id = Some("bot-cancel-key".into());
+        // A key press needs an observation of this run first.
+        get("desktop_get_state").call(&c, json!({})).await.unwrap();
+        let mut running = Box::pin(key.call(&c, json!({"keys": "Tab"})));
+        assert!(within_a_moment(&mut running).await.is_none());
+        assert_eq!(backend.acts.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+        // The tool call is cancelled while the key press is still being sent.
+        drop(running);
+        // A page of another bot, on this screen.
+        arm_on(
+            hub,
+            "run-cancel-screen",
+            Page::new(HOLD_PAGE, "https://shop.example/x"),
+        );
+        let mut parking =
+            Box::pin(hub.park("run-cancel-screen", "call-cancel-key", "bot-cancel-screen"));
+        assert!(
+            within_a_moment(&mut parking).await.is_none(),
+            "the hold waits for the backend work the cancelled call left running"
+        );
+        assert!(!hub.page_held_on_desktop());
+        stall.notify_one();
+        let held = parking.await.unwrap();
+        assert_eq!(
+            backend.acts.1.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "the screen is held only after the backend work ended"
+        );
+        assert!(held.commit());
+        assert!(hub.release_parked("call-cancel-key"));
+    })
+    .await;
 }

@@ -2378,6 +2378,9 @@
         "read": "Bu çalışma şunu okudu: {{list}}",
         "reviewFull": "Gönderilecek her şeyi oku"
       },
+      "image": {
+        "cost": "Ücretli görsel: {{host}} üzerinde {{model}} ile en fazla ${{cost}}"
+      },
       "input": {
         "label": "Tam veri (izin vermeden önce kontrol et)",
         "shortened": "Kısaltıldı: yalnızca ilk {{shown}} karakter gösteriliyor."
@@ -2485,6 +2488,9 @@
         }
       },
       "reasonPlaceholder": "Neden reddettiğin (isteğe bağlı)",
+      "report": {
+        "path": "Rapor dosyasının yolu"
+      },
       "risk": {
         "allowDelete": "Silmeye izin ver",
         "allowSend": "Göndermeye izin ver",
@@ -3132,6 +3138,11 @@
         "failed": "Kod deposuna bakılamadı",
         "running": "Kod deposuna bakılıyor"
       },
+      "image_generate": {
+        "done": "Görsel oluşturuldu",
+        "failed": "Görsel oluşturulamadı",
+        "running": "Görsel oluşturuluyor"
+      },
       "knowledge_search": {
         "done": "Bilgi kaynaklarında arandı",
         "failed": "Bilgi kaynaklarında aranamadı",
@@ -3186,6 +3197,11 @@
         "done": "Not kaydedildi",
         "failed": "Not kaydedilmedi",
         "running": "Not kaydediliyor"
+      },
+      "research_report": {
+        "done": "Araştırma raporunu kaydetti",
+        "failed": "Raporu kaydedemedi",
+        "running": "Araştırma raporunu kaydediyor"
       },
       "schedule_create": {
         "done": "Yinelenen görev oluşturuldu",
@@ -3251,6 +3267,11 @@
         "done": "Sayfa okundu",
         "failed": "Sayfa okunamadı",
         "running": "Sayfa okunuyor"
+      },
+      "web_research": {
+        "done": "Bir soruyu araştırdı",
+        "failed": "Soruyu araştıramadı",
+        "running": "Bir soruyu araştırıyor"
       },
       "web_search": {
         "done": "Web'de arandı",

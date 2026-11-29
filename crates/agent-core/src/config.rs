@@ -28,6 +28,14 @@ pub const DEFAULT_SECRET_REQUEST_TIMEOUT: Duration = Duration::from_secs(5 * 60)
 /// hold a run, and the owner may be away from the desktop.
 pub const DEFAULT_MISSION_SECRET_REQUEST_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
 
+/// Default [`LoopConfig::mission_handover_timeout`]: 8 hours. The browser tab stays open while
+/// the owner may solve a CAPTCHA or finish phone verification on the page.
+pub const DEFAULT_MISSION_HANDOVER_TIMEOUT: Duration = Duration::from_secs(8 * 60 * 60);
+
+/// Default [`LoopConfig::max_parked_handovers_per_mission`]: one page per mission waits for the
+/// owner at a time (a bot has one live view; the next CAPTCHA site is given up meanwhile).
+pub const DEFAULT_MAX_PARKED_HANDOVERS_PER_MISSION: u32 = 1;
+
 /// Default [`LoopConfig::handover_timeout`]: 5 minutes (a code is valid for about that long).
 pub const DEFAULT_HANDOVER_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
@@ -314,10 +322,8 @@ impl SharedRedactor {
     ) -> Result<(), secret_store::SecretError> {
         let mut r = Redactor::new();
         if let Some(s) = store {
-            for name in s.list_names()? {
-                if let Some(v) = s.get(&name)? {
-                    add_with_variants(&mut r, v.expose());
-                }
+            for value in s.all_values()? {
+                add_with_variants(&mut r, value.expose());
             }
         }
         for e in extra {
@@ -467,6 +473,12 @@ pub struct LoopConfig {
     /// How long the form of a mission's `secret_request` stays open (default
     /// `DEFAULT_MISSION_SECRET_REQUEST_TIMEOUT`). Nothing waits on it: the item is parked.
     pub mission_secret_request_timeout: Duration,
+    /// How long a mission's CAPTCHA or phone-verification hand-over stays open (default
+    /// [`DEFAULT_MISSION_HANDOVER_TIMEOUT`]). The browser tab is kept; nothing waits on it.
+    pub mission_handover_timeout: Duration,
+    /// CAPTCHA hand-overs one mission may keep parked for the owner at once (default
+    /// [`DEFAULT_MAX_PARKED_HANDOVERS_PER_MISSION`]); a CAPTCHA over the cap gives its item up.
+    pub max_parked_handovers_per_mission: u32,
     /// Handovers (a CAPTCHA, a one-time code) one run may ask the owner for
     /// (default [`DEFAULT_MAX_HANDOVERS_PER_RUN`]). A refused or cancelled one counts.
     pub max_handovers_per_run: u32,
@@ -583,6 +595,8 @@ impl Default for LoopConfig {
             max_secret_requests_per_run: DEFAULT_MAX_SECRET_REQUESTS_PER_RUN,
             secret_request_timeout: DEFAULT_SECRET_REQUEST_TIMEOUT,
             mission_secret_request_timeout: DEFAULT_MISSION_SECRET_REQUEST_TIMEOUT,
+            mission_handover_timeout: DEFAULT_MISSION_HANDOVER_TIMEOUT,
+            max_parked_handovers_per_mission: DEFAULT_MAX_PARKED_HANDOVERS_PER_MISSION,
             max_handovers_per_run: DEFAULT_MAX_HANDOVERS_PER_RUN,
             handover_timeout: DEFAULT_HANDOVER_TIMEOUT,
             wait_for_pc_timeout: DEFAULT_WAIT_FOR_PC_TIMEOUT,
@@ -645,6 +659,42 @@ mod tests {
         // Registration remains pinned across later refreshes as well.
         handle.replace(Redactor::new());
         assert!(handle.contains_secret(secret));
+    }
+
+    /// The refresh keeps no change detector, so no rewrite can hide from it: a
+    /// same-length rotation (even within one mtime second), a new secret and a
+    /// deleted one are all seen by the very next refresh.
+    #[test]
+    fn refresh_sees_same_size_rotations_new_and_deleted_secrets() {
+        let dir = tempfile::tempdir().unwrap();
+        let writer = secret_store::EncryptedFileStore::new(dir.path().join("s.enc"), "pw");
+        let daemon = secret_store::EncryptedFileStore::new(dir.path().join("s.enc"), "pw");
+        let (old, rotated, added) = (
+            "rotated-credential-aaaa-0001",
+            "rotated-credential-bbbb-0002",
+            "added-later-credential-0003",
+        );
+        assert_eq!(old.len(), rotated.len());
+        writer.set("k", old).unwrap();
+        let handle = SharedRedactor::default();
+        handle.refresh_from_store(Some(&daemon), &[]).unwrap();
+        assert!(handle.contains_secret(old));
+
+        writer.set("k", rotated).unwrap();
+        writer.set("n", added).unwrap();
+        handle.refresh_from_store(Some(&daemon), &[]).unwrap();
+        assert!(handle.contains_secret(rotated) && handle.contains_secret(added));
+        assert!(!handle.contains_secret(old), "a rotated-out value lingers");
+
+        writer.delete("n").unwrap();
+        handle.refresh_from_store(Some(&daemon), &[]).unwrap();
+        assert!(!handle.contains_secret(added));
+        assert!(handle.contains_secret(rotated));
+
+        // An unreadable backend fails closed: the previous set stays.
+        let wrong = secret_store::EncryptedFileStore::new(dir.path().join("s.enc"), "other");
+        assert!(handle.refresh_from_store(Some(&wrong), &[]).is_err());
+        assert!(handle.contains_secret(rotated));
     }
 
     #[test]

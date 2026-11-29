@@ -112,7 +112,15 @@ pub(crate) async fn response_text(response: reqwest::Response) -> Result<String,
 }
 
 pub(crate) async fn response_json(response: reqwest::Response) -> Result<Value, ProviderError> {
-    let body = read_body(response, MAX_RESPONSE_BYTES, false).await?;
+    response_json_limited(response, MAX_RESPONSE_BYTES).await
+}
+
+/// Like [`response_json`] with a caller-chosen cap (image payloads).
+pub(crate) async fn response_json_limited(
+    response: reqwest::Response,
+    limit: usize,
+) -> Result<Value, ProviderError> {
+    let body = read_body(response, limit, false).await?;
     serde_json::from_slice(&body)
         .map_err(|error| ProviderError::Stream(format!("invalid JSON response: {error}")))
 }

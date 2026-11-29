@@ -29,6 +29,7 @@ pub mod fill_secret;
 #[cfg(test)]
 mod fill_secret_tests;
 pub mod handover;
+pub mod image_generate;
 pub mod knowledge;
 pub mod knowledge_brain;
 mod mail_attachments;
@@ -41,6 +42,7 @@ pub mod pc;
 pub mod provenance;
 pub mod pty_shell;
 pub mod pure_tools;
+mod research_report;
 pub mod schedule;
 pub mod script;
 pub mod secret_request;
@@ -99,12 +101,18 @@ pub use files::{
 };
 pub use fill_secret::{SECRETS_LIST, secrets_list_tool};
 pub use handover::{
-    BROWSER_HANDOVER, CAPTCHA_OWN_ATTEMPTS, HANDOVER_CARD_KIND, HandoverCard, HandoverError,
-    HandoverHub, HandoverKind, SolvedBy, handover_hub,
+    BROWSER_HANDOVER, CAPTCHA_OWN_ATTEMPTS, GatePass, HANDOVER_CARD_KIND, HOLD_WAIT, HandoverCard,
+    HandoverError, HandoverHub, HandoverKind, HeldPage, MAX_HELD_PAGES, ParkRefused, SolvedBy,
+    handover_hub,
+};
+pub use image_generate::{
+    GeneratedImage, IMAGE_GENERATE, ImageCall, ImageGenerateBackend, ImagePlan, note_preview,
+    take_preview,
 };
 pub use meta::{META_TOOL_NAMES, QUESTION_CARD_KIND, TODO_LIST_KIND, TodoItem, TodoStatus};
 pub use notes::NOTES_TOOL_NAMES;
 pub use pure_tools::PURE_TOOL_NAMES;
+pub use research_report::WEB_RESEARCH_REPORT;
 pub use schedule::{
     PreviousSchedule, SCHEDULE_TOOL_NAMES, ScheduleCaller, ScheduleChange, ScheduleHost,
     SchedulePreview, ScheduleRequest, ScheduleView,
@@ -194,6 +202,13 @@ pub struct BuiltinConfig {
     /// loaded (`email` above, when set, binds it here too). `email_wait_for` and
     /// `account_register` use it; the run loop reads the same handle.
     pub mail: Arc<connector_email::MailHandle>,
+    /// Provider-backed image generation (`image_generate`). `None` = tool omitted.
+    pub image_generate: Option<Arc<dyn image_generate::ImageGenerateBackend>>,
+    /// When set, the agent loop wires [`image_generate`] automatically (catalog + secret store).
+    pub image_wiring: Option<(
+        Arc<provider_catalog::Catalog>,
+        Arc<dyn secret_store::SecretStore>,
+    )>,
     /// Filled when the browser tools are built: the page the run's browser is
     /// REALLY on, which `email_wait_for` checks the sign-up site against.
     pub page_origin: Arc<connector_email::PageOriginSlot>,
@@ -283,6 +298,8 @@ impl BuiltinConfig {
             optional_tools: OptionalTools::default(),
             mail: Arc::new(connector_email::MailHandle::new()),
             page_origin: Arc::new(connector_email::PageOriginSlot::new()),
+            image_generate: None,
+            image_wiring: None,
         }
     }
 
@@ -337,7 +354,16 @@ pub fn build_builtin_tools(cfg: BuiltinConfig, registry: &ToolRegistry) -> Vec<A
             Some(file_gate.clone()),
         ));
     }
-    let file_gate = Some(Arc::new(file_gate));
+    let file_gate = Arc::new(file_gate);
+    // A paid call that writes into the bot's workspace: offered only with a host backend
+    // (pricing, spend reservation, provider credentials) and file access to judge the write.
+    if let Some(backend) = cfg.image_generate.clone()
+        && cfg.fs_access.is_some()
+    {
+        all.push(image_generate::tool(backend, Arc::clone(&file_gate)));
+    }
+    let file_gate = Some(file_gate);
+    let report_gate = file_gate.clone();
     if let Some(driver) = cfg.browser {
         all.extend(browser::tools_with_files(
             driver,
@@ -379,13 +405,28 @@ pub fn build_builtin_tools(cfg: BuiltinConfig, registry: &ToolRegistry) -> Vec<A
         }
     }
     all.extend(fs_tools);
+    // Where `web_research` keeps its source lists: a protected folder of the data directory
+    // (the file tools may not read it), never under `spill/`, which they may.
+    let research_dir = cfg
+        .web
+        .as_ref()
+        .and_then(|w| w.research_dir.clone())
+        .unwrap_or_else(|| web_tools::research::pack_dir(&cfg.data_dir));
+    if let Some(gate) = report_gate {
+        all.push(research_report::tool(
+            registry.clone(),
+            gate,
+            research_dir.clone(),
+            Arc::clone(&cfg.gate),
+        ));
+    }
     if cfg.optional_tools != OptionalTools::default() {
         all.extend(files::guarded_tools(
             &cfg.data_dir,
             &cfg.fs_allowed_roots,
             &cfg.fs_granted_paths,
             cfg.fs_access.clone(),
-            fs_home,
+            fs_home.clone(),
             cfg.provenance.clone(),
             cfg.optional_tools,
         ));
@@ -450,7 +491,8 @@ pub fn build_builtin_tools(cfg: BuiltinConfig, registry: &ToolRegistry) -> Vec<A
         cfg.web.as_ref().map(|w| Arc::clone(&w.policy)),
         Some(&cfg.data_dir),
     ));
-    if let Some(web) = cfg.web.clone() {
+    if let Some(mut web) = cfg.web.clone() {
+        web.research_dir = Some(research_dir);
         match web_tools::tools(web) {
             Ok(tools) => all.extend(tools),
             Err(e) => tracing::warn!("web tools not available: {e}"),
@@ -500,6 +542,95 @@ mod tests {
     impl ToolGate for AllowAll {
         async fn authorize(&self, _req: &GateRequest) -> Result<(), String> {
             Ok(())
+        }
+    }
+
+    struct PanicImageBackend;
+
+    #[async_trait]
+    impl ImageGenerateBackend for PanicImageBackend {
+        fn prompt_allowed(&self, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn plan(&self, _: &ImageCall<'_>) -> Result<ImagePlan, String> {
+            Err("unpriced".into())
+        }
+        async fn generate(
+            &self,
+            _: &str,
+            _: Option<&str>,
+            _: &ImageCall<'_>,
+        ) -> Result<GeneratedImage, String> {
+            panic!("registration must not call the backend")
+        }
+    }
+
+    struct Workspaces(PathBuf);
+
+    impl FsAccessProvider for Workspaces {
+        fn scope(&self, _: Option<&str>) -> FsScope {
+            FsScope::Computer
+        }
+        fn bot_workspace(&self, _: Option<&str>) -> Option<PathBuf> {
+            Some(self.0.clone())
+        }
+    }
+
+    /// `image_generate` is offered only with the host's priced, spend-limited backend AND the
+    /// file access its guarded workspace write needs; it is a paid write (Money, so even Full
+    /// asks), whose output is classed as egress.
+    #[test]
+    fn image_generation_is_registered_only_with_its_guards() {
+        let names = |cfg: BuiltinConfig| -> Vec<Arc<dyn Tool>> {
+            build_builtin_tools(cfg, &ToolRegistry::new())
+                .into_iter()
+                .filter(|t| t.spec().name == IMAGE_GENERATE)
+                .collect()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let base = || BuiltinConfig::new(dir.path().into(), Arc::new(AllowAll));
+
+        assert!(names(base()).is_empty(), "no backend: no tool");
+        let mut no_files = base();
+        no_files.image_generate = Some(Arc::new(PanicImageBackend));
+        assert!(names(no_files).is_empty(), "no file access: no tool");
+
+        let mut cfg = base();
+        cfg.image_generate = Some(Arc::new(PanicImageBackend));
+        cfg.fs_access = Some(Arc::new(Workspaces(dir.path().join("ws"))));
+        let tools = names(cfg);
+        assert_eq!(tools.len(), 1, "registered once");
+        let spec = tools[0].spec();
+        assert_eq!(spec.category, PermissionCategory::Money);
+        assert_eq!(spec.effect, Effect::Write);
+        assert_eq!(
+            util::classify(IMAGE_GENERATE),
+            Some(tool_registry::ContentClass::egress())
+        );
+        assert!(
+            !tools[0].always_ask(),
+            "the Money floor, not a blanket always-ask"
+        );
+        for initiator in [
+            permission_engine::InitiatorKind::Human,
+            permission_engine::InitiatorKind::Routine,
+        ] {
+            let resolved = permission_engine::PermissionResolver::new().resolve(
+                &permission_engine::Policy::full(),
+                None,
+                None,
+                &permission_engine::ActionRequest {
+                    category: spec.category,
+                    raw_command: String::new(),
+                    cwd: None,
+                    initiator,
+                },
+            );
+            assert_ne!(
+                resolved,
+                permission_engine::Decision::Allow,
+                "Full still asks for a paid call"
+            );
         }
     }
 
@@ -566,11 +697,12 @@ mod tests {
         // to 28 000 when `browser_upload`, `browser_downloads`, `browser_reload` and
         // `browser_forward` (together about 2 KB, with the longer `browser_tabs`) joined, and
         // to 30 000 because that left no room at all: the next tool must not trip it.
-        // and to 31 000 when `browser_capture_secret` (about 1 KB) joined.
-        assert!(total < 31_000, "tool list grew to {total} bytes");
+        // and to 31 000 when `browser_capture_secret` (about 1 KB) joined,
+        // and to 32 000 when `web_research_report` (about 0.7 KB) joined.
+        assert!(total < 32_000, "tool list grew to {total} bytes");
         assert!(
-            total + 1_000 < 31_000,
-            "tool list is {total} bytes: no room left below the 31 000 ceiling, raise it with the next tool"
+            total + 1_000 < 32_000,
+            "tool list is {total} bytes: no room left below the 32 000 ceiling, raise it with the next tool"
         );
     }
 
@@ -757,6 +889,7 @@ mod tests {
             ("calculate", R, Me),
             ("email_wait_for", R, Ms),
             ("tool_self_check", R, Me),
+            ("web_research_report", W, Fs),
         ]
     }
 
@@ -1384,7 +1517,7 @@ mod tests {
         cfg.browser = Some(Arc::new(browser::fake::FakeBrowser::default()));
         cfg.email = Some(connector.clone());
         let added = register_builtin_tools(&reg, cfg);
-        assert_eq!(added, 48 + 4 + 1 + 8 + 2 + 2 + 1 + 1 + 1 + 1);
+        assert_eq!(added, 48 + 4 + 1 + 8 + 2 + 2 + 1 + 1 + 1 + 1 + 1);
 
         // Verification of email tools and their effects
         let send_tool = reg

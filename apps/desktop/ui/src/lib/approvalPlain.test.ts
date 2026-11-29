@@ -236,3 +236,10 @@ test("a look-alike host is shown in ASCII form with a warning, never as the site
     `Open ${long}`
   );
 });
+
+test("report approval displays the complete validated destination", () => {
+  const path = "/workspace/research/" + "long-name-".repeat(20) + ".md";
+  assert.equal(plain.reportApprovalPath("web_research_report", {}, { path }), path);
+  assert.equal(plain.reportApprovalPath("fs_write", {}, { path }), null);
+  assert.equal(plain.reportApprovalPath("web_research_report", {}, {}), null);
+});

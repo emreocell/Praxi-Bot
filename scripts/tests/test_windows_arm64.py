@@ -154,11 +154,13 @@ class InstallerSmoke(unittest.TestCase):
 $ErrorActionPreference = 'Stop'
 $env:RUNNER_ARCH = 'ARM64'
 $env:RUNNER_TEMP = (Get-Location).Path
-$global:registered = $false
+$global:registeredHKLM = $false
+$global:registeredHKCU = $false
 $global:installed = @()
 function Test-Path {
     param([string]$LiteralPath)
-    if ($LiteralPath -match '^HK(LM|CU):') { return $global:registered }
+    if ($LiteralPath -match '^HKLM:') { return $global:registeredHKLM }
+    if ($LiteralPath -match '^HKCU:') { return $global:registeredHKCU }
     return Microsoft.PowerShell.Management\Test-Path -LiteralPath $LiteralPath
 }
 function Start-Process {
@@ -183,7 +185,12 @@ function Start-Process {
         }
         if ($env:SMOKE_FAULT -eq 'wrong-daemon') { Add-Content (Join-Path $dest 'bot.exe') 'changed' }
         if ($env:SMOKE_FAULT -eq 'wrong-desktop') { Add-Content (Join-Path $dest 'bot-desktop.exe') 'changed' }
-        $global:registered = $true
+        if ($ArgumentList -contains '/ALLUSERS') {
+            $global:registeredHKLM = $true
+            if ($env:SMOKE_FAULT -eq 'per-user-on-all-users') { $global:registeredHKCU = $true }
+        } else {
+            $global:registeredHKCU = $true
+        }
         $global:installed += $dest
     } else {
         $dest = Split-Path -Parent $FilePath
@@ -192,7 +199,8 @@ function Start-Process {
             Remove-Item -LiteralPath (Join-Path $dest 'bot.exe')
             Remove-Item -LiteralPath (Join-Path $dest 'bot-desktop.exe')
         }
-        $global:registered = $false
+        $global:registeredHKLM = $false
+        $global:registeredHKCU = $false
         Write-Output 'UNINSTALL' | Out-Host
     }
     $process = [PSCustomObject]@{ ExitCode = 0 }
@@ -222,7 +230,9 @@ if ($global:installed.Count -ne 2) { throw 'Expected both installation modes' }
         for fault, message in (("wrong-arch", "Wrong installed architecture"),
                                ("wrong-daemon", "Installed daemon differs"),
                                ("wrong-desktop", "Installed desktop differs"),
-                               ("removal", "Desktop remains after uninstall")):
+                               ("removal", "Desktop remains after uninstall"),
+                               ("per-user-on-all-users",
+                                "A per-user entry was written for an all-users install")):
             with self.subTest(fault=fault):
                 result = self.run_smoke(fault)
                 self.assertNotEqual(result.returncode, 0)

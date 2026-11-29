@@ -17,6 +17,8 @@ use tool_registry::{
 #[must_use]
 pub fn classify(name: &str) -> Option<ContentClass> {
     Some(match name {
+        // `web_research_report` writes the model's own cited text to the bot's workspace through
+        // `fs_write`: a local write, like it.
         // Questions, todos, schedule lifecycle, a local write, or a listing
         // of the bot's own bookkeeping (secret names and origins carry no value; removing
         // bots this bot made brings no content in; `browser_handover` only checks that a
@@ -32,7 +34,8 @@ pub fn classify(name: &str) -> Option<ContentClass> {
         "ask_user" | "todo_write" | "schedule_pause" | "schedule_delete" | "fs_write"
         | "fs_move" | "fs_delete" | "checkpoint_list" | "checkpoint_restore" | "schedule_list"
         | "secrets_list" | "secret_request" | "bot_delete" | "account_list" | "account_discard"
-        | "account_totp_save" | "browser_handover" | "browser_capture_secret" => {
+        | "account_totp_save" | "browser_handover" | "browser_capture_secret"
+        | "web_research_report" => {
             ContentClass::none()
         }
         // Pure helpers: only the clock and the model's own short text go in.
@@ -121,7 +124,9 @@ pub fn classify(name: &str) -> Option<ContentClass> {
         // opener or a named browser (never a program or script). A page opened can send
         // anything, so it is egress like `browser_open`; nothing comes back into the context
         // (a window list at most), so it neither taints nor reads private data.
-        | "account_register" | "tool_self_check" | "desktop_open" => ContentClass::egress(),
+        | "account_register" | "tool_self_check" | "desktop_open" | "image_generate" => {
+            ContentClass::egress()
+        }
         // A bot's name and persona are text any bot with `manage_bots` can write, so a
         // listing brings possibly untrusted text in. The download list shows file names a web
         // page chose; it sends nothing and reads no private data. The site ledger is the bot's
