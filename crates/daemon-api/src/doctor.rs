@@ -726,14 +726,7 @@ pub fn check_providers(inp: &ProviderInputs<'_>) -> Check {
             notes.push(format!("{}: configured", p.id));
         }
     }
-    providers_check_finish(
-        ID,
-        N,
-        &problems,
-        &unverified,
-        &notes,
-        inp.online.is_some(),
-    )
+    providers_check_finish(ID, N, &problems, &unverified, &notes, inp.online.is_some())
 }
 
 fn providers_check_finish(
@@ -771,12 +764,14 @@ fn providers_check_finish(
             c.hint("add --online to test the connections")
         };
     }
-    let cli_problem = problems.iter().all(|p| p.starts_with("cli:"));
-    let api_problem = problems.iter().any(|p| p.contains("API key"));
+    let cli_problem = problems.iter().any(|p| p.starts_with("cli:"));
+    let api_problem = problems.iter().any(|p| !p.starts_with("cli:"));
     let hint = if cli_problem && !api_problem {
         match first_cli_engine_id(problems.iter()) {
-            Some(e) => format!("sign in with `{cli_login} login {e}`"),
-            None => format!("sign in with `{cli_login} login <engine>`"),
+            Some(e) => format!(
+                "check installation and sign-in with `{cli_login} status` and `{cli_login} login {e}`"
+            ),
+            None => format!("check installation and sign-in with `{cli_login} status`"),
         }
     } else if cli_problem && api_problem {
         format!(
@@ -818,9 +813,6 @@ fn cli_state(provider_id: &str, detected: Option<&[cli_provider::DetectedCli]>) 
         Some(d) if d.auth == AuthState::SignedOut => CliState::Problem(format!(
             "{provider_id}: CLI is installed but signed out; sign in with `{login}`"
         )),
-        Some(d) if d.auth == AuthState::SignedIn => {
-            CliState::Ready(format!("{provider_id}: CLI ready"))
-        }
         Some(d)
             if d.auth == AuthState::Unknown
                 && cli_auth_note_only_unverified(d.detail.as_deref()) =>
@@ -834,6 +826,9 @@ fn cli_state(provider_id: &str, detected: Option<&[cli_provider::DetectedCli]>) 
                 "{provider_id}: CLI cannot run turns ({})",
                 d.detail.as_deref().unwrap_or("not runnable")
             ))
+        }
+        Some(d) if d.auth == AuthState::SignedIn => {
+            CliState::Ready(format!("{provider_id}: CLI ready"))
         }
         Some(_) => CliState::Unverified(format!(
             "{provider_id}: CLI installed, but its sign-in could not be verified; if turns fail, sign in with `{login}`"

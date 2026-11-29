@@ -42,14 +42,85 @@ fn native_only_clis_with_a_sign_in_note_are_unverified_not_failed() {
 
 #[test]
 fn a_native_only_cli_whose_probe_failed_is_a_problem_not_unverified() {
-    for code in ["shim_refused", "timeout", "output_too_large"] {
-        let mut row = cli("agy", true, cli_provider::AuthState::Unknown, false);
-        row.detail = Some(code.to_owned());
-        let CliState::Problem(text) = cli_state("cli:agy", Some(&[row])) else {
-            panic!("{code} must not be masked as unverified");
-        };
-        assert!(text.contains(code), "{text}");
+    for auth in [
+        cli_provider::AuthState::Unknown,
+        cli_provider::AuthState::SignedIn,
+    ] {
+        for code in ["shim_refused", "timeout", "output_too_large"] {
+            let mut row = cli("agy", true, auth, false);
+            row.detail = Some(code.to_owned());
+            let CliState::Problem(text) = cli_state("cli:agy", Some(&[row])) else {
+                panic!("{code} must not be masked as unverified or ready");
+            };
+            assert!(text.contains(code), "{text}");
+        }
     }
+}
+
+#[test]
+fn cli_provider_states_and_json_contract() {
+    use cli_provider::AuthState::{SignedIn, SignedOut, Unknown};
+    for engine in ["claude", "codex", "cursor", "agy"] {
+        let id = format!("cli:{engine}");
+        for note in ["auth_unverified", "auth_metadata_only", "auth_unparsed"] {
+            let mut row = cli(engine, true, Unknown, false);
+            row.detail = Some(note.into());
+            assert!(
+                matches!(cli_state(&id, Some(&[row])), CliState::Unverified(_)),
+                "{id}: {note}"
+            );
+        }
+        for row in [
+            cli(engine, false, Unknown, false),
+            cli(engine, true, SignedOut, false),
+        ] {
+            assert!(
+                matches!(cli_state(&id, Some(&[row])), CliState::Problem(_)),
+                "{id}"
+            );
+        }
+        let mut row = cli(engine, true, SignedIn, false);
+        row.detail = Some("shim_refused".into());
+        assert!(
+            matches!(cli_state(&id, Some(&[row])), CliState::Problem(_)),
+            "{id}"
+        );
+    }
+    let warning = providers_check_finish(
+        "providers",
+        "providers",
+        &[],
+        &["cli:claude: unverified".into()],
+        &[],
+        false,
+    );
+    let json = to_json(&[warning]);
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["checks"][0]["status"], "warn");
+    let keys = json["checks"][0]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    assert_eq!(keys, ["detail", "hint", "name", "status"]);
+    let failure = providers_check_finish(
+        "providers",
+        "providers",
+        &[
+            "cli:claude: not installed".into(),
+            "openai: API key not available".into(),
+        ],
+        &[],
+        &[],
+        false,
+    );
+    assert_eq!(to_json(&[failure.clone()])["ok"], false);
+    let hint = failure.hint.unwrap();
+    assert!(
+        hint.contains("cli login") && hint.contains("api_key"),
+        "{hint}"
+    );
 }
 
 #[test]
