@@ -1751,6 +1751,7 @@ fn api_routes() -> Router<AppState> {
             "/v1/owner-notices/stream",
             get(owner_notify::stream_notices),
         )
+        .route("/v1/owner-notices/ack", post(owner_notify::ack_notices))
         .route(
             "/v1/owner-notices/{id}/answers",
             post(owner_notify::answer_notice),

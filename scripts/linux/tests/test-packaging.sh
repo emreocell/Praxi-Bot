@@ -1798,4 +1798,19 @@ FAKE_PRAXI_EXEC_START='{ path=/opt/praxi/bin/bot ; argv[]=/opt/praxi/bin/bot ser
 assert_file_contains "${TMP_ROOT}/provision-standalone-mode.log" "unit_hostmode=0"
 pass "provisioning detects host mode from the effective systemd command"
 
+# 13. A start longer than TimeoutStartSec= is the daemon's to extend (EXTEND_TIMEOUT_USEC=): the
+# extension must run from the first moment of `serve`, before the migrations in Storage::open (a
+# blocked main thread cannot ask for time), and a real-systemd test of it exists. The behaviour is
+# tested in crates/liveness and, with a real systemd, by test-systemd-startup.sh (root only).
+SERVE_RS="${REPO_ROOT}/apps/cli/src/serve.rs"
+assert_file_contains "${REPO_ROOT}/crates/liveness/src/notify.rs" "EXTEND_TIMEOUT_USEC="
+extend_line="$(grep -n 'liveness::notify::extend_startup(' "${SERVE_RS}" | head -n 1 | cut -d: -f1)"
+open_line="$(grep -n 'Storage::open(data_dir)' "${SERVE_RS}" | head -n 1 | cut -d: -f1)"
+[[ -n "${extend_line}" && -n "${open_line}" ]] || fail "serve.rs: startup extension or Storage::open not found"
+[[ "${extend_line}" -lt "${open_line}" ]] || fail "the startup extension must start before Storage::open runs the migrations"
+SYSTEMD_TEST="${REPO_ROOT}/scripts/linux/tests/test-systemd-startup.sh"
+[[ -x "${SYSTEMD_TEST}" ]] || fail "test-systemd-startup.sh must exist and be executable"
+bash -n "${SYSTEMD_TEST}" || fail "test-systemd-startup.sh has a syntax error"
+pass "the daemon extends a slow start from before the migrations, with a real-systemd test"
+
 echo "ALL PACKAGING HERMETIC TESTS PASSED"

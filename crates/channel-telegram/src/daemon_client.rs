@@ -182,6 +182,14 @@ pub trait DaemonClient: Send + Sync {
         Ok(Box::pin(futures::stream::pending()))
     }
 
+    /// `POST /v1/owner-notices/ack`: this bridge handled every notice up to `seq`. The daemon
+    /// moves its delivery cursor for this bridge only now (never because an event was written to
+    /// the stream), so a notice the bridge did not get to is sent again after a restart.
+    /// The default does nothing.
+    async fn ack_notice(&self, _seq: u64) -> Result<()> {
+        Ok(())
+    }
+
     /// `POST /v1/owner-notices/{id}/answers`: answer (or skip, `answer: None`) the questions of a
     /// blocked notice. Returns `(answered, skipped)`. Approvals cannot be decided this way.
     async fn answer_notice(&self, _notice_id: &str, _answers: &[Reply]) -> Result<(u32, u32)> {
@@ -600,6 +608,17 @@ impl DaemonClient for HttpDaemonClient {
         )
         .fuse();
         Ok(Box::pin(stream))
+    }
+
+    async fn ack_notice(&self, seq: u64) -> Result<()> {
+        let _ = self
+            .request(
+                Method::POST,
+                "/v1/owner-notices/ack",
+                Some(json!({"bridge": self.message_source, "seq": seq})),
+            )
+            .await?;
+        Ok(())
     }
 
     async fn answer_notice(&self, notice_id: &str, answers: &[Reply]) -> Result<(u32, u32)> {

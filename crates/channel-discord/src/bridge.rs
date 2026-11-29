@@ -506,20 +506,24 @@ impl Inner {
 
     /// Send one owner notice to the paired owner. A run this bridge already follows reports
     /// itself in its own chat, so it is not repeated.
-    pub(crate) async fn push_notice(&self, notice: &OwnerNotice) {
+    ///
+    /// Returns whether the notice is handled: it was sent, or there is nobody (or no reason) to
+    /// send it to. `false` when the owner's chat could not be opened or the send failed: the
+    /// daemon is not told it was delivered and sends it again.
+    pub(crate) async fn push_notice(&self, notice: &OwnerNotice) -> bool {
         let followed = notice
             .run_id
             .as_deref()
             .and_then(|r| uuid::Uuid::parse_str(r).ok())
             .is_some_and(|r| self.mem.lock().attached.contains(&RunId(r)));
         if followed {
-            return;
+            return true;
         }
-        let Some(chat) = self.owner_chat().await else {
-            return;
-        };
         let Some(owner) = self.state.owner() else {
-            return;
+            return true;
+        };
+        let Some(chat) = self.owner_chat().await else {
+            return false;
         };
         let lang = self.notice_lang();
         // The transport redacts secrets and breaks mentions in everything it sends (`clean`).
@@ -532,8 +536,14 @@ impl Inner {
         }
         match self.transport.send(chat, msg).await {
             // Only a notice the owner was shown can be answered or retried.
-            Ok(_) => self.notices.remember(notice, &owner),
-            Err(e) => Self::log("could not send a notice", &e),
+            Ok(_) => {
+                self.notices.remember(notice, &owner);
+                true
+            }
+            Err(e) => {
+                Self::log("could not send a notice", &e);
+                false
+            }
         }
     }
 

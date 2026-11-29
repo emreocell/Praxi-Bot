@@ -863,16 +863,25 @@ impl TelegramChannel {
 
     /// Send one owner notice to every paired chat (a private chat has the user's id). A run
     /// this bridge already follows reports itself in its own chat, so it is not repeated.
-    pub(crate) async fn push_notice(&self, notice: &OwnerNotice) {
+    ///
+    /// Returns whether the notice is handled: it reached every paired chat, or there was nobody
+    /// (or no reason) to send it to. `false` when a send failed: the daemon is not told it was
+    /// delivered and sends it again, and only the chats that did not get it are tried again.
+    pub(crate) async fn push_notice(&self, notice: &OwnerNotice) -> bool {
         let followed = notice
             .run_id
             .as_deref()
             .and_then(|r| uuid::Uuid::parse_str(r).ok())
             .is_some_and(|r| self.inner.runtime.lock().attached_runs.contains(&RunId(r)));
         if followed {
-            return;
+            return true;
         }
+        let mut all_sent = true;
         for chat_id in self.inner.pairing.paired_users() {
+            // Sent here before (an earlier try failed for another chat): not twice.
+            if self.inner.notices.knows(&notice.id, &chat_id.to_string()) {
+                continue;
+            }
             let lang = self.notice_lang(chat_id);
             let markup = notice
                 .can_retry
@@ -887,9 +896,13 @@ impl TelegramChannel {
             match self.send_redacted(chat_id, &text, markup.as_ref()).await {
                 // Only a notice the owner was shown can be answered or retried from their chat.
                 Ok(_) => self.inner.notices.remember(notice, &chat_id.to_string()),
-                Err(e) => self.report_error(&e),
+                Err(e) => {
+                    self.report_error(&e);
+                    all_sent = false;
+                }
             }
         }
+        all_sent
     }
 
     /// `/answer <text>`: answer the questions of the newest notice shown to this user that still

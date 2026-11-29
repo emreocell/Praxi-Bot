@@ -21,7 +21,7 @@ use agent_core::StreamItem;
 use axum::{
     Json,
     extract::{Path as AxumPath, Query, State},
-    http::HeaderMap,
+    http::{HeaderMap, StatusCode},
     response::sse::{Event as SseEvent, KeepAlive, Sse},
 };
 use channel_api::notice::{
@@ -45,9 +45,9 @@ pub const SETTINGS_FILE: &str = "owner-notify.json";
 /// File of the notices (the panel log, the push log, the held ones), in the data directory, so a
 /// restart loses none of them.
 pub const NOTICES_FILE: &str = "owner-notices.json";
-/// A notice that a bridge was not handed (it was down, or the daemon restarted) is replayed to it
-/// when it connects without a cursor, unless it is older than this (a day-old "finished" is not
-/// news).
+/// A notice that a bridge did not acknowledge (it was down, or the daemon restarted) is replayed to
+/// it when it connects without a cursor, unless it is older than this (a day-old "finished" is
+/// not news).
 const UNSENT_MAX_AGE_MS: i64 = 12 * 60 * 60 * 1000;
 /// Bridges whose delivery cursor is kept (Telegram and Discord today).
 const BRIDGES_MAX: usize = 8;
@@ -269,14 +269,13 @@ struct HubState {
     milestones: HashMap<String, u32>,
     /// Notices whose questions were answered (only ids still in `log`).
     answered: HashSet<String>,
-    /// Per bridge (`telegram`, `discord`): the newest notice its stream handed over. A bridge
-    /// that connects without a cursor of its own gets what is newer than this, so a restart or a
-    /// reconnect neither repeats an old notice nor skips one that was not handed over.
+    /// Per bridge (`telegram`, `discord`): the newest notice it *acknowledged* (`POST
+    /// /v1/owner-notices/ack`, after it showed the notice). Only an acknowledgement moves it, never
+    /// the fact that an event was written to a connection: the bytes may sit in a buffer of the
+    /// server or the network when the connection or the bridge dies. A bridge that connects without
+    /// a cursor of its own gets what is newer than this (everything recent when there is none yet),
+    /// so a restart or a reconnect repeats at most what was not acknowledged and skips nothing.
     delivered: BTreeMap<String, u64>,
-    /// `seq` when this process started: a bridge never seen before starts after it (what was
-    /// pushed in an earlier run is not new to it), but gets what is pushed from the start of this
-    /// run, also before it connected.
-    boot_seq: u64,
 }
 
 /// What survives a restart: the bounded logs (see [`LOG_MAX`], [`PUSH_MAX`], [`HELD_MAX`]).
@@ -516,7 +515,6 @@ impl Hub {
             state.held = newest(p.held, HELD_MAX);
             state.answered = p.answered.into_iter().collect();
         }
-        state.boot_seq = state.seq;
         Self {
             state: Mutex::new(state),
             tx: broadcast::channel(64).0,
@@ -551,10 +549,13 @@ impl Hub {
         }
     }
 
-    /// `bridge`'s stream handed over the notice `seq`.
+    /// `bridge` acknowledged that it handled every notice up to `seq`. The cursor only moves
+    /// forward and never past the newest notice there is (an acknowledgement for a notice that
+    /// does not exist would skip the next ones).
     pub(crate) fn mark_delivered(&self, bridge: Option<&str>, seq: u64) {
         {
             let mut st = self.state.lock();
+            let seq = seq.min(st.seq);
             let key = bridge_key(&st.delivered, bridge);
             let at = st.delivered.entry(key).or_insert(0);
             if seq <= *at {
@@ -741,10 +742,11 @@ impl Hub {
     /// (with the newest `seq`) under one lock so none is missed or repeated.
     ///
     /// With a cursor (`after`) it is every pushed notice after it. Without one (a bridge that
-    /// just started) it is what is newer than what this bridge's stream last handed over, or, for
-    /// a bridge never seen before, newer than what an earlier run pushed: nothing is resent that
-    /// the bridge had, and nothing pushed in this run is skipped because the bridge connected
-    /// late. A notice older than [`UNSENT_MAX_AGE_MS`] is not replayed without a cursor.
+    /// just started) it is what is newer than what this bridge last acknowledged, or, for a
+    /// bridge that never acknowledged one, every retained notice: nothing is skipped because the
+    /// bridge was offline, also across a daemon restart, and at worst a notice the bridge showed
+    /// but could not acknowledge comes twice. A notice older than [`UNSENT_MAX_AGE_MS`] is not
+    /// replayed without a cursor.
     pub(crate) fn subscribe_push(
         &self,
         bridge: Option<&str>,
@@ -764,7 +766,7 @@ impl Hub {
                 .delivered
                 .get(&bridge_key(&st.delivered, bridge))
                 .copied()
-                .unwrap_or(st.boot_seq);
+                .unwrap_or(0);
             st.pushed
                 .iter()
                 .filter(|n| n.seq > seen && now_ms.saturating_sub(n.at_ms) < UNSENT_MAX_AGE_MS)
@@ -1327,13 +1329,14 @@ pub(crate) struct StreamQuery {
 /// for the Telegram and Discord bridges. A `hello` event first says the newest pushed `seq`.
 ///
 /// * With `after`, the pushed notices missed since that `seq` are replayed first.
-/// * Without it (a bridge that just started), the notices this `bridge` was not handed yet are:
-///   the daemon remembers, per bridge and across restarts, the newest notice its stream handed
-///   over, and a notice that is more than 12 hours old is not replayed. A bridge the daemon has
-///   not seen before gets what was pushed since the daemon started.
+/// * Without it (a bridge that just started), the notices this `bridge` has not acknowledged yet
+///   are: the daemon remembers, per bridge and across restarts, the newest notice the bridge
+///   acknowledged (`POST /v1/owner-notices/ack`), and a notice that is more than 12 hours old is
+///   not replayed. A bridge that never acknowledged one gets every retained recent notice.
 ///
-/// A notice counts as handed over once the connection has taken its event, so a connection that
-/// breaks first leaves it for the next one.
+/// Writing an event to the connection does not count as delivery (it can sit in a buffer when the
+/// connection or the bridge dies): only the acknowledgement moves the cursor. A notice that was
+/// shown but not acknowledged is sent again, never skipped.
 #[utoipa::path(get, path = "/v1/owner-notices/stream", tag = "notifications",
     security(("bearer" = [])),
     params(
@@ -1359,30 +1362,16 @@ pub(crate) async fn stream_notices(
     let hello = SseEvent::default()
         .event("hello")
         .data(json!({"latest_seq": latest_seq}).to_string());
-    let first: VecDeque<(SseEvent, Option<u64>)> = std::iter::once((hello, None))
-        .chain(
-            replay
-                .iter()
-                .filter_map(|n| notice_event(n).map(|ev| (ev, Some(n.seq)))),
-        )
+    let first: VecDeque<SseEvent> = std::iter::once(hello)
+        .chain(replay.iter().filter_map(notice_event))
         .collect();
     let feed = Feed {
         first,
         rx,
         shutdown: s.shutdown_token(),
-        handed: None,
-        state: s.clone(),
-        bridge: q.bridge,
     };
     let stream = futures::stream::unfold(feed, |mut feed| async move {
-        // The connection asked for more: it has taken the notice it was given last.
-        if let Some(seq) = feed.handed.take() {
-            feed.state
-                .owner_notify()
-                .mark_delivered(feed.bridge.as_deref(), seq);
-        }
-        if let Some((ev, seq)) = feed.first.pop_front() {
-            feed.handed = seq;
+        if let Some(ev) = feed.first.pop_front() {
             return Some((Ok(ev), feed));
         }
         loop {
@@ -1391,7 +1380,6 @@ pub(crate) async fn stream_notices(
                 got = feed.rx.recv() => match got {
                     Ok(n) => {
                         if let Some(ev) = notice_event(&n) {
-                            feed.handed = Some(n.seq);
                             return Some((Ok(ev), feed));
                         }
                     }
@@ -1410,14 +1398,41 @@ pub(crate) async fn stream_notices(
 
 /// One open notice stream.
 struct Feed {
-    /// Events not sent yet, each with the `seq` of the notice it carries (none: not a notice).
-    first: VecDeque<(SseEvent, Option<u64>)>,
+    /// Events not sent yet.
+    first: VecDeque<SseEvent>,
     rx: broadcast::Receiver<OwnerNotice>,
     shutdown: CancellationToken,
-    /// The notice whose event was just given to the connection.
-    handed: Option<u64>,
-    state: AppState,
-    bridge: Option<String>,
+}
+
+/// `POST /v1/owner-notices/ack` body.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NoticeAckInput {
+    /// Which bridge (`telegram`, `discord`); the cursor is kept per bridge.
+    #[serde(default)]
+    pub bridge: Option<String>,
+    /// The bridge handled every notice up to this `seq`.
+    pub seq: u64,
+}
+
+/// A bridge says it handled (showed to the owner) every notice up to `seq`: the daemon moves that
+/// bridge's delivery cursor there, and a restart of the bridge or the daemon resumes after it. A
+/// bridge sends it only after the notice was handled, so a notice that was not is sent again
+/// rather than skipped. Never moves a cursor back; a `seq` beyond the newest notice is clamped.
+#[utoipa::path(post, path = "/v1/owner-notices/ack", tag = "notifications",
+    security(("bearer" = [])),
+    request_body = NoticeAckInput,
+    responses((status = 204, description = "The cursor is at least `seq`"),
+              (status = 403, body = ErrorBody)))]
+pub(crate) async fn ack_notices(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    ApiJson(input): ApiJson<NoticeAckInput>,
+) -> Result<StatusCode, ApiError> {
+    s.require_owner(&headers)?;
+    s.owner_notify()
+        .mark_delivered(input.bridge.as_deref(), input.seq);
+    Ok(StatusCode::NO_CONTENT)
 }
 
 fn notice_event(n: &OwnerNotice) -> Option<SseEvent> {

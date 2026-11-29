@@ -5058,6 +5058,68 @@ mod owner_notices {
     }
 
     #[tokio::test]
+    async fn a_notice_that_could_not_be_sent_is_not_handled_and_a_chat_that_got_it_is_not_sent_it_twice()
+     {
+        // Chat 5150 refuses the message until `down` is cleared; the other chat takes it.
+        let server = MockServer::start().await;
+        let down = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let flag = Arc::clone(&down);
+        Mock::given(method("POST"))
+            .and(path(tg_endpoint("sendMessage")))
+            .respond_with(move |req: &Request| {
+                let body: Value = serde_json::from_slice(&req.body).unwrap_or_default();
+                let chat_id = body["chat_id"].as_i64().unwrap_or(TEST_CHAT_ID);
+                if chat_id == 5150 && flag.load(std::sync::atomic::Ordering::SeqCst) {
+                    return ResponseTemplate::new(403).set_body_json(json!({
+                        "ok": false,
+                        "error_code": 403,
+                        "description": "Forbidden: bot was blocked by the user"
+                    }));
+                }
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "ok": true,
+                    "result": {
+                        "message_id": 101,
+                        "chat": { "id": chat_id, "type": "private" },
+                        "text": body["text"].as_str().unwrap_or("")
+                    }
+                }))
+            })
+            .mount(&server)
+            .await;
+        let daemon = one_bot_daemon();
+        let channel = paired(&server, &daemon, &[PAIRED_USER_ID, 5150]);
+        let notice = blocked(&["a.com"]);
+        let to_paired = |reqs: &[Request]| {
+            sent_messages(reqs)
+                .into_iter()
+                .filter(|m| m["chat_id"].as_i64() == Some(PAIRED_USER_ID))
+                .count()
+        };
+
+        assert!(
+            !channel.push_notice(&notice).await,
+            "one chat failed: not handled, so the daemon keeps it owed"
+        );
+        // The daemon sends it again; chat 5150 is still down.
+        assert!(!channel.push_notice(&notice).await);
+        let reqs = server.received_requests().await.unwrap();
+        assert_eq!(
+            to_paired(&reqs),
+            1,
+            "the chat that got it is not sent it twice"
+        );
+
+        down.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert!(channel.push_notice(&notice).await, "now every chat has it");
+        let reqs = server.received_requests().await.unwrap();
+        assert_eq!(to_paired(&reqs), 1);
+        // No one paired: nothing to deliver, which is handled too.
+        let nobody = paired(&server, &daemon, &[]);
+        assert!(nobody.push_notice(&notice).await);
+    }
+
+    #[tokio::test]
     async fn a_notice_from_the_daemon_reaches_every_paired_chat_in_its_language_with_no_approve_button()
      {
         let server = MockServer::start().await;

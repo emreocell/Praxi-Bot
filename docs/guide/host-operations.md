@@ -103,7 +103,13 @@ Three things keep a host running without you:
   `GET /v1/health` answered over the loopback, so `systemctl start praxi` (and the installer)
   return when the daemon really serves. Everything before that, a long database migration
   included, runs under `TimeoutStartSec=600` and not under the watchdog, which systemd starts
-  only after `READY=1`. From then on the daemon sends a heartbeat every 45 seconds
+  only after `READY=1`. A migration that needs longer is not killed: from the first moment of
+  `bot serve`, before the database is opened, a thread of the daemon asks systemd for 90 more
+  seconds (`EXTEND_TIMEOUT_USEC=`) every 15 seconds for as long as the start advances (a migration
+  reports progress while it runs, also inside one long statement). It stops asking when nothing
+  advanced for 180 seconds or the start has taken an hour, and systemd then ends the start at the
+  last extension (support log `startup_stalled` / `startup_too_long`; the unit status says why).
+  `systemctl start praxi` and an update wait for it the same way. From then on the daemon sends a heartbeat every 45 seconds
   (a quarter of `WatchdogSec=180`), each one only after another `GET /v1/health` answered within
   10 seconds. A probe that fails is retried after 5 seconds, not after a whole interval, so a
   short hiccup costs nothing; a daemon that stays stuck for the 180 seconds is killed and
@@ -111,10 +117,13 @@ Three things keep a host running without you:
 - **Notices survive a restart.** The notices behind the app's notification panel and the
   Telegram / Discord pushes are kept in `owner-notices.json` in the data directory (the newest
   200, readable by the daemon's user only), written in the background. The daemon also keeps,
-  per bridge, the newest notice its stream handed over. A notice held back by quiet hours is
-  still pushed when the window ends. A bridge that connects without a position of its own (it
-  just started) gets what it was not handed yet and is less than 12 hours old; a bridge the
-  daemon has never seen gets what was pushed since the daemon started.
+  per bridge, the newest notice the bridge *acknowledged* (`POST /v1/owner-notices/ack`, which a
+  bridge sends only after it showed the notice; writing an event to the connection is not
+  delivery). A notice held back by quiet hours is still pushed when the window ends. A bridge that
+  connects without a position of its own (it just started) gets what it has not acknowledged yet
+  and is less than 12 hours old; a bridge that never acknowledged one gets every retained notice
+  of the last 12 hours, also when it was offline across a daemon restart. A notice that was shown
+  but not acknowledged is sent again, so it can arrive twice; none is skipped.
 
 `/v1/health` says only whether the background loops are `ok` or `degraded`, because it answers
 without a token. Which loop crashed and how often is in the app's Settings > Doctor

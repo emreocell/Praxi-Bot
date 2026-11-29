@@ -1457,6 +1457,7 @@ dependencies = [
  "host-provision",
  "libc",
  "live-view",
+ "liveness",
  "mcp-bridge",
  "memory-store",
  "missions",

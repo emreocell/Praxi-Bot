@@ -223,8 +223,8 @@ impl Storage {
         // Resolve host-selected relative paths and symlinked home directories
         // once, before any knowledge capability treats this root as trusted.
         let data_dir = crate::paths::without_verbatim_prefix(std::fs::canonicalize(data_dir)?);
-        let conn = Connection::open(data_dir.join("bot.db"))?;
-        backup_before_migration(&conn, &data_dir)?;
+        let mut conn = Connection::open(data_dir.join("bot.db"))?;
+        migrate::with_progress(&mut conn, |conn| backup_before_migration(conn, &data_dir))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         Self::init(conn, data_dir)

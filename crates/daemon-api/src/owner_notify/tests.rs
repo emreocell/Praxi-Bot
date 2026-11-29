@@ -202,7 +202,7 @@ fn a_reconnecting_bridge_replays_what_it_missed() {
 }
 
 #[test]
-fn a_bridge_that_connects_late_gets_what_was_pushed_since_the_daemon_started() {
+fn a_bridge_that_connects_late_gets_what_was_pushed_before_it_connected() {
     let hub = Hub::in_memory();
     let now = storage::now_ms();
     hub.publish(draft(NoticeKind::Finished), now).unwrap();
@@ -216,7 +216,7 @@ fn a_bridge_that_connects_late_gets_what_was_pushed_since_the_daemon_started() {
 }
 
 #[test]
-fn a_bridge_is_not_resent_what_its_stream_handed_over() {
+fn a_bridge_is_not_resent_what_it_acknowledged() {
     let hub = Hub::in_memory();
     let now = storage::now_ms();
     for i in 0..3 {
@@ -672,13 +672,57 @@ fn after_a_restart_each_bridge_resumes_after_what_it_was_handed() {
         vec![2, 3],
         "discord gets what it was not handed, and not what is days old"
     );
-    // A bridge the daemon never saw starts after what the earlier run pushed...
+    // A bridge that never acknowledged anything gets what is retained and recent (an earlier
+    // run's notices too: it may have been offline while they were pushed), not what is days old.
     let (newcomer, _rx) = sub(&hub, "signal", None);
-    assert!(newcomer.is_empty(), "history is not new to a new bridge");
-    // ...but gets what this run pushes before it has connected.
+    assert_eq!(seqs(&newcomer), vec![1, 2, 3]);
     hub.publish(draft(NoticeKind::Failed), storage::now_ms())
         .unwrap();
-    assert_eq!(seqs(&sub(&hub, "signal", None).0), vec![5]);
+    assert_eq!(seqs(&sub(&hub, "signal", None).0), vec![1, 2, 3, 5]);
+}
+
+#[test]
+fn a_bridge_offline_across_a_daemon_restart_still_gets_the_notice_on_its_first_connection() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = Hub::load(dir.path());
+    // The bridge was never connected (no cursor on disk): a notice is pushed, the daemon restarts.
+    hub.publish(draft(NoticeKind::Failed), storage::now_ms())
+        .unwrap();
+    drop(hub);
+    let hub = Hub::load(dir.path());
+    let (first, _rx) = sub(&hub, "telegram", None);
+    assert_eq!(seqs(&first), vec![1], "retained and recent: replayed");
+    // Not for ever: the same notice a day later is not news.
+    let hub = Hub::in_memory();
+    hub.publish(draft(NoticeKind::Failed), storage::now_ms() - 13 * HOUR)
+        .unwrap();
+    assert_eq!(seqs(&sub(&hub, "telegram", None).0), Vec::<u64>::new());
+}
+
+#[test]
+fn subscribing_does_not_move_the_cursor_only_an_acknowledgement_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = Hub::load(dir.path());
+    let now = storage::now_ms();
+    hub.publish(draft(NoticeKind::Finished), now).unwrap();
+    hub.publish(draft(NoticeKind::Failed), now + 1).unwrap();
+    // The stream handing frames over (however often it is polled) is not delivery.
+    for _ in 0..3 {
+        assert_eq!(seqs(&sub(&hub, "telegram", None).0), vec![1, 2]);
+    }
+    // The daemon restarts before the bridge acknowledged: both are still owed.
+    drop(hub);
+    let hub = Hub::load(dir.path());
+    assert_eq!(seqs(&sub(&hub, "telegram", None).0), vec![1, 2]);
+    // The bridge handled the first and says so; the daemon restarts again.
+    hub.mark_delivered(Some("telegram"), 1);
+    drop(hub);
+    let hub = Hub::load(dir.path());
+    assert_eq!(seqs(&sub(&hub, "telegram", None).0), vec![2]);
+    // An acknowledgement for a notice that does not exist skips nothing.
+    hub.mark_delivered(Some("telegram"), 99);
+    hub.publish(draft(NoticeKind::Blocked), now + 2).unwrap();
+    assert_eq!(seqs(&sub(&hub, "telegram", None).0), vec![3]);
 }
 
 #[test]
