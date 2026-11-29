@@ -94,6 +94,7 @@ pub fn run_checks(env: &DoctorEnv<'_>) -> Vec<Check> {
             core::safe_mode_from_env(std::env::var("BOT_SAFE_MODE").ok().as_deref())
                 || daemon_safe_mode(env.port),
         ),
+        check_background_loops(env.port),
         core::check_disk(env.data_dir),
         check_local_models(env.data_dir),
         crate::voice_host::check_offline_voice(env.data_dir),
@@ -779,29 +780,53 @@ fn check_daemon(dir: &Path, port: u16) -> Check {
 
 /// Whether the daemon answering on `port` runs in safe mode (`false` when none answers).
 fn daemon_safe_mode(port: u16) -> bool {
+    daemon_health_json(port).is_some_and(|v| v["safe_mode"] == true)
+}
+
+/// The daemon's `GET /v1/health` reply, or `None` when no daemon answers on `port`.
+fn daemon_health_json(port: u16) -> Option<Value> {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    if TcpStream::connect_timeout(&addr, Duration::from_millis(500)).is_err() {
-        return false;
-    }
-    let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+    TcpStream::connect_timeout(&addr, Duration::from_millis(500)).ok()?;
+    let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-    else {
-        return false;
-    };
+        .ok()?;
     rt.block_on(async {
-        let Ok(resp) = reqwest::Client::new()
+        let resp = reqwest::Client::new()
             .get(format!("http://127.0.0.1:{port}/v1/health"))
             .timeout(Duration::from_secs(3))
             .send()
             .await
-        else {
-            return false;
-        };
-        resp.json::<Value>()
-            .await
-            .is_ok_and(|v| v["safe_mode"] == true)
+            .ok()?;
+        resp.json::<Value>().await.ok()
     })
+}
+
+/// `background loops`, as the running daemon reports them in `GET /v1/health`: only the overall
+/// status, which is all that endpoint says without the API token. Which loop it is and how often
+/// it restarted is in the daemon's own (authenticated) doctor, Settings > Doctor.
+fn check_background_loops(port: u16) -> Check {
+    const ID: &str = "background_loops";
+    const N: &str = "background loops";
+    let Some(health) = daemon_health_json(port) else {
+        return Check::skipped(ID, N, "the daemon is not running");
+    };
+    background_loops_check(health["background"]["status"].as_str())
+}
+
+fn background_loops_check(status: Option<&str>) -> Check {
+    const ID: &str = "background_loops";
+    const N: &str = "background loops";
+    match status {
+        Some("ok") => Check::ok(ID, N, "running"),
+        Some("degraded") => Check::fail(
+            ID,
+            N,
+            "degraded: a background loop crashed too often and stopped; schedules and missions that depend on it do not run",
+            "restart the daemon (for a host: `systemctl restart praxi`); Settings > Doctor in the app names the loop; if it comes back, send the support log",
+        ),
+        _ => Check::skipped(ID, N, "this daemon does not report its background loops"),
+    }
 }
 
 /// Version string from `GET /v1/health`, `None` if it is not our daemon.
@@ -1188,6 +1213,18 @@ pub fn write_report(env: &DoctorEnv<'_>, checks: &[Check], path: &Path) -> Resul
 mod tests {
     use super::*;
     use provider_catalog::ProviderSettings;
+
+    #[test]
+    fn background_loops_follow_the_public_status_only() {
+        assert_eq!(background_loops_check(Some("ok")).status, Status::Ok);
+        let degraded = background_loops_check(Some("degraded"));
+        assert_eq!(degraded.status, Status::Fail);
+        // The public health reply names no loop, so neither does the check.
+        assert!(!degraded.detail.contains("scheduler"));
+        // A daemon from before the field (or an unknown value) is not reported as healthy.
+        assert_eq!(background_loops_check(None).status, Status::Skipped);
+        assert_eq!(background_loops_check(Some("")).status, Status::Skipped);
+    }
 
     #[test]
     fn the_live_link_comes_from_the_daemons_host_answer() {

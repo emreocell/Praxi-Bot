@@ -1472,6 +1472,7 @@ dependencies = [
  "host-provision",
  "libc",
  "live-view",
+ "liveness",
  "mcp-bridge",
  "memory-store",
  "missions",
@@ -2102,6 +2103,7 @@ dependencies = [
  "http-body-util",
  "iana-time-zone",
  "live-view",
+ "liveness",
  "mcp-bridge",
  "memory-store",
  "missions",
@@ -4944,6 +4946,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "liveness"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "parking_lot",
+ "serde_json",
+ "support-logs",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
 name = "lock_api"
 version = "0.4.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5320,6 +5335,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "connector-calendar",
+ "liveness",
  "parking_lot",
  "protocol",
  "rusqlite",
@@ -7956,6 +7972,7 @@ dependencies = [
  "globset",
  "hex",
  "hmac 0.12.1",
+ "liveness",
  "parking_lot",
  "proptest",
  "protocol",

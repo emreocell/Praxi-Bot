@@ -291,7 +291,10 @@ impl AppState {
             },
             |t| (Arc::clone(&t.clock), t.pacing.clone()),
         );
-        let supervisor = Arc::new(Supervisor::new(store, runner, clock, pacing, token.clone()));
+        let supervisor = Arc::new(
+            Supervisor::new(store, runner, clock, pacing, token.clone())
+                .with_guard(self.0.loop_guard.clone()),
+        );
         self.0
             .agent
             .set_mission_child_wake(Arc::new(SupChildWake(Arc::clone(&supervisor))));

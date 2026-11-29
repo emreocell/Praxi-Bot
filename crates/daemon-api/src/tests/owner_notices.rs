@@ -168,6 +168,11 @@ async fn every_notice_route_is_owner_only() {
         ),
         (
             Method::POST,
+            "/v1/owner-notices/ack".to_owned(),
+            json!({"bridge": "telegram", "seq": 1}),
+        ),
+        (
+            Method::POST,
             format!("/v1/owner-notices/{id}/answers"),
             json!({"answers": [{"key": "a", "answer": "b"}]}),
         ),
@@ -626,14 +631,140 @@ async fn a_bridge_that_reconnects_replays_what_it_missed() {
         .conclude(&id)
         .await
         .unwrap();
-    // A new bridge starts with nothing; one that last saw seq 0 gets the notice.
-    let mut fresh = open_stream(&t, "").await;
-    let f = read_until(&mut fresh, |f| f.iter().any(|(_, ev, _)| ev == "hello")).await;
+    // A bridge that connects after the notice was pushed (this run) still gets it, and the hello
+    // names the newest seq.
+    let mut late = open_stream(&t, "").await;
+    let f = read_until(&mut late, |f| !notices(f).is_empty()).await;
     assert_eq!(f[0].2["latest_seq"], 1);
+    assert_eq!(notices(&f)[0]["kind"], "blocked");
+    // One that says it last saw seq 1 gets nothing, one that last saw seq 0 gets the notice.
+    let mut caught_up = open_stream(&t, "?after=1").await;
+    let f = read_until(&mut caught_up, |f| f.iter().any(|(_, ev, _)| ev == "hello")).await;
     assert_eq!(notices(&f).len(), 0);
     let mut back = open_stream(&t, "?after=0").await;
     let f = read_until(&mut back, |f| !notices(f).is_empty()).await;
     assert_eq!(notices(&f)[0]["kind"], "blocked");
+}
+
+/// Ask a stream for more for a moment, as the HTTP connection does once it has taken a frame.
+async fn poll_a_little(body: &mut Body) {
+    let _ = tokio::time::timeout(Duration::from_millis(150), async {
+        use http_body_util::BodyExt as _;
+        let _ = body.frame().await;
+    })
+    .await;
+}
+
+/// `bridge` says it handled every notice up to `seq`.
+async fn ack(t: &T, bridge: &str, seq: u64) -> StatusCode {
+    call(
+        t,
+        Method::POST,
+        "/v1/owner-notices/ack",
+        Some(json!({"bridge": bridge, "seq": seq})),
+    )
+    .await
+    .status
+}
+
+fn titles(f: &[(String, String, Value)]) -> Vec<String> {
+    notices(f)
+        .iter()
+        .map(|n| n["title"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+fn publish_run_notice(t: &T, title: &str) {
+    let mut d = crate::owner_notify::Draft::new(
+        channel_api::notice::NoticeKind::Finished,
+        channel_api::notice::NoticeSource::Run,
+        title.to_owned(),
+    );
+    d.bot_name = "Scout".into();
+    t.state
+        .owner_notify()
+        .publish(d, storage::now_ms())
+        .unwrap();
+}
+
+/// What `bridge` is sent when it connects without a cursor: everything the stream yields until
+/// it has been quiet for a moment (the bridge never acknowledges here, as if it died at once).
+async fn connect_titles(t: &T, bridge: &str) -> Vec<String> {
+    use http_body_util::BodyExt as _;
+    let mut s = open_stream(t, &format!("?bridge={bridge}")).await;
+    let mut buf = Vec::new();
+    while let Ok(Some(Ok(frame))) =
+        tokio::time::timeout(Duration::from_millis(400), s.frame()).await
+    {
+        if let Some(d) = frame.data_ref() {
+            buf.extend_from_slice(d);
+        }
+    }
+    let f = super::frames(&buf);
+    assert!(f.iter().any(|(_, ev, _)| ev == "hello"), "{f:?}");
+    titles(&f)
+}
+
+#[tokio::test]
+async fn a_notice_is_owed_until_the_bridge_acknowledges_it() {
+    let t = setup();
+    publish_run_notice(&t, "one");
+    publish_run_notice(&t, "two");
+
+    // The connection takes both frames (the buffered frames were even polled past) and then
+    // breaks before the bridge handled them: without an acknowledgement both are owed.
+    let mut telegram = open_stream(&t, "?bridge=telegram").await;
+    let f = read_until(&mut telegram, |f| notices(f).len() == 2).await;
+    assert_eq!(titles(&f), vec!["one", "two"]);
+    poll_a_little(&mut telegram).await;
+    poll_a_little(&mut telegram).await;
+    drop(telegram);
+    assert_eq!(connect_titles(&t, "telegram").await, vec!["one", "two"]);
+
+    // The bridge handled both and says so: nothing is repeated, and a notice that came while it
+    // was away is the only one sent.
+    assert_eq!(ack(&t, "telegram", 2).await, StatusCode::NO_CONTENT);
+    publish_run_notice(&t, "three");
+    assert_eq!(connect_titles(&t, "telegram").await, vec!["three"]);
+    // It dies again before it acknowledged "three": it is sent once more.
+    assert_eq!(connect_titles(&t, "telegram").await, vec!["three"]);
+
+    // A second bridge has its own cursor and acknowledged nothing yet.
+    assert_eq!(
+        connect_titles(&t, "discord").await,
+        vec!["one", "two", "three"]
+    );
+
+    // Both are up to date after acknowledging.
+    assert_eq!(ack(&t, "telegram", 3).await, StatusCode::NO_CONTENT);
+    assert_eq!(ack(&t, "discord", 3).await, StatusCode::NO_CONTENT);
+    for bridge in ["telegram", "discord"] {
+        assert!(connect_titles(&t, bridge).await.is_empty(), "{bridge}");
+    }
+}
+
+#[tokio::test]
+async fn an_acknowledgement_never_moves_a_cursor_back_or_past_the_newest_notice() {
+    let t = setup();
+    publish_run_notice(&t, "one");
+    publish_run_notice(&t, "two");
+    assert_eq!(ack(&t, "telegram", 2).await, StatusCode::NO_CONTENT);
+    // A late, lower one changes nothing.
+    assert_eq!(ack(&t, "telegram", 1).await, StatusCode::NO_CONTENT);
+    assert_eq!(connect_titles(&t, "telegram").await, Vec::<String>::new());
+    // One for a notice that does not exist must not skip the next one.
+    assert_eq!(ack(&t, "telegram", 1_000).await, StatusCode::NO_CONTENT);
+    publish_run_notice(&t, "three");
+    assert_eq!(connect_titles(&t, "telegram").await, vec!["three"]);
+    // Anything but a number is refused.
+    let r = call(
+        &t,
+        Method::POST,
+        "/v1/owner-notices/ack",
+        Some(json!({"bridge": "telegram", "seq": "last"})),
+    )
+    .await;
+    assert!(r.status.is_client_error(), "{:?}", r.status);
 }
 
 #[tokio::test]
@@ -1228,4 +1359,23 @@ async fn a_failed_standing_order_is_reported_like_any_failed_run() {
     );
     let list = wait_for_notices(&t, 1).await;
     assert_eq!(list[0]["kind"], "failed");
+}
+
+#[tokio::test]
+async fn an_ack_for_an_unknown_bridge_name_is_a_400() {
+    let t = setup();
+    publish_run_notice(&t, "one");
+    for bad in ["", "Tele gram", "../etc", "a-name-way-too-long"] {
+        assert_eq!(ack(&t, bad, 1).await, StatusCode::BAD_REQUEST, "{bad:?}");
+    }
+    assert_eq!(ack(&t, "telegram", 1).await, StatusCode::NO_CONTENT);
+    // No name at all is still the shared default.
+    let r = call(
+        &t,
+        Method::POST,
+        "/v1/owner-notices/ack",
+        Some(json!({"seq": 1})),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::NO_CONTENT);
 }

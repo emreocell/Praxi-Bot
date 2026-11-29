@@ -4373,6 +4373,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/owner-notices/ack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A bridge says it handled (showed to the owner) every notice up to `seq`: the daemon moves that
+         *     bridge's delivery cursor there, and a restart of the bridge or the daemon resumes after it. A
+         *     bridge sends it only after the notice was handled, so a notice that was not is sent again
+         *     rather than skipped. Never moves a cursor back; a `seq` beyond the newest notice is clamped.
+         */
+        post: operations["ack_notices"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/owner-notices/settings": {
         parameters: {
             query?: never;
@@ -4403,9 +4425,16 @@ export interface paths {
         };
         /**
          * The pushed notices as server-sent events (`event: notice`, one JSON `OwnerNotice` per event),
-         *     for the Telegram and Discord bridges. `after` replays the pushed notices missed since that
-         *     `seq`; without it the stream starts with what is new from now on. A `hello` event first says
-         *     the newest pushed `seq`.
+         *     for the Telegram and Discord bridges. A `hello` event first says the newest pushed `seq`.
+         * @description * With `after`, the pushed notices missed since that `seq` are replayed first.
+         *     * Without it (a bridge that just started), the notices this `bridge` has not acknowledged yet
+         *       are: the daemon remembers, per bridge and across restarts, the newest notice the bridge
+         *       acknowledged (`POST /v1/owner-notices/ack`), and a notice that is more than 12 hours old is
+         *       not replayed. A bridge that never acknowledged one gets every retained recent notice.
+         *
+         *     Writing an event to the connection does not count as delivery (it can sit in a buffer when the
+         *     connection or the bridge dies): only the acknowledgement moves the cursor. A notice that was
+         *     shown but not acknowledged is sent again, never skipped.
          */
         get: operations["stream_notices"];
         put?: never;
@@ -6484,6 +6513,18 @@ export interface components {
             scope: components["schemas"]["SkillScope"];
             /** @description Skill version string. */
             version: string;
+        };
+        /**
+         * @description Whether the loops that make the daemon act on its own (schedules, mission wake-ups, mission
+         *     drivers) are running. This is part of the unauthenticated `GET /v1/health`, so it says nothing
+         *     about the loops themselves; `GET /v1/doctor` (owner only) has the detail.
+         */
+        BackgroundHealth: {
+            /**
+             * @description `ok`, or `degraded` when a loop crashed too often and was given up on (it stays down
+             *     until the daemon restarts; the owner got a notice).
+             */
+            status: string;
         };
         /** @description `GET /v1/hosts/setup/bootstrap`: the one command to paste on a server. */
         BootstrapCommand: {
@@ -9115,6 +9156,11 @@ export interface components {
         Health: {
             /** @description HTTP API compatibility version. */
             api_version: string;
+            /**
+             * @description Whether the loops that make the daemon act on its own run. Only the overall status is
+             *     public here: which loop and how often it restarted is in the owner's doctor.
+             */
+            background?: components["schemas"]["BackgroundHealth"];
             build_id?: string | null;
             /**
              * @description `true` only when this daemon is the active leader and its automatic
@@ -11667,6 +11713,19 @@ export interface components {
             required: boolean;
             /** @description The value is a secret (goes to the secret store). */
             secret: boolean;
+        };
+        /** @description `POST /v1/owner-notices/ack` body. */
+        NoticeAckInput: {
+            /**
+             * @description Which bridge (`telegram`, `discord`): a short lowercase name, at most 16 characters.
+             *     The cursor is kept per bridge; omitted means the shared default. Another name is a 400.
+             */
+            bridge?: string | null;
+            /**
+             * Format: int64
+             * @description The bridge handled every notice up to this `seq`.
+             */
+            seq: number;
         };
         /** @description How many questions an answer took. */
         NoticeAnswersDto: {
@@ -25469,6 +25528,45 @@ export interface operations {
             };
         };
     };
+    ack_notices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NoticeAckInput"];
+            };
+        };
+        responses: {
+            /** @description The cursor is at least `seq` */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not a bridge name the daemon keeps a cursor for */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     get_notice_settings: {
         parameters: {
             query?: never;
@@ -25532,6 +25630,8 @@ export interface operations {
             query?: {
                 /** @description Replay pushed notices with a larger seq */
                 after?: number;
+                /** @description The bridge asking (telegram, discord): its own delivery cursor decides what is replayed when there is no `after` */
+                bridge?: string;
             };
             header?: never;
             path?: never;
