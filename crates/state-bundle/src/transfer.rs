@@ -22,6 +22,7 @@ pub const INCLUDED_FILES: &[&str] = &[
     "bot.db",
     "schedules.db",
     "memory.db",
+    "missions.db",
     "providers.toml",
     "composio.toml",
     "mcp.toml",
@@ -204,8 +205,10 @@ pub(crate) async fn write_files(
             continue;
         }
         let mut source = data_dir.join(&path);
-        if matches!(path.as_str(), "bot.db" | "schedules.db" | "memory.db")
-            || crate::knowledge::bot_from_path(&path).is_some()
+        if matches!(
+            path.as_str(),
+            "bot.db" | "schedules.db" | "memory.db" | "missions.db"
+        ) || crate::knowledge::bot_from_path(&path).is_some()
         {
             let snapshot = snapshots.path().join(&path);
             if let Some(parent) = snapshot.parent() {

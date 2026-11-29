@@ -5,6 +5,7 @@
 //! NDJSON event logs live in [`event_log`].  `audit_log` is append-only both in
 //! the API (no update/delete) and via schema triggers.
 
+pub mod audit_chain;
 mod bot_delete;
 mod chat_summary;
 pub mod db;

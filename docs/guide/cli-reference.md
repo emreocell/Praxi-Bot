@@ -588,6 +588,11 @@ platform installer and exits 0.
 | `--rollback` | Switch to the previously installed version |
 | `--prefix <PATH>` | Installation prefix (normally inferred from the installed executable) |
 
+Without `--version`, the newest release by version number is chosen from the release list,
+pre-releases included when the installed build is itself a pre-release (all releases so far
+are), final releases only otherwise. If no stable release exists yet, the command says so and
+points to `--version`.
+
 ## Other binaries
 
 - `bot-node`: the node-agent for controlling another machine (experimental, see

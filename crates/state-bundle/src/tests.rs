@@ -1676,6 +1676,103 @@ async fn separate_memory_database_includes_committed_wal_data() {
     );
 }
 
+fn seed_missions(dir: &Path) -> (String, String) {
+    use missions::store::{MissionStore, NewItem, NewMission};
+    let store = MissionStore::open(dir.join("missions.db")).unwrap();
+    let new = |title: &str| NewMission {
+        user_id: "00000000-0000-0000-0000-000000000001".into(),
+        bot_id: "00000000-0000-0000-0000-000000000002".into(),
+        chat_id: "00000000-0000-0000-0000-000000000003".into(),
+        title: title.into(),
+        goal_text: "Register me on the listed sites".into(),
+        target_done: None,
+        budgets: missions::Budgets::default(),
+        items: vec![NewItem {
+            key: "a.example".into(),
+            kind: "site".into(),
+            title: "Sign up".into(),
+            payload: None,
+        }],
+    };
+    let live = store.create(&new("live"), 10).unwrap();
+    // A session in flight holds the lease; the restore must release it.
+    store.begin_session(&live.id, 11).unwrap();
+    let done = store.create(&new("finished"), 12).unwrap();
+    store
+        .set_state(
+            &done.id,
+            missions::MissionState::Cancelled,
+            Some("stopped"),
+            13,
+        )
+        .unwrap();
+    (live.id, done.id)
+}
+
+#[tokio::test]
+async fn missions_database_round_trips_and_live_missions_come_back_paused() {
+    let source = tempfile::tempdir().unwrap();
+    database(source.path(), true);
+    let (live, finished) = seed_missions(source.path());
+    let bytes = bundle(source.path()).await;
+    let entries = unpack(&bytes);
+    assert!(entries.iter().any(|(path, _)| path == "missions.db"));
+    let manifest: Manifest = serde_json::from_slice(&entries.last().unwrap().1).unwrap();
+    assert!(manifest.db_schemas.unwrap().contains_key("missions.db"));
+
+    let target = tempfile::tempdir().unwrap();
+    import(
+        target.path(),
+        &MemoryStore::new(),
+        bytes.as_slice(),
+        ImportOptions::default(),
+    )
+    .await
+    .unwrap();
+    // No sidecar is left next to the restored file.
+    assert!(!target.path().join("missions.db-wal").exists());
+    let restored = missions::store::MissionStore::open(target.path().join("missions.db")).unwrap();
+    let list = restored
+        .list("00000000-0000-0000-0000-000000000001")
+        .unwrap();
+    assert_eq!(list.len(), 2);
+    let live = restored.get(&live).unwrap().unwrap();
+    assert_eq!(live.state, missions::MissionState::Paused);
+    assert_eq!(live.lease_run_id, None);
+    assert_eq!(live.goal_text, "Register me on the listed sites");
+    assert_eq!(restored.items(&live.id, None).unwrap().len(), 1);
+    // A mission that had already ended stays as it was.
+    assert_eq!(
+        restored.get(&finished).unwrap().unwrap().state,
+        missions::MissionState::Cancelled
+    );
+}
+
+#[tokio::test]
+async fn corrupt_missions_database_is_rejected_and_existing_one_kept() {
+    let source = tempfile::tempdir().unwrap();
+    database(source.path(), true);
+    seed_missions(source.path());
+    let bytes = bundle(source.path()).await;
+    let bytes = replace_payload(&bytes, "missions.db", b"not a sqlite database".to_vec());
+    let target = tempfile::tempdir().unwrap();
+    fs::write(target.path().join("missions.db"), "existing missions bytes").unwrap();
+    let error = rejected(&bytes, ImportOptions::default()).await;
+    assert!(error.to_string().contains("missions.db"), "{error}");
+    let result = import(
+        target.path(),
+        &MemoryStore::new(),
+        bytes.as_slice(),
+        ImportOptions::default(),
+    )
+    .await;
+    assert!(result.is_err(), "corrupt missions.db was committed");
+    assert_eq!(
+        fs::read_to_string(target.path().join("missions.db")).unwrap(),
+        "existing missions bytes"
+    );
+}
+
 #[cfg(windows)]
 #[test]
 fn swap_failure_restores_renamed_roots_and_secrets() {

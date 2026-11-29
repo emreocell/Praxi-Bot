@@ -45,7 +45,21 @@ kullanılır). Telegram'a giden çıktı, bilinen gizli bilgileri maskeleyen bir
 
 **7. Denetim kaydı.** Onaylar, redler ve izin değişiklikleri veritabanında yalnızca ekleme
 yapılabilen bir denetim kaydına yazılır. Bu kayıt API üzerinden düzenlenemez ya da silinemez,
-veritabanı tetikleyicileri de bunu zorunlu kılar.
+veritabanı tetikleyicileri de bunu zorunlu kılar. Bot oluşturma, düzenleme ve silme, motor
+değişiklikleri ve harcama sınırı değişiklikleri (aylık sınır ve botun kendi sınırı) de kayda girer.
+Her satır ayrıca kendi içeriğinin ve kendisinden önceki satırın özetini (hash) taşır, en yeni özet
+ise ayrıca saklanır. `GET /v1/audit/verify` (sahip anahtarıyla) zinciri baştan sona gezer ve bir
+satırın düzenlenip düzenlenmediğini, silinip silinmediğini ya da dışarıdan eklenip eklenmediğini,
+kaydın sonunun kesilip kesilmediğini ve yalnızca-ekleme tetikleyicilerinin yerinde olup olmadığını
+sade bir dille söyler. Daemon her başlangıçta tetikleyicileri yerine koyar ve bunu yapması
+gerektiyse `audit.protection_restored` satırı yazar. Zincir anahtarlı değildir: veritabanı
+dosyasına yapılan kısmi müdahaleyi ortaya çıkarır; o dosyaya yazabilen birinin tüm kaydı tutarlı
+biçimde yeniden yazmasını ortaya çıkarmaz. Zincirden önce yazılmış satırlar `legacy_entries`
+olarak sayılır; zincir onları kapsamaz.
+
+Denetim görüntüleyicisi ve dışa aktarma, kimlik bilgisi taşıyan anahtarların değerlerini
+(`api_token`, `accessToken`, `client_secret`, `Authorization` ve benzerleri) ve gizli bilgiye benzeyen
+her şeyi gizler. Sayılar asla gizlenmez; bu yüzden `prompt_tokens` gibi token sayıları okunabilir kalır.
 
 **8. Devralma ve durdurma.** Masaüstü uygulamasından bir botun masaüstü erişimini devralabilir
 ya da duraklatabilirsin. Genel kısayol (varsayılan `Ctrl+Alt+Esc`) botu durdurur. Sen

@@ -88,6 +88,7 @@
     "headings": [
       "The passphrase",
       "What is inside",
+      "Missions",
       "API keys (--include-secrets)",
       "Create",
       "Verify",
@@ -97,7 +98,7 @@
       "Older plaintext backups",
       "See also"
     ],
-    "summary": "bot backup writes your bots, chats, memory, skills, workflows, schedules and provider"
+    "summary": "bot backup writes your bots, chats, memory, missions, skills, workflows, schedules and provider"
   },
   {
     "doc": "bot-spending-limits.md",

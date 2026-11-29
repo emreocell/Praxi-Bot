@@ -119,17 +119,11 @@ mod linux {
         Ok(selected)
     }
 
-    async fn release(
-        client: &reqwest::Client,
-        base: &str,
-        version: Option<&str>,
-    ) -> Result<Release> {
-        let suffix = version
-            .map(tag)
-            .transpose()?
-            .map_or_else(|| "latest".into(), |v| format!("tags/{v}"));
+    /// One named release (`releases/tags/<tag>`), pre-releases included.
+    async fn release(client: &reqwest::Client, base: &str, version: &str) -> Result<Release> {
+        let wanted = tag(version)?;
         let response = client
-            .get(format!("{base}/releases/{suffix}"))
+            .get(format!("{base}/releases/tags/{wanted}"))
             .send()
             .await?
             .error_for_status()?;
@@ -141,12 +135,73 @@ mod linux {
         if release.draft {
             return Err("refusing a draft release".into());
         }
-        if let Some(wanted) = version
-            && tag(wanted)? != release.tag_name
-        {
+        if wanted != release.tag_name {
             return Err("release tag differs from the requested version".into());
         }
         Ok(release)
+    }
+
+    fn release_semver(tag: &str) -> Option<semver::Version> {
+        semver::Version::parse(tag.strip_prefix('v').unwrap_or(tag)).ok()
+    }
+
+    /// Whether an install follows pre-releases: one that is itself a pre-release does (every
+    /// release so far is one), a final release follows final releases only. The same default as the
+    /// managed updater's `channel` setting.
+    fn follows_prereleases(installed: &str) -> bool {
+        release_semver(installed).is_some_and(|version| !version.pre.is_empty())
+    }
+
+    /// The newest release by semantic version (pre-releases ordered correctly, so `alpha.10` is
+    /// newer than `alpha.9`), not by publication date. `usable` filters out a release without the
+    /// assets this machine needs.
+    fn newest_release(
+        releases: Vec<Release>,
+        prereleases: bool,
+        usable: impl Fn(&Release) -> bool,
+    ) -> Result<Release> {
+        let mut saw_prerelease = false;
+        let newest = releases
+            .into_iter()
+            .filter(|release| !release.draft)
+            .filter_map(|release| {
+                let version = release_semver(&release.tag_name)?;
+                (tag(&release.tag_name).is_ok_and(|t| t == release.tag_name))
+                    .then_some((version, release))
+            })
+            .filter(|(version, release)| {
+                let is_pre = !version.pre.is_empty() || release.prerelease;
+                saw_prerelease |= is_pre;
+                prereleases || !is_pre
+            })
+            .filter(|(_, release)| usable(release))
+            .max_by(|(a, _), (b, _)| a.cmp_precedence(b))
+            .map(|(_, release)| release);
+        newest.ok_or_else(|| {
+            if !prereleases && saw_prerelease {
+                "no stable release is published yet (only pre-releases); run `bot self-update --version vX` to install a pre-release"
+            } else {
+                "no installable release found for this machine"
+            }
+            .into()
+        })
+    }
+
+    /// The newest release of the install's channel. `releases/latest` is not used: GitHub leaves
+    /// pre-releases out of it and answers 404 when a repository has only pre-releases.
+    async fn latest_release(
+        client: &reqwest::Client,
+        base: &str,
+        prereleases: bool,
+        usable: impl Fn(&Release) -> bool,
+    ) -> Result<Release> {
+        let response = client
+            .get(format!("{base}/releases?per_page=30"))
+            .send()
+            .await?
+            .error_for_status()?;
+        let bytes = bounded_body(response, 4 * 1024 * 1024).await?;
+        newest_release(serde_json::from_slice(&bytes)?, prereleases, usable)
     }
 
     async fn bounded_body(mut response: reqwest::Response, max: u64) -> Result<Vec<u8>> {
@@ -731,9 +786,17 @@ mod linux {
             return Ok(());
         }
         let client = release_client()?;
-        let release = release(&client, API, args.version.as_deref()).await?;
-        let [archive, ..] = assets(&release)?;
         let installed = installed_tag(&prefix);
+        let release = if let Some(version) = args.version.as_deref() {
+            release(&client, API, version).await?
+        } else {
+            let following = installed.as_deref().unwrap_or(env!("CARGO_PKG_VERSION"));
+            latest_release(&client, API, follows_prereleases(following), |release| {
+                assets(release).is_ok()
+            })
+            .await?
+        };
+        let [archive, ..] = assets(&release)?;
         println!(
             "installed {}; available {} ({})",
             installed
@@ -1039,7 +1102,7 @@ mod linux {
         use std::io::Write;
         use wiremock::{
             Mock, MockServer, ResponseTemplate,
-            matchers::{method, path},
+            matchers::{method, path, query_param},
         };
 
         fn archive() -> Vec<u8> {
@@ -1060,6 +1123,125 @@ mod linux {
                     .unwrap();
             }
             builder.into_inner().unwrap().finish().unwrap()
+        }
+
+        fn listed(tag: &str, prerelease: bool, draft: bool) -> serde_json::Value {
+            serde_json::json!({
+                "tag_name": tag, "prerelease": prerelease, "draft": draft, "assets": []
+            })
+        }
+
+        fn release_of(tag: &str, prerelease: bool) -> Release {
+            Release {
+                tag_name: tag.into(),
+                assets: Vec::new(),
+                draft: false,
+                prerelease,
+            }
+        }
+
+        /// A repository whose releases are all pre-releases: `releases/latest` answers 404.
+        async fn prerelease_only_server(releases: serde_json::Value) -> MockServer {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/releases/latest"))
+                .respond_with(ResponseTemplate::new(404))
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path("/releases"))
+                .and(query_param("per_page", "30"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(releases))
+                .mount(&server)
+                .await;
+            server
+        }
+
+        #[tokio::test]
+        async fn check_finds_the_newest_prerelease_when_latest_answers_404() {
+            // Newest first by date, as GitHub lists them, but alpha.10 must beat alpha.9 by semver
+            // and a draft or an unrelated tag must never be picked.
+            let server = prerelease_only_server(serde_json::json!([
+                listed("v0.1.0-alpha.9", true, false),
+                listed("v0.1.0-alpha.11", true, true),
+                listed("v0.1.0-alpha.10", true, false),
+                listed("v0.1.0-alpha.2", true, false),
+                listed("nightly", true, false),
+            ]))
+            .await;
+            let client = reqwest::Client::new();
+            let found = latest_release(&client, &server.uri(), true, |_| true)
+                .await
+                .unwrap();
+            assert_eq!(found.tag_name, "v0.1.0-alpha.10");
+            // The stable channel names the way out instead of a bare 404.
+            let error = latest_release(&client, &server.uri(), false, |_| true)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("no stable release"), "{error}");
+            assert!(error.contains("--version"), "{error}");
+            let asked: Vec<_> = server
+                .received_requests()
+                .await
+                .unwrap()
+                .iter()
+                .map(|r| r.url.path().to_owned())
+                .collect();
+            assert!(asked.iter().all(|p| p == "/releases"), "{asked:?}");
+        }
+
+        #[tokio::test]
+        async fn a_server_error_is_still_an_error() {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/releases"))
+                .respond_with(ResponseTemplate::new(500))
+                .mount(&server)
+                .await;
+            let client = reqwest::Client::new();
+            assert!(
+                latest_release(&client, &server.uri(), true, |_| true)
+                    .await
+                    .is_err()
+            );
+        }
+
+        #[test]
+        fn release_choice_follows_the_channel_and_orders_by_semver() {
+            let all = || {
+                vec![
+                    release_of("v0.1.0-alpha.9", true),
+                    release_of("v0.1.0-alpha.10", true),
+                    release_of("v0.2.0-beta.1", true),
+                    release_of("v0.1.0", false),
+                ]
+            };
+            // Pre-release channel: the highest version wins, final or not.
+            assert_eq!(
+                newest_release(all(), true, |_| true).unwrap().tag_name,
+                "v0.2.0-beta.1"
+            );
+            // Stable channel: only the final release qualifies.
+            assert_eq!(
+                newest_release(all(), false, |_| true).unwrap().tag_name,
+                "v0.1.0"
+            );
+            // A release flagged pre-release is not stable whatever its tag looks like.
+            let flagged = vec![release_of("v0.3.0", true)];
+            assert!(newest_release(flagged, false, |_| true).is_err());
+            // A release without this machine's assets is skipped, not chosen.
+            let picked = newest_release(all(), true, |r| r.tag_name != "v0.2.0-beta.1").unwrap();
+            assert_eq!(picked.tag_name, "v0.1.0");
+            assert!(newest_release(Vec::new(), true, |_| true).is_err());
+        }
+
+        #[test]
+        fn the_install_decides_whether_pre_releases_are_followed() {
+            assert!(follows_prereleases("v0.1.0-alpha.10"));
+            assert!(follows_prereleases("0.1.0-rc.1"));
+            assert!(!follows_prereleases("v0.1.0"));
+            assert!(!follows_prereleases("garbage"));
         }
 
         #[tokio::test]
@@ -1085,9 +1267,7 @@ mod linux {
                 .mount(&server)
                 .await;
             let client = reqwest::Client::new();
-            let r = release(&client, &server.uri(), Some("1.2.3"))
-                .await
-                .unwrap();
+            let r = release(&client, &server.uri(), "1.2.3").await.unwrap();
             let dir = tempfile::tempdir().unwrap();
             let file = dir.path().join("archive");
             download(

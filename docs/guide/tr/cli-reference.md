@@ -576,6 +576,10 @@ Diğer işletim sistemlerinde, platformun yükleyicisini kullanmanı söyleyen b
 | `--rollback` | Daha önce kurulu olan sürüme geçer |
 | `--prefix <PATH>` | Kurulum öneki (normalde kurulu çalıştırılabilir dosyadan çıkarılır) |
 
+`--version` verilmezse sürüm listesinden sürüm numarasına göre en yeni sürüm seçilir: kurulu sürümün
+kendisi bir ön sürümse (şimdiye kadarki tüm sürümler öyle) ön sürümler de dahildir, değilse yalnızca
+kararlı sürümler. Henüz kararlı bir sürüm yoksa komut bunu söyler ve `--version` seçeneğini gösterir.
+
 ## Diğer ikili dosyalar
 
 - `bot-node`: başka bir makineyi denetlemek için düğüm ajanı (deneysel, bkz.

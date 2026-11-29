@@ -1,6 +1,6 @@
 # Encrypted backup and restore
 
-`bot backup` writes your bots, chats, memory, skills, workflows, schedules and provider
+`bot backup` writes your bots, chats, memory, missions, skills, workflows, schedules and provider
 settings into **one passphrase-encrypted file**. It is safe to keep on a cloud drive or a
 USB stick, and you can restore it on the same or another machine. Use it before every
 update and when you move to a new computer.
@@ -27,10 +27,21 @@ passphrase a backup cannot be opened.
 
 ## What is inside
 
-Bots, chats and history, memory, skills, workflows, schedules, the permission policy and
-provider/MCP settings. Always left out: the API token, the peer identity key, paired
+Bots, chats and history, memory, missions, skills, workflows, schedules, the permission policy
+and provider/MCP settings. Always left out: the API token, the peer identity key, paired
 devices, browser profiles, logs and earlier `backup-*` folders. After restoring on a new
 machine, pair devices again and use the new API token.
+
+### Missions
+
+The missions database (`missions.db`: each long-running goal with its item ledger, notes and
+timeline) is part of the backup and goes through the same encryption and integrity checks as
+the other databases. A mission that was running or waiting when you made the backup comes
+back **paused** after a restore, with a note saying so: you decide when it goes on, nothing
+starts by itself on the new machine. Finished, blocked and cancelled missions come back as
+they were. A backup made by a version before missions were included has no missions file;
+restoring it with `--replace` leaves this machine without missions (your previous ones are in
+the `backup-*` folder).
 
 ### API keys (`--include-secrets`)
 
@@ -45,6 +56,11 @@ and the command says how many were skipped.
 when complete, and is safe while the daemon runs (SQLite files are copied with the online
 backup API). A backup taken with the daemon stopped is consistent across all files. Large
 data directories are streamed; they do not have to fit in memory.
+
+The name you give only appears when the backup is complete. If you stop `create` (for example
+with Ctrl-C at the passphrase prompt) there is no half-made file under that name, so you can
+run the same command again; at most a `<name>.partial` file is left, which the next run
+overwrites.
 
 ## Verify
 

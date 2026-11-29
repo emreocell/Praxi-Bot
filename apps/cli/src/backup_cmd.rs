@@ -213,30 +213,21 @@ fn create_with_kdf(
         )
         .into());
     }
-    // Check the destination first so a taken name fails before any prompt.
-    let placeholder = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&cmd.file)
-        .map_err(|e| {
-            if e.kind() == std::io::ErrorKind::AlreadyExists {
-                format!(
-                    "backup file {} already exists; choose a new path (existing files are never overwritten)",
-                    cmd.file.display()
-                )
-            } else {
-                format!(
-                    "cannot create backup file {}: {}",
-                    cmd.file.display(),
-                    e.kind()
-                )
-            }
-        })?;
-    drop(placeholder);
+    // A taken name and an unwritable folder fail before any prompt, but the destination itself
+    // is only created when the backup is complete: a run that is interrupted at the passphrase
+    // prompt (Ctrl-C) must not leave an empty file that makes the retry fail "already exists".
+    refuse_taken(&cmd.file)?;
     let partial = partial_path(&cmd.file);
+    drop(
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&partial)
+            .map_err(|e| format!("cannot create backup file {}: {e}", cmd.file.display()))?,
+    );
     let cleanup = |e: Box<dyn std::error::Error>| {
         let _ = std::fs::remove_file(&partial);
-        let _ = std::fs::remove_file(&cmd.file);
         e
     };
     let passphrase = read_passphrase(&cmd.passphrase, true).map_err(cleanup)?;
@@ -259,7 +250,7 @@ fn create_with_kdf(
             &passphrase,
             kdf,
         ))?;
-        std::fs::rename(&partial, &cmd.file)?;
+        publish(&partial, &cmd.file)?;
         Ok(manifest)
     })();
     let manifest = result.map_err(cleanup)?;
@@ -342,6 +333,45 @@ async fn seal_export(
     let manifest = exported?;
     sealed?;
     Ok(manifest)
+}
+
+fn taken(file: &Path) -> String {
+    format!(
+        "backup file {} already exists; choose a new path (existing files are never overwritten)",
+        file.display()
+    )
+}
+
+/// Fail when something already sits at `file` (also a dangling symlink).
+fn refuse_taken(file: &Path) -> crate::Result<()> {
+    match std::fs::symlink_metadata(file) {
+        Ok(_) => Err(taken(file).into()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("cannot create backup file {}: {e}", file.display()).into()),
+    }
+}
+
+/// Move the finished backup to its name. The name is claimed with `create_new` right before the
+/// rename, so a file that appeared meanwhile is never overwritten; nothing but the complete
+/// backup ever carries the final name.
+fn publish(partial: &Path, file: &Path) -> crate::Result<()> {
+    let claim = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(file)
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                taken(file)
+            } else {
+                format!("cannot create backup file {}: {e}", file.display())
+            }
+        })?;
+    drop(claim);
+    std::fs::rename(partial, file).map_err(|e| {
+        let _ = std::fs::remove_file(file);
+        format!("cannot write backup file {}: {e}", file.display())
+    })?;
+    Ok(())
 }
 
 fn partial_path(file: &Path) -> PathBuf {
@@ -1095,6 +1125,70 @@ mod tests {
             passphrase_env: Some("PRAXI_TEST_UNSET_PASSPHRASE_VAR".into()),
         };
         assert!(read_passphrase(&missing, false).is_err());
+    }
+
+    #[test]
+    fn an_interrupted_passphrase_prompt_leaves_nothing_that_blocks_a_retry() {
+        let src = tempfile::tempdir().unwrap();
+        data_with_bot(src.path());
+        let work = tempfile::tempdir().unwrap();
+        let file = work.path().join("praxi.bak");
+        // No passphrase source and no terminal: the prompt cannot be answered, which
+        // ends the run the way Ctrl-C at the prompt does.
+        let err = create_with_kdf(
+            src.path(),
+            &MemoryStore::new(),
+            &CreateCmd {
+                file: file.clone(),
+                passphrase: PassphraseArgs::default(),
+                include_secrets: false,
+            },
+            FAST,
+            false,
+            &mut Vec::new(),
+        );
+        assert!(err.is_err());
+        assert!(!file.exists(), "no empty destination file");
+        assert!(!partial_path(&file).exists(), "no temporary file either");
+        // The retry works under the same name.
+        let pass = pass_file(work.path(), &format!("{PASS}\n"));
+        make_backup(src.path(), &file, &pass, false);
+        assert!(file.metadata().unwrap().len() > 0);
+        assert!(!partial_path(&file).exists());
+    }
+
+    #[test]
+    fn a_taken_name_and_a_missing_folder_fail_before_the_prompt_and_touch_nothing() {
+        let src = tempfile::tempdir().unwrap();
+        data_with_bot(src.path());
+        let work = tempfile::tempdir().unwrap();
+        let existing = work.path().join("mine.bak");
+        std::fs::write(&existing, b"someone else's file").unwrap();
+        let try_create = |file: &Path| {
+            create_with_kdf(
+                src.path(),
+                &MemoryStore::new(),
+                &CreateCmd {
+                    file: file.to_owned(),
+                    passphrase: PassphraseArgs::default(),
+                    include_secrets: false,
+                },
+                FAST,
+                false,
+                &mut Vec::new(),
+            )
+            .unwrap_err()
+            .to_string()
+        };
+        // Reaching the prompt would say "terminal"/"passphrase"; these stop earlier.
+        let err = try_create(&existing);
+        assert!(err.contains("already exists"), "{err}");
+        assert_eq!(std::fs::read(&existing).unwrap(), b"someone else's file");
+        assert!(!partial_path(&existing).exists());
+        let missing = work.path().join("no-such-folder").join("x.bak");
+        let err = try_create(&missing);
+        assert!(err.contains("cannot create backup file"), "{err}");
+        assert!(!err.contains("passphrase"), "{err}");
     }
 
     #[test]

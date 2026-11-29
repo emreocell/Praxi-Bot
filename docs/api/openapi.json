@@ -1664,7 +1664,7 @@
         "tags": [
           "audit"
         ],
-        "summary": "Check the log's append-only protection and look for removed rows (owner-only).",
+        "summary": "Check the log's append-only protection, its hash chain and its tail (owner-only).",
         "operationId": "audit_verify",
         "responses": {
           "200": {
@@ -23569,12 +23569,43 @@
           "entries",
           "missing",
           "append_only_rules",
+          "chained_entries",
+          "legacy_entries",
+          "edited_entries",
+          "edited_ids",
+          "broken_links",
+          "unchained_entries",
+          "tail_intact",
+          "problems",
           "status"
         ],
         "properties": {
           "append_only_rules": {
             "type": "boolean",
-            "description": "Whether both append-only rules are in place."
+            "description": "Whether both append-only rules are in place with their original body.\nThe daemon puts them back on every start."
+          },
+          "broken_links": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Places where a row does not follow the hash of the row before it."
+          },
+          "chained_entries": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Rows that carry a hash."
+          },
+          "edited_entries": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Rows whose content no longer matches their hash."
+          },
+          "edited_ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "Ids of the first of those rows (at most 20)."
           },
           "entries": {
             "type": "integer",
@@ -23591,7 +23622,7 @@
           },
           "hash_chain": {
             "type": "boolean",
-            "description": "Whether the log is hash-chained. It is not: protection is the\ndatabase's own append-only rules plus the gap check below."
+            "description": "Whether the hash chain is whole: no row was edited, unlinked or added\nwithout a hash, and the stored head is the newest row. Rows written before\nthe chain existed (`legacy_entries`) are not covered by it. The chain\nis not keyed, so it exposes partial tampering, not a consistent rewrite of\nthe whole log by someone who can write the database file."
           },
           "last_id": {
             "type": [
@@ -23601,14 +23632,35 @@
             "format": "int64",
             "description": "Last event id."
           },
+          "legacy_entries": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Rows written before the hash chain existed."
+          },
           "missing": {
             "type": "integer",
             "format": "int64",
-            "description": "Ids missing between first and last (rows removed behind the rules)."
+            "description": "Ids that were issued but are gone (removed behind the rules), including\nrows removed from the end of the log."
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What is wrong, in plain words. Empty when `status` is `ok`."
           },
           "status": {
             "type": "string",
             "description": "`ok` or `problem`."
+          },
+          "tail_intact": {
+            "type": "boolean",
+            "description": "The stored head matches the newest row and no id was issued after it."
+          },
+          "unchained_entries": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Rows without a hash inside the part of the log the chain covers."
           }
         }
       },
