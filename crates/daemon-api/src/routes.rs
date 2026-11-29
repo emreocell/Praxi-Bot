@@ -461,15 +461,6 @@ pub(crate) async fn create_bot(
     ApiJson(input): ApiJson<BotInput>,
 ) -> Result<(StatusCode, Json<BotDto>), ApiError> {
     let (name, mut config) = resolve_bot(input)?;
-    if let Some((provider, model)) = config["models"]["executor"]
-        .as_str()
-        .and_then(|s| s.split_once('/'))
-        && (model.is_empty() || !s.agent().providers().ids().iter().any(|id| id == provider))
-    {
-        return Err(ApiError::bad_request(
-            "models.executor names an unknown or unavailable provider",
-        ));
-    }
     if config.get("engine").is_some() {
         return Err(engine_in_profile());
     }
@@ -512,16 +503,6 @@ pub(crate) async fn create_bot(
     // with owner deletion's in-use check, just like explicit assignment PUT.
     let dto = tokio::task::spawn_blocking(move || {
         let _skill_guard = s.0.skill_mutations.lock();
-        let slug = bot.config["bot"]["id"].as_str().unwrap_or_default();
-        if s.storage()
-            .list_bots_versioned(s.user_id())?
-            .iter()
-            .any(|(existing, _)| existing.config["bot"]["id"].as_str() == Some(slug))
-        {
-            return Err(ApiError::conflict(
-                "a bot with this profile id already exists",
-            ));
-        }
         s.storage().insert_bot(&bot)?;
         s.refresh_profile(&bot);
         Ok::<_, ApiError>(bot_dto(bot, 1))

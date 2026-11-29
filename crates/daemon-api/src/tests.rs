@@ -551,34 +551,6 @@ fn rejects_invalid_bot_identity_and_oversized_persona() {
 }
 
 #[tokio::test]
-async fn creating_bot_with_unknown_executor_provider_is_rejected() {
-    let t = setup();
-    let profile = PROFILE.replace("fake/echo", "nonexistent/model");
-    let response = call(
-        &t,
-        Method::POST,
-        "/v1/bots",
-        Some(json!({"profile_toml": profile})),
-    )
-    .await;
-    assert_eq!(response.status, StatusCode::BAD_REQUEST);
-}
-
-#[tokio::test]
-async fn creating_duplicate_profile_id_is_rejected() {
-    let t = setup();
-    let body = || Some(json!({"profile_toml": PROFILE}));
-    assert_eq!(
-        call(&t, Method::POST, "/v1/bots", body()).await.status,
-        StatusCode::CREATED
-    );
-    assert_eq!(
-        call(&t, Method::POST, "/v1/bots", body()).await.status,
-        StatusCode::CONFLICT
-    );
-}
-
-#[tokio::test]
 async fn bots_crud() {
     let t = setup();
     let r = call(&t, Method::POST, "/v1/bots", Some(json!({}))).await;
