@@ -618,6 +618,32 @@ pub fn is_owner_route(method: &str, path: &str) -> bool {
     in_table(OWNER_ROUTES, method, path) || in_table(OWNER_ROUTES, method, &collapsed)
 }
 
+/// Token routes whose HANDLER asks for the owner key only when the request changes authority
+/// (a permission preset, tool lists, file access, a computer or a CLI engine in a bot profile,
+/// see [`execution_changed`]). They are not in [`OWNER_ROUTES`], so the gate lets a token-only
+/// call through, but an owner's client must present the key on them or it cannot create or edit
+/// such a bot.
+pub const OWNER_WHEN_NEEDED_ROUTES: &[(&str, &str)] = &[
+    ("POST", "/v1/bots"),
+    ("PUT", "/v1/bots/{}"),
+    ("PATCH", "/v1/bots/{}"),
+];
+
+/// Whether an owner's client should attach its owner key to `method path`: an owner-only
+/// route, or a route that is owner-only for some bodies. The key goes to nothing else.
+#[must_use]
+pub fn wants_owner_key(method: &str, path: &str) -> bool {
+    if is_owner_route(method, path) {
+        return true;
+    }
+    let path = path.split_once('?').map_or(path, |(p, _)| p);
+    let path = path
+        .strip_suffix('/')
+        .filter(|p| !p.is_empty())
+        .unwrap_or(path);
+    in_table(OWNER_WHEN_NEEDED_ROUTES, method, path)
+}
+
 /// Whether the table lists `method path` as an ordinary token route.
 #[must_use]
 pub fn is_token_ok_route(method: &str, path: &str) -> bool {
@@ -682,5 +708,37 @@ impl AppState {
     /// edits that are only sometimes owner-only).
     pub(crate) fn has_owner(&self, headers: &HeaderMap) -> bool {
         self.owner_ok(headers)
+    }
+}
+
+#[cfg(test)]
+mod owner_key_routes_tests {
+    use super::*;
+
+    #[test]
+    fn the_client_attaches_the_key_to_owner_routes_and_to_bot_create_and_edit_only() {
+        // owner-only routes
+        assert!(wants_owner_key("PUT", "/v1/bots/abc/engine"));
+        assert!(wants_owner_key("DELETE", "/v1/bots/abc"));
+        // owner-only for some bodies: the handler asks for the key when a profile widens authority
+        assert!(wants_owner_key("POST", "/v1/bots"));
+        assert!(wants_owner_key("PUT", "/v1/bots/abc"));
+        assert!(wants_owner_key("PATCH", "/v1/bots/abc?x=1"));
+        assert!(wants_owner_key("POST", "/v1/bots/"));
+        // everything else stays token-only: the key is not spread over the API
+        assert!(!wants_owner_key("GET", "/v1/bots"));
+        assert!(!wants_owner_key("GET", "/v1/bots/abc"));
+        assert!(!wants_owner_key("POST", "/v1/chats"));
+        assert!(!wants_owner_key("POST", "/v1/chats/abc/messages"));
+        assert!(!wants_owner_key("POST", "/v1/bots/abc/unknown"));
+    }
+
+    #[test]
+    fn the_conditional_routes_are_token_routes_not_owner_routes() {
+        for (method, pattern) in OWNER_WHEN_NEEDED_ROUTES {
+            let path = pattern.replace("{}", "abc");
+            assert!(!is_owner_route(method, &path), "{method} {path}");
+            assert!(is_token_ok_route(method, &path), "{method} {path}");
+        }
     }
 }

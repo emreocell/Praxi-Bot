@@ -561,18 +561,18 @@ impl TurnExecutor {
                 ),
             )
             .await;
-            result
-                .unwrap_or(Err(CliError::Timeout))
-                .map_err(|e| cli_provider_error(driver.display_name(), driver.id(), &e))?
+            result.unwrap_or(Err(CliError::Timeout)).map_err(|e| {
+                cli_provider_error(driver.display_name(), driver.id(), &e, Some(ctx.bot_id))
+            })?
         } else {
             let engine = match cfg_engine {
                 ConfigEngine::Claude => Engine::Claude,
                 ConfigEngine::Codex => Engine::Codex,
                 other => {
-                    return Err(cli_invalid(format!(
-                        "{name} cannot run in governed mode. Open this bot's engine settings and select native tools, or switch to a supported engine. (engine_needs_native)",
-                        name = cli_provider::Driver::from_id(other.as_str())
-                            .map_or(other.as_str(), cli_provider::Driver::display_name)
+                    return Err(cli_invalid(engine_needs_native_message(
+                        cli_provider::Driver::from_id(other.as_str())
+                            .map_or(other.as_str(), cli_provider::Driver::display_name),
+                        Some(ctx.bot_id),
                     )));
                 }
             };
@@ -598,7 +598,7 @@ impl TurnExecutor {
             .unwrap_or(Err(CliError::Timeout))
             .map_err(|e| {
                 let (name, command) = cli_engine_name(engine);
-                cli_provider_error(name, command, &e)
+                cli_provider_error(name, command, &e, Some(ctx.bot_id))
             })?
         };
         let executed = std::mem::take(&mut *host.inner.executed.lock());
@@ -650,10 +650,25 @@ const fn cli_engine_name(engine: Engine) -> (&'static str, &'static str) {
 #[cfg(test)]
 fn cli_exec_error(engine: Engine, err: &CliError) -> ExecError {
     let (name, cmd) = cli_engine_name(engine);
-    cli_exec_error_for(name, cmd, err)
+    cli_exec_error_for(name, cmd, err, None)
 }
 
-fn cli_provider_error(name: &str, command: &str, error: &CliError) -> ProviderError {
+/// What a bot whose CLI cannot run governed tells its owner: the stable `engine_needs_native`
+/// code (the desktop turns it into its own consent step) and the command that does the same
+/// in a terminal. Without the bot id the command names the bot by a placeholder.
+fn engine_needs_native_message(name: &str, bot: Option<protocol::BotId>) -> String {
+    let bot = bot.map_or_else(|| "<bot>".to_owned(), |b| b.to_string());
+    format!(
+        "{name} cannot run in governed mode. Let it use its own tools for this bot: in the desktop app open the bot's engine settings and select native tools, or run `bot bots engine {bot} --mode native --yes` in a terminal (it explains the risk first); or switch to a supported engine. (engine_needs_native)"
+    )
+}
+
+fn cli_provider_error(
+    name: &str,
+    command: &str,
+    error: &CliError,
+    bot: Option<protocol::BotId>,
+) -> ProviderError {
     let class = match error {
         CliError::SignedOut => FailureClass::Auth,
         CliError::Quota => FailureClass::Quota,
@@ -674,11 +689,16 @@ fn cli_provider_error(name: &str, command: &str, error: &CliError) -> ProviderEr
     };
     ProviderError::CliTurn {
         class,
-        message: cli_exec_error_for(name, command, error).0,
+        message: cli_exec_error_for(name, command, error, bot).0,
     }
 }
 
-fn cli_exec_error_for(name: &str, cmd: &str, err: &CliError) -> ExecError {
+fn cli_exec_error_for(
+    name: &str,
+    cmd: &str,
+    err: &CliError,
+    bot: Option<protocol::BotId>,
+) -> ExecError {
     let code = err.code();
     let msg = match err {
         CliError::Cancelled => return ExecError(code.to_owned()),
@@ -714,9 +734,7 @@ fn cli_exec_error_for(name: &str, cmd: &str, err: &CliError) -> ExecError {
         CliError::BinaryChanged => format!(
             "The {name} binary changed while starting the turn. Try sending your message again. ({code})"
         ),
-        CliError::CodexUnconfinable => format!(
-            "{name} cannot run in governed mode. Open this bot's engine settings and select native tools, or switch to a supported engine. (engine_needs_native)"
-        ),
+        CliError::CodexUnconfinable => engine_needs_native_message(name, bot),
         CliError::WorkspaceUnavailable => format!(
             "The workspace folder chosen for this bot is missing. Choose it again in the bot's engine settings. ({code})"
         ),

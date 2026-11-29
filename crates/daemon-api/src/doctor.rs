@@ -827,6 +827,14 @@ fn cli_state(provider_id: &str, detected: Option<&[cli_provider::DetectedCli]>) 
                 d.detail.as_deref().unwrap_or("not runnable")
             ))
         }
+        Some(d)
+            if d.auth == AuthState::SignedIn
+                && d.detail.as_deref() == Some(cli_provider::detect::CODEX_UNCONFINABLE_DETAIL) =>
+        {
+            CliState::Ready(format!(
+                "{provider_id}: CLI ready, runs with its own tools only (set a bot's engine with `bot bots engine <bot> --mode native --yes`)"
+            ))
+        }
         Some(d) if d.auth == AuthState::SignedIn => {
             CliState::Ready(format!("{provider_id}: CLI ready"))
         }
@@ -863,9 +871,14 @@ fn cli_login_phrase() -> String {
 /// A native-tools engine is not `runnable` by design (only the confined engine is), so that alone
 /// is no fault. A probe that failed (`shim_refused`, `timeout`, `output_too_large`, ...) is one:
 /// only a probe without a detail leaves such an engine unflagged.
+///
+/// Codex is the same: it cannot be confined, so detection marks it
+/// `codex_unconfinable` (Praxi does not run it governed), yet it runs fine with its own tools.
 fn runs_with_its_own_driver(engine: &str, d: &cli_provider::DetectedCli) -> bool {
-    d.detail.is_none()
-        && cli_provider::engine_spec(engine).is_some_and(|spec| spec.driver().is_some())
+    matches!(
+        d.detail.as_deref(),
+        None | Some(cli_provider::detect::CODEX_UNCONFINABLE_DETAIL)
+    ) && cli_provider::engine_spec(engine).is_some_and(|spec| spec.driver().is_some())
 }
 
 /// Terminal command that signs in to a coding CLI (`bot cli login` / `sudo praxi cli login`).

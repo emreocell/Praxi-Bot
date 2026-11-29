@@ -41,6 +41,23 @@ fn native_only_clis_with_a_sign_in_note_are_unverified_not_failed() {
 }
 
 #[test]
+fn a_signed_in_codex_that_only_runs_natively_is_ready_not_a_failure() {
+    let mut row = cli("codex", true, cli_provider::AuthState::SignedIn, false);
+    row.detail = Some(cli_provider::detect::CODEX_UNCONFINABLE_DETAIL.to_owned());
+    let CliState::Ready(text) = cli_state("cli:codex", Some(&[row])) else {
+        panic!("Codex signed in with ChatGPT chats fine with its own tools");
+    };
+    assert!(text.contains("bot bots engine"), "{text}");
+    // Signed out stays a problem, and so does an engine with no native driver.
+    let mut out = cli("codex", true, cli_provider::AuthState::SignedOut, false);
+    out.detail = Some(cli_provider::detect::CODEX_UNCONFINABLE_DETAIL.to_owned());
+    assert!(matches!(
+        cli_state("cli:codex", Some(&[out])),
+        CliState::Problem(_)
+    ));
+}
+
+#[test]
 fn a_native_only_cli_whose_probe_failed_is_a_problem_not_unverified() {
     for auth in [
         cli_provider::AuthState::Unknown,
