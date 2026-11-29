@@ -94,7 +94,7 @@ fn owner_required_message(access: &OwnerAccess) -> String {
         OwnerAccess::Held => "owner authorization required: the daemon did not accept the key in this data directory's `owner-key` file. A daemon started by the desktop app keeps its own owner key in memory only, so that file is not its key: run this action in the desktop app, or stop the app and start `bot serve` in a terminal (it then uses the `owner-key` file)".to_owned(),
         OwnerAccess::NoKeyFile => "owner authorization required, and this data directory has no `owner-key` file. A daemon started with `bot serve` creates it; a daemon started by the desktop app keeps its owner key in memory only, so run this action in the desktop app (or stop the app and start `bot serve` in a terminal)".to_owned(),
         OwnerAccess::Unreadable(why) => format!(
-            "owner authorization required, but this data directory's `owner-key` file cannot be used ({why}); it must be a regular file owned by you that only you can read. Restart `bot serve` to repair it"
+            "owner authorization required, but this data directory's `owner-key` file cannot be used ({why}); it must be a regular file owned by you that only you can read, in a data directory that only you can write. Nothing repairs this automatically: `bot serve` re-restricts the file's own permissions when it starts, but never the directory, the file's owner or its links. Fix those yourself, or delete the `owner-key` file and start `bot serve` to create a new key"
         ),
         OwnerAccess::NotLocal => "owner authorization required: this connection is not to the verified daemon of a local data directory, so the CLI sends no owner key to it. Run the command on the machine that hosts the daemon, as the account that runs it (`bot serve` or the Praxi service), or use the desktop app".to_owned(),
     }
@@ -879,6 +879,10 @@ mod tests {
                 OwnerAccess::Unreadable("owner-key is readable by other users".into()),
                 "cannot be used (owner-key is readable by other users)",
             ),
+            (
+                OwnerAccess::Unreadable("data directory is writable by its group".into()),
+                "Nothing repairs this automatically",
+            ),
             (OwnerAccess::Held, "did not accept the key"),
         ];
         for (access, expect) in cases {
@@ -955,6 +959,11 @@ mod tests {
         };
         assert!(!why.contains(&key), "{why}");
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
-        assert_eq!(load_owner_key(data), (Some(key), OwnerAccess::Held));
+        assert_eq!(load_owner_key(data), (Some(key.clone()), OwnerAccess::Held));
+        // a data directory its group can write is refused even with a private file
+        std::fs::set_permissions(data, std::fs::Permissions::from_mode(0o770)).unwrap();
+        let (none, access) = load_owner_key(data);
+        assert!(none.is_none());
+        assert!(matches!(access, OwnerAccess::Unreadable(_)), "{access:?}");
     }
 }
