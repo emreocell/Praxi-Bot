@@ -45,6 +45,7 @@ impl Tool for InnerAsk {
             input: json!({}),
             content: ContentClass::none(),
             control: None,
+            report: false,
         };
         let asked = self.gate.authorize(&req);
         let answer = match self.give_up_after {

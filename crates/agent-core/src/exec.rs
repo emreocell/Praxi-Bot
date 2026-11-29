@@ -1899,6 +1899,14 @@ impl TurnExecutor {
                     grant: None,
                 },
             };
+            // The report wrapper only prepares data; its concrete fs_write call is
+            // authorized separately, using the writer's policy, grants and visibility.
+            let (decision, auto_reason, auto_grant) =
+                if resolved.name == builtin_tools::WEB_RESEARCH_REPORT {
+                    (Decision::Allow, None, None)
+                } else {
+                    (decision, auto_reason, auto_grant)
+                };
             // Recheck immediately before the approval branch too: policy can
             // change after preflight. No prepared slot has executed yet.
             if light {

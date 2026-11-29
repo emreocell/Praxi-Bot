@@ -264,6 +264,7 @@ pub async fn run(
                     input: input.clone(),
                     content: spec.content,
                     control: None,
+                    report: false,
                 };
                 if gate.authorize_unattended(&req).await.is_err() {
                     Verdict::Skipped(

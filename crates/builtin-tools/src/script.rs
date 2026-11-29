@@ -44,6 +44,8 @@ pub struct GateRequest {
     /// Classification of the tool being called. The loop records taint from
     /// this after a successful authorization.
     pub content: ContentClass,
+    /// Whether this write saves a research report (presentation only).
+    pub report: bool,
     /// The program a desktop input call would reach, resolved by the caller
     /// (workflow replay). `None` for script calls: a script never gets a
     /// run-scoped control grant.
@@ -344,6 +346,7 @@ impl ScriptHost for GateHost {
             input: input.clone(),
             content: spec.content,
             control: None,
+            report: false,
         };
         let authorization = self.gate.authorize_tool(&req).await?;
         let ctx = ToolContext {
@@ -817,6 +820,7 @@ mod tests {
             input: Value::Null,
             content: ContentClass::none(),
             control: None,
+            report: false,
         };
         assert!(
             gate.authorize(&req("fs_write", PermissionCategory::Fs, ""))

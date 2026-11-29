@@ -471,6 +471,7 @@ async fn poll_trigger_with_rule(
                     content: builtin_tools::classify("fs_list")
                         .unwrap_or_else(tool_registry::ContentClass::unspecified),
                     control: None,
+                    report: false,
                 })
                 .await
                 .map_err(exec_err)?;
