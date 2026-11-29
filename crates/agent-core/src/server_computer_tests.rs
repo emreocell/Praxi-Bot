@@ -68,6 +68,9 @@ struct LocalBrowser {
 
 #[async_trait]
 impl BrowserDriver for LocalBrowser {
+    async fn has_payment_form(&self) -> bool {
+        false // This fake has no payment controls.
+    }
     async fn open(&self, _: &str, _: Option<&str>) -> Result<String, String> {
         self.used.fetch_add(1, Ordering::SeqCst);
         Ok("opened HERE".into())
@@ -263,7 +266,15 @@ async fn page_scripts_are_not_served_on_the_server() {
         Links(vec![(MACHINE_B, Arc::clone(&server))]),
         Policy::full(),
     );
+    // The remote driver cannot inspect payment forms, so Full asks rather than guessing.
+    let mut rx = lp.subscribe();
     let run = lp.run_turn(env.chat, "read cookies").unwrap();
+    let Event::ApprovalNeeded(a) = until(&mut rx, |e| matches!(e, Event::ApprovalNeeded(_))).await
+    else {
+        unreachable!()
+    };
+    lp.approve(a.call_id, ApprovalScope::Once, env.user)
+        .unwrap();
     lp.wait(run).await.unwrap();
     assert_eq!(local.used.load(Ordering::SeqCst), 0);
     assert!(

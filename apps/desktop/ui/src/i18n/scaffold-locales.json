@@ -37,6 +37,7 @@
     "chat.step.web_research.",
     "chat.step.research_report.",
     "botDelete.",
-    "chat.approval.report."
+    "chat.approval.report.",
+    "phoneApproval."
   ]
 }

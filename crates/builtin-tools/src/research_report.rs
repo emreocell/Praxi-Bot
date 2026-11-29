@@ -26,8 +26,8 @@ use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tool_registry::{
-    Effect, OutputExposure, PermissionCategory, StandingGrant, Tool, ToolContext, ToolError,
-    ToolOutput, ToolRegistry, ToolSpec, ToolWrapper,
+    CheckoutFacts, Effect, OutputExposure, PermissionCategory, StandingGrant, Tool, ToolContext,
+    ToolError, ToolOutput, ToolRegistry, ToolSpec, ToolWrapper,
 };
 use web_tools::research::{self, ReportError};
 
@@ -287,6 +287,9 @@ impl ToolWrapper for ReportTool {
         None
     }
     async fn payment_page(&self, _ctx: &ToolContext, _input: &Value) -> Option<u64> {
+        None
+    }
+    async fn checkout_facts(&self, _ctx: &ToolContext, _input: &Value) -> Option<CheckoutFacts> {
         None
     }
     async fn approval_details(

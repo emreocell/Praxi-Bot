@@ -129,6 +129,30 @@ short or purely numeric password (`password: 12345678`), a password with no labe
 passphrase, a value on the line after its label, and labels in languages other than English and
 Turkish. A detector that guesses gets ignored or turned off.
 
+### 4. Invisible and compatibility characters never hide a credential
+
+A text is read twice: as given, and *folded* (`crates/secret-store/src/fold.rs`, ported to
+`apps/desktop/ui/src/lib/secretFold.ts`). Folding
+
+* drops invisible and format characters: the Unicode `Cf` class (zero-width space, joiners and
+  direction marks U+200B-U+200F, bidi embeddings, overrides and isolates, word joiner and invisible
+  operators U+2060-U+206F, byte order mark U+FEFF, tag characters, ...) and the characters that draw
+  nothing besides (soft hyphen, combining grapheme joiner, variation selectors, Hangul fillers), and
+* applies NFKC, so full-width letters and digits, mathematical alphabets, ligatures and the Unicode
+  spaces become their plain forms.
+
+Labels are matched case-insensitively (they already were); a key body such as `AKIA...` keeps its
+alphabet. When the text holds an invisible character it is also read with each one turned into a
+space, so `password<ZWSP>is x` reads as the words it was meant to be. A candidate found in a folded
+copy is mapped back onto the original, so `slice`, `redact_candidates` and the composer's "store it"
+plan cut the original text (an invisible character right before a secret stays out of its span).
+Folding only decides: a text that passes is stored, shown and sent exactly as written. Pure ASCII
+text is never copied. Plain Turkish, CJK, emoji (including ZWJ sequences) and other scripts are not
+reported: folding only turns an obfuscated spelling into the plain one, and a plain one is judged by
+the rules above. Every entry point that screens text for secrets (the redactor and `scan_text`, the
+memory store, knowledge sources, notes, the clipboard guard, file-upload guard and the log and report
+scrubbers) goes through the same folding.
+
 ## Output and the placeholder
 
 The detector returns candidates sorted by position, without overlaps. A known shape wins over a

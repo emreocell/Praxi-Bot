@@ -169,6 +169,11 @@ Each bot has an engine mode, set by the local owner only (bot settings, "Engine"
 The default level is **Ask**. **Full access** needs its own consent per bot. Switching
 a bot to native tools needs a consent too; both are recorded in the audit log.
 
+From a terminal on the machine that runs the daemon, `bot bots engine <bot> --mode native --yes`
+does the same as the app (see [CLI reference](cli-reference.md#bot-bots)); without `--yes` it only
+prints the risk. Codex runs only this way, so a Codex bot that is still governed fails its first
+turn with `engine_needs_native`, and that message names the command.
+
 Praxi makes the work folder for the bot, so picking a model never asks for one:
 `<Documents>/Praxi/<bot>` on a desktop and `/var/lib/praxi-work/<bot>` on an always-on
 host (outside Praxi's data folder, where the folder rule below accepts it). Choose a

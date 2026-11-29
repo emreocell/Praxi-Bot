@@ -236,6 +236,25 @@ with exit code 6.
 | --- | --- |
 | `bot bots list` | List bots |
 | `bot bots add <FILE>` | Create a bot from a profile TOML file |
+| `bot bots engine <BOT> --mode native\|governed [--level LEVEL] [--workspace DIR] [--yes]` | Choose who runs the bot's file and shell actions (owner only) |
+
+`bot bots engine` is the terminal version of the desktop's engine settings. `--mode governed`
+(the default for every bot) lets Praxi run files and shell with its own tools and ask per
+action. `--mode native` hands them to the bot's coding CLI (a `cli:<engine>` model): the CLI
+changes files and runs commands itself in the workspace folder (`--workspace`, otherwise a
+folder Praxi makes for the bot), at the approval level you pick with `--level` (`ask`,
+`accept_edits`, `auto` or `full`), and Praxi does not see or control those actions. The command
+prints that risk first and needs `--yes` before it changes anything. Codex always needs native
+mode: a turn on a Codex bot that is still governed fails with `engine_needs_native`, whose message
+names this command.
+
+The owner-only actions (this one, creating a bot with a permission preset, tool list or CLI
+model, deleting a bot, approvals) need this data directory's owner key. `bot` sends it for you
+when it may read it: the daemon is the verified `bot serve` (or service) of this data directory,
+run by your account, and the `owner-key` file is a regular file of yours that nobody else can
+read. A daemon started by the desktop app keeps its owner key in memory only, so use the app for
+those actions; against a daemon on another machine, run the command there. The key is never
+printed or logged.
 
 ### `bot profile`
 

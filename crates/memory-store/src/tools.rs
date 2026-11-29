@@ -1248,6 +1248,24 @@ mod tests {
             .await
             .unwrap_err();
         assert!(secret_err.to_string().contains("secret"));
+
+        // 4. The same, with the credential hidden behind invisible or full-width characters.
+        for hidden in [
+            "my pass\u{200B}word is hunter2",
+            "pass\u{00AD}word: hunter2",
+            "\u{202E}password\u{202C}: hunter2",
+            "ｐａｓｓｗｏｒｄ: hunter2",
+        ] {
+            let ctx = start_turn(&env, env.bot_a, env.chat_a, &format!("Remember: {hidden}"));
+            let err = save
+                .call(
+                    &ctx,
+                    json!({"content": hidden, "kind": "profile", "quote": hidden}),
+                )
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("secret"), "{hidden:?}: {err}");
+        }
     }
 
     /// A run of `kind` (an unattended one has no owner message unless `owner_says` is set).

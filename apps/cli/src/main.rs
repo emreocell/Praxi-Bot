@@ -23,6 +23,7 @@ mod doctor;
 mod email_channel_host;
 mod email_cmd;
 mod email_host;
+mod engine_cmd;
 mod ha_cmd;
 mod homeassistant_host;
 mod host;
@@ -575,6 +576,28 @@ enum BotsCmd {
     Add {
         /// Path to the bot profile TOML file.
         file: PathBuf,
+    },
+    /// Choose who runs a bot's file and shell actions: Praxi (governed) or its coding CLI (native).
+    ///
+    /// Owner only: it needs this data directory's owner key, so run it on the machine
+    /// that hosts the daemon, as the account that runs `bot serve`. Native mode lets the CLI
+    /// change files and run commands itself, outside Praxi's per-action control; the command
+    /// shows the risk and needs `--yes`.
+    Engine {
+        /// Bot name or id (see `bot bots list`).
+        bot: String,
+        /// `native`: the coding CLI uses its own tools. `governed`: Praxi's tools, asked per action.
+        #[arg(long, value_enum)]
+        mode: engine_cmd::Mode,
+        /// How much the CLI may do without asking (native mode).
+        #[arg(long, value_parser = engine_cmd::LEVELS, default_value = "ask")]
+        level: String,
+        /// Folder the CLI works in (native mode); by default Praxi makes one for the bot.
+        #[arg(long)]
+        workspace: Option<String>,
+        /// Confirm that the CLI runs this bot's file and shell actions itself (native mode).
+        #[arg(long, short = 'y')]
+        yes: bool,
     },
 }
 
@@ -1473,12 +1496,16 @@ fn make_client(cli: &Cli, data_dir: &std::path::Path) -> Result<Client> {
     };
     // The owner key of this data dir: present when the daemon is a terminal
     // `bot serve` or a host, absent for a daemon the app started (memory only).
-    let owner_key = if is_verified {
-        daemon_api::read_owner_key(data_dir).ok()
+    // Only a file this user alone can read counts; why it is missing is kept for the
+    // message shown when the daemon asks for the owner key anyway.
+    let (owner_key, owner_access) = if is_verified {
+        client::load_owner_key(data_dir)
     } else {
-        None
+        (None, client::OwnerAccess::NotLocal)
     };
-    let mut client = Client::new(&base, token).with_owner_key(owner_key);
+    let mut client = Client::new(&base, token)
+        .with_owner_key(owner_key)
+        .with_owner_access(owner_access);
     if is_verified {
         // The proof above can go stale (the daemon may die and its port be rebound):
         // repeat it right before every request that carries the token or owner key.
@@ -1683,6 +1710,25 @@ fn run_client(cli: &Cli, command: &Command, data_dir: &std::path::Path) -> Resul
             Command::Bots {
                 action: BotsCmd::Add { file },
             } => remote::bots_add(&c, file, json, &mut out).await,
+            Command::Bots {
+                action:
+                    BotsCmd::Engine {
+                        bot,
+                        mode,
+                        level,
+                        workspace,
+                        yes,
+                    },
+            } => {
+                let args = engine_cmd::EngineArgs {
+                    bot,
+                    mode: *mode,
+                    level,
+                    workspace: workspace.as_deref(),
+                    yes: *yes,
+                };
+                engine_cmd::run(&c, &args, json, &mut out).await
+            }
             Command::Profile { action } => profile_cmd::run(&c, action, json, &mut out).await,
             Command::Import {
                 action:

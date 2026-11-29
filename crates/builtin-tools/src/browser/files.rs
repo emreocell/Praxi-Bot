@@ -246,8 +246,17 @@ fn secret_content_reason(head: &[u8]) -> Option<&'static str> {
         ),
         _ => String::from_utf8_lossy(head).into_owned(),
     };
+    // The text as it is and every folded copy of it (invisible characters dropped, or turned into
+    // spaces; compatibility forms folded): a key hidden in one spelling shows in another.
+    std::iter::once(text.clone())
+        .chain(secret_store::fold_for_detection(&text))
+        .find_map(|t| secret_text_reason(&t))
+}
+
+/// A secret by the text of a file head, read as it stands.
+fn secret_text_reason(text: &str) -> Option<&'static str> {
     let lower = text.to_ascii_lowercase();
-    if text.contains("PRIVATE KEY-----")
+    if lower.contains("private key-----")
         || lower.contains("-----begin pgp private")
         || lower.contains("putty-user-key-file")
         || lower.contains("ssh-private")
@@ -258,25 +267,64 @@ fn secret_content_reason(head: &[u8]) -> Option<&'static str> {
         || lower.contains("aws_secret")
         || lower.contains("aws_access_key_id")
         || lower.contains("aws_session_token")
-        || has_aws_key_id(&text)
+        || has_aws_key_id(text)
     {
         return Some("it holds cloud access keys");
     }
     if lower.contains("\"type\": \"service_account\"")
         || lower.contains("\"type\":\"service_account\"")
         || lower.contains("\"client_secret\"")
-        || has_service_token(&text)
+        || has_service_token(text)
     {
         return Some("it holds an access token or a service key");
     }
     None
 }
 
-/// `AKIA` / `ASIA` and sixteen upper-case letters or digits: an AWS access key id.
+/// `text` as it is and in every folded spelling (invisible characters dropped or turned into
+/// spaces, compatibility forms such as full-width letters folded), lower-cased, so
+/// `pass<ZWSP>word.txt` reads as it looks and a check that fails on one spelling passes on another.
+fn spellings(text: &str) -> Vec<String> {
+    std::iter::once(text.to_owned())
+        .chain(secret_store::fold_for_detection(text))
+        .map(|t| t.to_ascii_lowercase())
+        .collect()
+}
+
+/// Why a file called `name` (lower-case) in the folder path `norm` (lower-case, `/` separators)
+/// is a secret by its names alone.
+fn secret_name_reason(name: &str, norm: &str) -> Option<&'static str> {
+    if name == ".env"
+        || name.starts_with(".env.")
+        || name.rsplit_once('.').is_some_and(|(_, ext)| ext == "env")
+        || SECRET_NAMES.contains(&name)
+        || SECRET_NAME_PARTS.iter().any(|p| name.contains(p))
+        || name
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|w| SECRET_NAME_WORDS.contains(&w))
+    {
+        return Some("it is named like a credential or a key file");
+    }
+    // Every part after the first dot: `key.pem.txt` is a key, whatever its last extension says.
+    if name
+        .split('.')
+        .skip(1)
+        .any(|ext| SECRET_EXTENSIONS.contains(&ext))
+    {
+        return Some("its type is a key, certificate, database or credential store");
+    }
+    if SECRET_DIRS.iter().any(|d| norm.contains(&format!("/{d}/"))) {
+        return Some("it lies in a credential folder");
+    }
+    None
+}
+
+/// `AKIA` / `ASIA` (in any letter case, as the memory store reads it) and sixteen upper-case
+/// letters or digits: an AWS access key id.
 fn has_aws_key_id(text: &str) -> bool {
     let b = text.as_bytes();
     (0..b.len().saturating_sub(19)).any(|i| {
-        (b[i..].starts_with(b"AKIA") || b[i..].starts_with(b"ASIA"))
+        (b[i..i + 4].eq_ignore_ascii_case(b"AKIA") || b[i..i + 4].eq_ignore_ascii_case(b"ASIA"))
             && b[i + 4..i + 20]
                 .iter()
                 .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
@@ -299,14 +347,19 @@ fn has_service_token(text: &str) -> bool {
         ("rk_live_", 20),
         ("AIza", 30),
     ];
+    // Prefixes are matched in any letter case (as the memory store does); lower-casing ASCII keeps
+    // every byte offset, so the token characters are read from `text` itself.
+    let lowered = text.to_ascii_lowercase();
     PREFIXES.iter().any(|(prefix, min)| {
-        text.match_indices(prefix).any(|(i, _)| {
-            text[i + prefix.len()..]
-                .bytes()
-                .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
-                .count()
-                >= *min
-        })
+        lowered
+            .match_indices(&prefix.to_ascii_lowercase())
+            .any(|(i, _)| {
+                text[i + prefix.len()..]
+                    .bytes()
+                    .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+                    .count()
+                    >= *min
+            })
     })
 }
 
@@ -314,35 +367,20 @@ fn has_service_token(text: &str) -> bool {
 /// first bytes. This is a HARD refusal: no level of autonomy and no approval lifts it (the
 /// owner uploads such a file themselves).
 pub(super) fn secret_file_reason(path: &Path) -> Option<&'static str> {
-    let name = path
+    // Every spelling of the file name pairs with every spelling of the path.
+    let names = path
         .file_name()
-        .map(|n| n.to_string_lossy().to_ascii_lowercase())
+        .map(|n| spellings(&n.to_string_lossy()))
         .unwrap_or_default();
-    let norm = path
-        .to_string_lossy()
-        .replace('\\', "/")
-        .to_ascii_lowercase();
-    if name == ".env"
-        || name.starts_with(".env.")
-        || name.rsplit_once('.').is_some_and(|(_, ext)| ext == "env")
-        || SECRET_NAMES.contains(&name.as_str())
-        || SECRET_NAME_PARTS.iter().any(|p| name.contains(p))
-        || name
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|w| SECRET_NAME_WORDS.contains(&w))
+    let norms: Vec<String> = spellings(&path.to_string_lossy())
+        .into_iter()
+        .map(|p| p.replace('\\', "/"))
+        .collect();
+    if let Some(why) = names
+        .iter()
+        .find_map(|name| norms.iter().find_map(|norm| secret_name_reason(name, norm)))
     {
-        return Some("it is named like a credential or a key file");
-    }
-    // Every part after the first dot: `key.pem.txt` is a key, whatever its last extension says.
-    if name
-        .split('.')
-        .skip(1)
-        .any(|ext| SECRET_EXTENSIONS.contains(&ext))
-    {
-        return Some("its type is a key, certificate, database or credential store");
-    }
-    if SECRET_DIRS.iter().any(|d| norm.contains(&format!("/{d}/"))) {
-        return Some("it lies in a credential folder");
+        return Some(why);
     }
     let mut head = vec![0u8; SNIFF_BYTES];
     let n = std::fs::File::open(path)

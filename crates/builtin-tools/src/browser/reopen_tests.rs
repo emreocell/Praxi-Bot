@@ -17,6 +17,9 @@ struct TypedPage {
 
 #[async_trait]
 impl BrowserDriver for TypedPage {
+    async fn has_payment_form(&self) -> bool {
+        false // This fake has no payment controls.
+    }
     async fn open(&self, url: &str, _profile: Option<&str>) -> Result<String, String> {
         self.opens.lock().push(url.to_owned());
         let landed = match &*self.redirect.lock() {

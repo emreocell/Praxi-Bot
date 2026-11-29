@@ -215,6 +215,7 @@
       "bot bots",
       "bot profile",
       "bot import",
+      "bot approvals",
       "bot approve",
       "bot answer",
       "bot grants",
@@ -891,6 +892,7 @@
     "headings": [
       "Sohbette",
       "Görevleri telefondan yönet",
+      "Bir ödemeyi telefondan onaylamak",
       "Dil",
       "Bilmen gerekenler"
     ],

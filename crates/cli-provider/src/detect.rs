@@ -1572,8 +1572,9 @@ impl Detector {
         )
         .await
         {
-            Ok((_status, stdout, stderr)) => {
-                let (auth, detail) = classify_codex_status(&stdout, &stderr);
+            Ok((status, stdout, stderr)) => {
+                let (auth, detail) =
+                    auth_for_exit_status(status.success(), classify_codex_status(&stdout, &stderr));
                 cli.auth = auth;
                 cli.detail = detail.map(str::to_owned);
             }
@@ -1964,8 +1965,11 @@ fn apply_credential_evidence(cli: &mut DetectedCli, file: CredentialFile) {
     }
 }
 
-/// `codex login status` prints one line: "Logged in using ..." or "Not logged in".
-/// stderr can only produce a signed-out verdict, never a signed-in one.
+/// `codex login status` prints one line (`Logged in using ChatGPT`, `Logged in using an API
+/// key` or `Not logged in`), and Codex writes it to **stderr** (stdout stays empty). So the line
+/// counts from whichever stream carries it, but only as the stream's whole first line in the
+/// anchored form, and stdout (when it says anything) wins over stderr: noise on stderr next to
+/// unrelated stdout never turns into a signed-in verdict.
 fn classify_codex_status(stdout: &str, stderr: &str) -> AuthClassification {
     let first = |text: &str| {
         strip_ansi(text)
@@ -1977,13 +1981,19 @@ fn classify_codex_status(stdout: &str, stderr: &str) -> AuthClassification {
     };
     let signed_out =
         |l: &str| l.starts_with("not logged in") || l.starts_with("error checking login status");
+    let signed_in = |l: &str| l.starts_with("logged in using ") && is_positive_status_line(l);
     let out = first(stdout);
+    let err = first(stderr);
     if signed_out(&out) {
         (AuthState::SignedOut, None)
-    } else if out.starts_with("logged in using ") && is_positive_status_line(&out) {
+    } else if signed_in(&out) {
         (AuthState::SignedIn, None)
-    } else if out.is_empty() && signed_out(&first(stderr)) {
+    } else if !out.is_empty() {
+        (AuthState::Unknown, Some("auth_unparsed"))
+    } else if signed_out(&err) {
         (AuthState::SignedOut, None)
+    } else if signed_in(&err) {
+        (AuthState::SignedIn, None)
     } else {
         (AuthState::Unknown, Some("auth_unparsed"))
     }
@@ -2457,10 +2467,33 @@ mod tests {
             classify_status_streams("Logged in as a@b.co", "Not logged in"),
             (AuthState::Unknown, Some("auth_ambiguous"))
         );
+        // Codex really writes its status line to stderr.
         assert_eq!(
             classify_codex_status("", "Logged in using ChatGPT").0,
-            AuthState::Unknown
+            AuthState::SignedIn
         );
+        assert_eq!(
+            classify_codex_status("", "Logged in using an API key\n").0,
+            AuthState::SignedIn
+        );
+        // ... but stdout that says something else is never overruled by stderr.
+        assert_eq!(
+            classify_codex_status("Usage: codex login status", "Logged in using ChatGPT"),
+            (AuthState::Unknown, Some("auth_unparsed"))
+        );
+        // ... and only the anchored form counts on stderr.
+        for noise in [
+            "warning: Logged in using ChatGPT is deprecated",
+            "Logged in using <x>",
+            "Logged in using",
+            "Error: not logged in",
+        ] {
+            assert_ne!(
+                classify_codex_status("", noise).0,
+                AuthState::SignedIn,
+                "{noise:?}"
+            );
+        }
     }
 
     #[test]

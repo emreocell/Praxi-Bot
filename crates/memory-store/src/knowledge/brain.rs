@@ -471,6 +471,33 @@ mod tests {
     }
 
     #[test]
+    fn a_secret_behind_hidden_characters_is_refused_and_other_scripts_are_not() {
+        let (dir, store, scope) = fixture();
+        let write = |content: &str| {
+            PreparedBrainWrite::prepare(
+                dir.path(),
+                &store,
+                scope,
+                Uuid::now_v7(),
+                &BrainWriteInput {
+                    filename: "decision.md".into(),
+                    content: content.into(),
+                    sources: vec![],
+                },
+            )
+        };
+        for content in [
+            "The pass\u{200B}word is hunter22",
+            "key s\u{00AD}k-abcdefghijklmnop1234",
+            "\u{202E}token: abcdef123456\u{202C}",
+            "ｐａｓｓｗｏｒｄ: hunter22",
+        ] {
+            assert!(write(content).is_err(), "{content:?}");
+        }
+        assert!(write("Karar: SQLite kullan. 决定：使用 SQLite 😀").is_ok());
+    }
+
+    #[test]
     fn removed_source_invalidates_pending_publication() {
         let (dir, store, scope) = fixture();
         let source = store

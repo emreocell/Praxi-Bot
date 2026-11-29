@@ -62,13 +62,54 @@ pub fn printable(s: &str) -> String {
 #[cfg(test)]
 pub const TEST_OWNER_KEY: &str = "ownerkey0123456789abcdef0123456789abcdef0123456789abcdef";
 
+/// What this client holds of the owner's authority, so an `owner_key_required` answer can be
+/// explained truthfully (the key itself never appears in any message).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OwnerAccess {
+    /// The key of this data dir's `owner-key` file is held and sent on the routes that need it.
+    Held,
+    /// The connection is not to the verified daemon of a local data dir (a `--url`, a paired
+    /// remote host, a token from the environment): no owner key is ever read for it.
+    NotLocal,
+    /// The verified local daemon has no `owner-key` file in this data dir.
+    NoKeyFile,
+    /// The file exists but may not be trusted or read (reason, no content).
+    Unreadable(String),
+}
+
+/// The owner key of `data_dir` for the verified local daemon, and what that means for messages.
+/// The file must be a regular file of this user that nobody else can read.
+#[must_use]
+pub fn load_owner_key(data_dir: &std::path::Path) -> (Option<String>, OwnerAccess) {
+    match daemon_api::read_owner_key_checked(data_dir) {
+        Ok(key) => (Some(key), OwnerAccess::Held),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (None, OwnerAccess::NoKeyFile),
+        Err(e) => (None, OwnerAccess::Unreadable(e.to_string())),
+    }
+}
+
+/// Why the daemon refused an owner-only action, in words that match this client's situation.
+fn owner_required_message(access: &OwnerAccess) -> String {
+    match access {
+        OwnerAccess::Held => "owner authorization required: the daemon did not accept the key in this data directory's `owner-key` file. A daemon started by the desktop app keeps its own owner key in memory only, so that file is not its key: run this action in the desktop app, or stop the app and start `bot serve` in a terminal (it then uses the `owner-key` file)".to_owned(),
+        OwnerAccess::NoKeyFile => "owner authorization required, and this data directory has no `owner-key` file. A daemon started with `bot serve` creates it; a daemon started by the desktop app keeps its owner key in memory only, so run this action in the desktop app (or stop the app and start `bot serve` in a terminal)".to_owned(),
+        OwnerAccess::Unreadable(why) => format!(
+            "owner authorization required, but this data directory's `owner-key` file cannot be used ({why}); it must be a regular file owned by you that only you can read. Restart `bot serve` to repair it"
+        ),
+        OwnerAccess::NotLocal => "owner authorization required: this connection is not to the verified daemon of a local data directory, so the CLI sends no owner key to it. Run the command on the machine that hosts the daemon, as the account that runs it (`bot serve` or the Praxi service), or use the desktop app".to_owned(),
+    }
+}
+
 /// A connected client.
 pub struct Client {
     base: String,
     token: String,
     /// The owner key of this data dir (the `owner-key` file), sent on the
-    /// owner-only routes (`daemon_api::owner::OWNER_ROUTES`) and nowhere else.
+    /// owner-only routes (`daemon_api::owner::OWNER_ROUTES`) and the ones that are owner-only for
+    /// some bodies (`OWNER_WHEN_NEEDED_ROUTES`: bot create / edit) and nowhere else.
     owner_key: Option<String>,
+    /// Why `owner_key` is or is not held (for the error shown when the daemon wants it).
+    owner_access: OwnerAccess,
     /// Re-proves the daemon owns the loopback socket; run before EVERY request that
     /// carries the token or owner key (the earlier proof can go stale).
     guard: Option<PeerGuard>,
@@ -107,6 +148,7 @@ impl Client {
             base: base.trim_end_matches('/').to_owned(),
             token,
             owner_key: None,
+            owner_access: OwnerAccess::NotLocal,
             guard: None,
             http: reqwest::Client::builder()
                 .no_proxy()
@@ -180,6 +222,7 @@ impl Client {
             base: base.trim_end_matches('/').to_owned(),
             token,
             owner_key: None,
+            owner_access: OwnerAccess::NotLocal,
             guard: None,
             http: reqwest::Client::new(),
         }
@@ -188,7 +231,19 @@ impl Client {
     /// Present `key` on the owner-only routes (the terminal owner's authority).
     #[must_use]
     pub fn with_owner_key(mut self, key: Option<String>) -> Self {
+        self.owner_access = if key.is_some() {
+            OwnerAccess::Held
+        } else {
+            OwnerAccess::NotLocal
+        };
         self.owner_key = key;
+        self
+    }
+
+    /// Record why the owner key is missing (see [`load_owner_key`]); used for messages only.
+    #[must_use]
+    pub fn with_owner_access(mut self, access: OwnerAccess) -> Self {
+        self.owner_access = access;
         self
     }
 
@@ -237,10 +292,7 @@ impl Client {
             .as_str()
             .map_or_else(|| status.to_string(), str::to_owned);
         if body["error"]["code"] == daemon_api::owner::OWNER_REQUIRED {
-            return Err(fail(
-                exit::AUTH,
-                "owner authorization required: a daemon started by the desktop app keeps its owner key in memory only; run this action in the desktop app, or stop the app and start `bot serve` in a terminal",
-            ));
+            return Err(fail(exit::AUTH, owner_required_message(&self.owner_access)));
         }
         if body["error"]["code"] == "setup_required" {
             return Err(fail(
@@ -277,7 +329,7 @@ impl Client {
         let owner_key = self
             .owner_key
             .as_deref()
-            .filter(|_| daemon_api::owner::is_owner_route(method.as_str(), path));
+            .filter(|_| daemon_api::owner::wants_owner_key(method.as_str(), path));
         let mut rb = self
             .http
             .request(method, format!("{}{path}", self.base))
@@ -318,7 +370,7 @@ impl Client {
         let owner_key = owner_key.or_else(|| {
             self.owner_key
                 .as_deref()
-                .filter(|_| daemon_api::owner::is_owner_route(method.as_str(), path))
+                .filter(|_| daemon_api::owner::wants_owner_key(method.as_str(), path))
         });
         let mut rb = self
             .http
@@ -806,5 +858,103 @@ mod tests {
             decision_body(true, "once", Some("no")),
             json!({"decision": "deny", "reason": "no"})
         );
+    }
+
+    #[tokio::test]
+    async fn the_owner_required_message_matches_why_no_key_was_sent() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        Mock::given(method("PUT"))
+            .and(path("/v1/bots/b/engine"))
+            .respond_with(ResponseTemplate::new(403).set_body_json(json!({
+                "error": {"code": daemon_api::owner::OWNER_REQUIRED, "message": "needs key"}
+            })))
+            .mount(&server)
+            .await;
+        let cases = [
+            (OwnerAccess::NotLocal, "sends no owner key"),
+            (OwnerAccess::NoKeyFile, "has no `owner-key` file"),
+            (
+                OwnerAccess::Unreadable("owner-key is readable by other users".into()),
+                "cannot be used (owner-key is readable by other users)",
+            ),
+            (OwnerAccess::Held, "did not accept the key"),
+        ];
+        for (access, expect) in cases {
+            let c = Client::new(&server.uri(), "tok".into()).with_owner_access(access);
+            let err = c
+                .request(Method::PUT, "/v1/bots/b/engine", Some(json!({})))
+                .await
+                .unwrap_err();
+            let e = err.downcast_ref::<ExitError>().unwrap();
+            assert_eq!(e.code, exit::AUTH);
+            assert!(e.msg.contains(expect), "{}", e.msg);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_owner_key_goes_on_owner_routes_and_bot_edits_and_nowhere_else() {
+        use wiremock::matchers::{header, method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let key = "k".repeat(64);
+        let server = MockServer::start().await;
+        for (m, p) in [("POST", "/v1/bots"), ("PUT", "/v1/bots/b/engine")] {
+            Mock::given(method(m))
+                .and(path(p))
+                .and(header(daemon_api::owner::OWNER_HEADER, key.as_str()))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({"ok": true})))
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        // a plain token route: checked below that no owner key header went with it
+        Mock::given(method("POST"))
+            .and(path("/v1/chats"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"ok": true})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let c = Client::new(&server.uri(), "tok".into()).with_owner_key(Some(key.clone()));
+        c.request(Method::POST, "/v1/bots", Some(json!({})))
+            .await
+            .unwrap();
+        c.request(Method::PUT, "/v1/bots/b/engine", Some(json!({})))
+            .await
+            .unwrap();
+        c.request(Method::POST, "/v1/chats", Some(json!({})))
+            .await
+            .unwrap();
+        let received = server.received_requests().await.unwrap();
+        let chats = received
+            .iter()
+            .find(|r| r.url.path() == "/v1/chats")
+            .unwrap();
+        assert!(
+            !chats.headers.contains_key(daemon_api::owner::OWNER_HEADER),
+            "the key must not travel on a token route"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_owner_key_is_read_only_from_a_private_file_of_this_user() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        std::fs::set_permissions(data, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(load_owner_key(data), (None, OwnerAccess::NoKeyFile));
+        let key = "cd".repeat(32);
+        let file = data.join(daemon_api::OWNER_KEY_FILE_NAME);
+        std::fs::write(&file, &key).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let (none, access) = load_owner_key(data);
+        assert!(none.is_none());
+        let OwnerAccess::Unreadable(why) = access else {
+            panic!("a world-readable key file must not be used");
+        };
+        assert!(!why.contains(&key), "{why}");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(load_owner_key(data), (Some(key), OwnerAccess::Held));
     }
 }

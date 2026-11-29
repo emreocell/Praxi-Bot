@@ -263,6 +263,7 @@ impl AgentLoop {
                 events,
                 runs: Mutex::new(HashMap::new()),
                 pending: Mutex::new(HashMap::new()),
+                checkout_shots: Mutex::new(HashMap::new()),
                 grants: Mutex::new(load_grants(&storage)),
                 profile_rules: Mutex::new(crate::site_profiles::load_profile_rules(&storage)),
                 active: Mutex::new(HashMap::new()),
@@ -2124,7 +2125,42 @@ impl AgentLoop {
         }
         self.take_pending(call_id, &[PendingKind::Approval])?
             .tx
-            .send(Verdict::Approved { scope, by })
+            .send(Verdict::Approved {
+                scope,
+                by,
+                remote: false,
+            })
+            .map_err(|_| LoopError::NoPendingApproval(call_id))
+    }
+
+    /// Approve a pending money ask once from the phone approval page (ADR
+    /// `phone-money-approval-adr.md`). Only a money card bound to its checkout is taken. The call then runs with
+    /// `PaymentApproval::Remote`, which covers one click on the approved checkout's pay button,
+    /// checked against the approved total in the click's own page task; anything else the call
+    /// would do on a payment surface is withheld.
+    ///
+    /// # Errors
+    /// [`LoopError::NoPendingApproval`] if no money ask waits under `call_id`.
+    pub fn approve_from_phone(&self, call_id: ToolCallId, by: UserId) -> Result<()> {
+        self.refuse_if_stopped(call_id)?;
+        let taken = {
+            let mut pending = self.sh.pending.lock();
+            match pending.entry(call_id) {
+                std::collections::hash_map::Entry::Occupied(entry)
+                    if entry.get().kind == PendingKind::Approval && entry.get().phone =>
+                {
+                    entry.remove()
+                }
+                _ => return Err(LoopError::NoPendingApproval(call_id)),
+            }
+        };
+        taken
+            .tx
+            .send(Verdict::Approved {
+                scope: ApprovalScope::Once,
+                by,
+                remote: true,
+            })
             .map_err(|_| LoopError::NoPendingApproval(call_id))
     }
 
@@ -2145,6 +2181,26 @@ impl AgentLoop {
             .lock()
             .get(&call_id)
             .is_some_and(|p| p.gate_grant)
+    }
+
+    /// The pending card asks to move money (the money floor). A chat channel must not approve
+    /// it; the phone approval page may, with the owner's second factor.
+    #[must_use]
+    pub fn approval_is_money(&self, call_id: ToolCallId) -> bool {
+        self.sh
+            .pending
+            .lock()
+            .get(&call_id)
+            .is_some_and(|p| p.kind == PendingKind::Approval && p.money)
+    }
+
+    /// The checkout screenshot of a pending money ask (bytes, MIME type), while it waits.
+    #[must_use]
+    pub fn checkout_screenshot(&self, call_id: ToolCallId) -> Option<(Vec<u8>, &'static str)> {
+        if !self.approval_is_money(call_id) {
+            return None;
+        }
+        self.sh.checkout_shots.lock().get(&call_id).cloned()
     }
 
     /// Deny a pending tool call; the model receives a denial message.
