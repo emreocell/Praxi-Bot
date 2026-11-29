@@ -115,7 +115,7 @@ fn cli_provider_states_and_json_contract() {
         &[],
         false,
     );
-    assert_eq!(to_json(&[failure.clone()])["ok"], false);
+    assert_eq!(to_json(std::slice::from_ref(&failure))["ok"], false);
     let hint = failure.hint.unwrap();
     assert!(
         hint.contains("cli login") && hint.contains("api_key"),
