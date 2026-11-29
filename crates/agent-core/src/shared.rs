@@ -703,6 +703,9 @@ pub struct HandoverInfo {
     pub mission: Option<MissionTarget>,
     /// Claims after this instant are refused even if the timer has not run yet.
     pub deadline: tokio::time::Instant,
+    /// A mission's claimed hand-over: the fencing token of the ledger lease this answer holds
+    /// (`None` for a waiting run's request, or a hand-over only looked at).
+    pub lease: Option<i64>,
 }
 
 impl HandoverInfo {
@@ -731,9 +734,6 @@ pub struct MissionHandoverNotice {
     pub call_id: ToolCallId,
     /// Origin the browser reported, redacted.
     pub site: String,
-    /// The page could not be kept on a tab of its own, so the bot's browser is locked until
-    /// the owner answers or the hand-over expires.
-    pub browser_locked: bool,
 }
 
 /// Daemon hook when a mission parks a CAPTCHA or phone step for the owner on the live page.

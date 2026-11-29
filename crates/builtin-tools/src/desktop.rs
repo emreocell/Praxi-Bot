@@ -3608,7 +3608,7 @@ impl Tool for DesktopTool {
         // typed-code privacy are enforced in the browser tools, so the desktop tools
         // must not become a way around them.
         let hub = crate::handover::handover_hub();
-        if matches!(
+        let drives = matches!(
             self.op,
             Op::Click
                 | Op::Type
@@ -3619,7 +3619,19 @@ impl Tool for DesktopTool {
                 | Op::Element
                 | Op::Window
                 | Op::ClipboardWrite
-        ) && crate::browser::in_lane(ctx.lane.clone(), hub.captcha_on_screen(&ctx.run_id)).await
+        );
+        // The bot's browser window is held for the owner (a mission's CAPTCHA): the desktop is
+        // not a way around that lock either.
+        if drives
+            && ctx
+                .bot_id
+                .as_deref()
+                .is_some_and(|bot| hub.held_on_desktop(bot))
+        {
+            return Err(exec_err(crate::browser::BROWSER_HELD));
+        }
+        if drives
+            && crate::browser::in_lane(ctx.lane.clone(), hub.captcha_on_screen(&ctx.run_id)).await
         {
             return Err(exec_err(
                 "a CAPTCHA is on the page: do not drive it through the desktop; call browser_handover with kind \"captcha\" and the owner solves it",

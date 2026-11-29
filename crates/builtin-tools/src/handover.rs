@@ -524,40 +524,32 @@ struct Armed {
 }
 
 /// A mission's CAPTCHA parked for the owner under its tool call id: no run waits on it, so
-/// it outlives the run that asked ([`HandoverHub::forget`] leaves it alone).
+/// it outlives the run that asked ([`HandoverHub::forget`] leaves it alone). While it exists the
+/// bot's whole browser is locked: no browser call of that bot runs, only the owner's live view
+/// and the daemon's check of the page reach it.
 struct Parked {
     armed: Armed,
     bot_id: String,
-    until: std::time::Instant,
-    /// The bot's browser the page was taken from, while the page is held on its own tab.
-    /// `None`: the page could not be kept apart (or is being moved), so the whole browser of
-    /// the bot is locked until the hand-over ends.
-    source: Option<Arc<dyn BrowserDriver>>,
+    /// The mission ledger recorded the hand-over. Before that the entry is only a reservation
+    /// (already locking and counted); [`HandoverHub::sweep_parked`] lets go of committed ones only.
+    committed: bool,
 }
 
-/// Pages held for the owner across all bots at once: each keeps a browser open and out of
-/// the idle reaper's and the peer reclaim's reach.
+/// Pages held for the owner across all bots at once: each keeps a browser open (and locked)
+/// and out of the idle reaper's and the peer reclaim's reach.
 pub const MAX_HELD_PAGES: usize = 4;
-
-/// How a parked CAPTCHA keeps its page.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ParkedPage {
-    /// On a tab of its own that no run of the bot can see or reach.
-    Tab,
-    /// The bot's browser could not keep a page apart: it is locked for the bot until the
-    /// owner answers or the hand-over expires.
-    Locked,
-}
 
 /// Why [`HandoverHub::park`] kept nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ParkRefused {
     /// The run has no armed CAPTCHA (the tool did not check a page).
     NotArmed,
-    /// This bot already keeps a page for the owner (one live view per bot).
+    /// This bot already keeps a page for the owner (its browser is locked for it).
     BotBusy,
     /// [`MAX_HELD_PAGES`] pages are held already.
     Full,
+    /// The page could not be shown to the owner (the browser is gone).
+    PageGone,
 }
 
 /// How a CAPTCHA handover was settled.
@@ -762,21 +754,16 @@ impl HandoverHub {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Park the CAPTCHA `run_id` armed under `call_id` until `until`: the page moves to a tab
-    /// of its own that no run of the bot can see or navigate (see
-    /// [`BrowserDriver::hold_page`]), or, when the browser cannot keep a page apart, the bot's
-    /// whole browser is locked until the hand-over ends. At most one page per bot (it has one
-    /// live view) and [`MAX_HELD_PAGES`] in all.
+    /// Park the CAPTCHA `run_id` armed under `call_id` for the owner. From this call on the
+    /// bot's whole browser is locked ([`Self::browser_locked`]): the page stays where it is, is
+    /// made the bot's main tab and shown in the live view ([`BrowserDriver::show_to_owner`]),
+    /// and nothing of the bot can touch it until [`Self::release_parked`]. At most one page per
+    /// bot and [`MAX_HELD_PAGES`] in all; every entry counts until it is released, whatever its
+    /// deadline. Confirm with [`Self::commit_parked`] once the ledger recorded it.
     ///
     /// # Errors
     /// See [`ParkRefused`]; nothing is kept then and the run's armed request is dropped.
-    pub async fn park(
-        &self,
-        run_id: &str,
-        call_id: &str,
-        bot_id: &str,
-        until: std::time::Instant,
-    ) -> Result<ParkedPage, ParkRefused> {
+    pub async fn park(&self, run_id: &str, call_id: &str, bot_id: &str) -> Result<(), ParkRefused> {
         let armed = self
             .armed
             .lock()
@@ -787,80 +774,84 @@ impl HandoverHub {
         let driver = Arc::clone(&armed.driver);
         let lane = armed.lane.clone();
         {
-            // Reserve the slot first (the page is moved outside the lock): it already counts,
-            // and the bot's browser is locked while the page moves.
             let mut parked = self.parked();
-            let now = std::time::Instant::now();
-            if parked.values().any(|p| p.bot_id == bot_id && p.until > now) {
+            let refused = if parked.values().any(|p| p.bot_id == bot_id) {
+                Some(ParkRefused::BotBusy)
+            } else if parked.len() >= MAX_HELD_PAGES {
+                Some(ParkRefused::Full)
+            } else {
+                None
+            };
+            if let Some(refused) = refused {
                 armed.cancelled.store(true, Ordering::SeqCst);
-                return Err(ParkRefused::BotBusy);
+                return Err(refused);
             }
-            if parked.values().filter(|p| p.until > now).count() >= MAX_HELD_PAGES {
-                armed.cancelled.store(true, Ordering::SeqCst);
-                return Err(ParkRefused::Full);
-            }
+            // Locked from here on: nothing of the bot moves the page while it is shown.
             parked.insert(
                 call_id.to_owned(),
                 Parked {
                     armed,
                     bot_id: bot_id.to_owned(),
-                    until,
-                    source: None,
+                    committed: false,
                 },
             );
         }
-        let held = crate::browser::in_lane(lane, driver.hold_page(call_id)).await;
-        let moved = held.is_ok();
-        let kept = self.parked().get_mut(call_id).map(|p| match held {
-            Ok(page) => {
-                p.armed.driver = page;
-                p.source = Some(Arc::clone(&driver));
-                ParkedPage::Tab
-            }
-            Err(_) => ParkedPage::Locked,
-        });
-        if let Some(page) = kept {
-            return Ok(page);
+        if crate::browser::in_lane(lane, driver.show_to_owner())
+            .await
+            .is_err()
+        {
+            self.release_parked(call_id);
+            return Err(ParkRefused::PageGone);
         }
-        if moved {
-            // Released while the page moved: give the page up again.
-            driver.release_held_page(call_id, false).await;
-        }
-        Err(ParkRefused::NotArmed)
+        Ok(())
     }
 
-    /// End the parked CAPTCHA under `call_id`: its request is invalidated and its page let go
-    /// (`give_back`: the owner finished, the tab returns to the bot; otherwise it is closed).
-    /// Returns how the page was kept, `None` when nothing was parked under the id.
-    pub async fn release_parked(&self, call_id: &str, give_back: bool) -> Option<ParkedPage> {
-        let p = self.parked().remove(call_id)?;
-        p.armed.cancelled.store(true, Ordering::SeqCst);
-        match p.source {
-            Some(source) => {
-                source.release_held_page(call_id, give_back).await;
-                Some(ParkedPage::Tab)
-            }
-            None => Some(ParkedPage::Locked),
-        }
-    }
-
-    /// Whether a parked CAPTCHA still needs `bot_id`'s browser kept open.
-    #[must_use]
-    pub fn browser_hold_active(&self, bot_id: &str) -> bool {
-        let now = std::time::Instant::now();
+    /// The mission ledger recorded the hand-over under `call_id`: from now on a sweep that no
+    /// longer finds it open lets it go. Returns whether it is still parked.
+    pub fn commit_parked(&self, call_id: &str) -> bool {
         self.parked()
-            .values()
-            .any(|p| p.bot_id == bot_id && p.until > now)
+            .get_mut(call_id)
+            .map(|p| p.committed = true)
+            .is_some()
     }
 
-    /// Whether `bot_id`'s browser is locked for a parked CAPTCHA whose page could not be kept
-    /// apart (or is being moved right now): no browser call of the bot may run.
+    /// End the parked CAPTCHA under `call_id`: its request is invalidated and the bot's browser
+    /// unlocked. Call it only after the ledger settled the hand-over (or never recorded it).
+    /// The page stays the bot's main tab. Returns whether anything was parked under the id.
+    pub fn release_parked(&self, call_id: &str) -> bool {
+        let Some(p) = self.parked().remove(call_id) else {
+            return false;
+        };
+        p.armed.cancelled.store(true, Ordering::SeqCst);
+        true
+    }
+
+    /// Call ids of the committed parked CAPTCHAs: read them BEFORE the ledger's open hand-overs,
+    /// then [`Self::release_parked`] those the ledger no longer has open (an entry committed
+    /// after this read is not in the list, so a sweep never lets go of a fresh one).
+    #[must_use]
+    pub fn committed_parked(&self) -> Vec<String> {
+        self.parked()
+            .iter()
+            .filter(|(_, p)| p.committed)
+            .map(|(k, _)| k.clone())
+            .collect()
+    }
+
+    /// Whether `bot_id`'s browser is locked for a page held for the owner: no browser call of
+    /// the bot may run, and the idle reaper and peer reclaim leave the browser open.
     #[must_use]
     pub fn browser_locked(&self, bot_id: &str) -> bool {
-        let now = std::time::Instant::now();
+        self.parked().values().any(|p| p.bot_id == bot_id)
+    }
+
+    /// Whether `bot_id`'s browser is locked for the owner and is a window on the desktop: the
+    /// desktop input tools must not click into it.
+    #[must_use]
+    pub fn held_on_desktop(&self, bot_id: &str) -> bool {
         self.parked()
             .values()
-            .any(|p| p.bot_id == bot_id && p.until > now && p.source.is_none())
+            .any(|p| p.bot_id == bot_id && p.armed.driver.on_desktop())
     }
 
     /// Whether a CAPTCHA is on the page of this run's VISIBLE managed browser right now
@@ -893,17 +884,6 @@ impl HandoverHub {
         };
         if !driver.on_desktop() {
             return false;
-        }
-        // A page held for the owner in this very browser is still a window on the desktop.
-        let same =
-            |d: &Arc<dyn BrowserDriver>| std::ptr::addr_eq(Arc::as_ptr(d), Arc::as_ptr(&driver));
-        if self.parked().values().any(|p| {
-            p.until > std::time::Instant::now()
-                && p.source
-                    .as_ref()
-                    .map_or_else(|| same(&p.armed.driver), same)
-        }) {
-            return true;
         }
         driver
             .snapshot(false)

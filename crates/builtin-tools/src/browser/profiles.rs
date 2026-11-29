@@ -117,6 +117,7 @@ impl BrowserProfiles {
                 "manual sign-in needs a desktop display on the computer running this bot".into(),
             );
         }
+        refuse_if_held(bot)?;
         let driver = self.driver(bot)?;
         let mut guard = driver.session.lock().await;
         let mut manual = driver.manual.lock().await;
@@ -176,6 +177,7 @@ impl BrowserProfiles {
         if domain.is_some_and(|d| !profile::valid_domain(d)) {
             return Err("choose a site from the saved sites list".into());
         }
+        refuse_if_held(bot)?;
         let driver = self.driver(bot)?;
         let mut guard = driver.session.lock().await;
         if driver.manual.lock().await.is_some() {
@@ -223,6 +225,16 @@ impl BrowserProfiles {
         }
         Ok(())
     }
+}
+
+/// Signing in or forgetting sites closes the bot's browser: refused while a page of it is held
+/// for the owner's CAPTCHA (the hand-over could never be answered and the item would wait for
+/// its deadline).
+fn refuse_if_held(bot: &str) -> Result<(), String> {
+    if crate::handover::handover_hub().browser_locked(bot) {
+        return Err("this bot's browser is held for a CAPTCHA you were asked to finish; finish or cancel that hand-over first".into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

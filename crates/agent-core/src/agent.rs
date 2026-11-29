@@ -2230,7 +2230,7 @@ impl AgentLoop {
         }
         let store = self.sh.mission_store.read().clone()?;
         let row = store.live_handover(&call_id.0.to_string()).ok().flatten()?;
-        Some(mission_handover_info(&row, storage::now_ms()))
+        Some(mission_handover_info(&row, None, storage::now_ms()))
     }
 
     /// Claim a waiting handover for an answer: exactly one caller gets it. Put it
@@ -2238,17 +2238,22 @@ impl AgentLoop {
     /// field, a CAPTCHA that is still there) so the owner can try again.
     ///
     /// A mission's parked CAPTCHA is claimed in the mission ledger (it outlives the run that
-    /// asked): only before it expires, and never while the supervisor expires it.
+    /// asked): a bounded lease, granted only before the deadline and while no other answer
+    /// holds one. The returned info carries the lease's fencing token.
     #[must_use]
     pub fn claim_handover(&self, call_id: ToolCallId) -> Option<crate::HandoverInfo> {
         if !self.sh.handovers.lock().contains_key(&call_id) {
             let store = self.sh.mission_store.read().clone()?;
             let now = storage::now_ms();
-            let row = store
+            let claim = store
                 .claim_live_handover(&call_id.0.to_string(), now)
                 .ok()
                 .flatten()?;
-            return Some(mission_handover_info(&row, now));
+            return Some(mission_handover_info(
+                &claim.handover,
+                Some(claim.token),
+                now,
+            ));
         }
         self.refuse_if_stopped(call_id).ok()?;
         let pending = self.sh.pending.lock();
@@ -2263,21 +2268,18 @@ impl AgentLoop {
     }
 
     /// Undo [`Self::claim_handover`] after a failed answer. A mission's CAPTCHA that ran out
-    /// meanwhile is not put back: its item fails now and its page is let go.
+    /// meanwhile is not put back: its item fails now, and only then is the bot's browser let go.
     pub fn restore_handover(&self, call_id: ToolCallId, info: crate::HandoverInfo) {
         if info.mission.is_some() {
-            let Some(store) = self.sh.mission_store.read().clone() else {
+            let (Some(store), Some(token)) = (self.sh.mission_store.read().clone(), info.lease)
+            else {
                 return;
             };
             let key = call_id.0.to_string();
             if let Ok(missions::Unclaim::Expired(_)) =
-                store.unclaim_live_handover(&key, storage::now_ms())
+                store.unclaim_live_handover(&key, token, storage::now_ms())
             {
-                tokio::spawn(async move {
-                    builtin_tools::handover_hub()
-                        .release_parked(&key, false)
-                        .await;
-                });
+                builtin_tools::handover_hub().release_parked(&key);
             }
             return;
         }
@@ -2309,45 +2311,64 @@ impl AgentLoop {
             .map_err(|_| LoopError::NoPendingApproval(call_id))
     }
 
-    /// End a mission's parked CAPTCHA claimed with [`Self::claim_handover`]: `done` gives the
-    /// page back to the bot and its item back to `todo` (a later session continues on that
-    /// page), otherwise the page is closed and the item fails. Returns the mission to resume.
+    /// Settle a mission's parked CAPTCHA claimed with [`Self::claim_handover`], in one ledger
+    /// transaction that checks the lease and the deadline: `done` puts its item back to `todo`
+    /// (a later session continues on that page), otherwise the item fails; past the deadline it
+    /// fails as timed out. Only after that transaction committed is the bot's browser unlocked.
+    /// A lease that no longer holds changes nothing and keeps the lock ([`missions::Settle::Lost`]).
     ///
     /// # Errors
-    /// [`LoopError::NoPendingApproval`] when nothing is claimed under `call_id`.
-    pub async fn finish_parked_handover(&self, call_id: ToolCallId, done: bool) -> Result<String> {
+    /// [`LoopError::NoPendingApproval`] when `info` holds no lease or the ledger failed (the
+    /// browser stays locked; the lease runs out and the supervisor settles it at the deadline).
+    pub fn finish_parked_handover(
+        &self,
+        call_id: ToolCallId,
+        info: &crate::HandoverInfo,
+        done: bool,
+    ) -> Result<missions::Settle> {
         let key = call_id.0.to_string();
-        let page = builtin_tools::handover_hub()
-            .release_parked(&key, done)
-            .await;
-        let note = if !done {
-            "the owner cancelled the hand-over on the page"
-        } else if page == Some(builtin_tools::ParkedPage::Tab) {
-            "The owner finished the CAPTCHA on the page. That page is open again as one of your browser tabs (browser_tabs lists it): switch to it and take a fresh browser_snapshot; do not open the site from scratch."
-        } else {
-            "The owner finished the CAPTCHA on the page. Take a fresh browser_snapshot and continue from that page; do not open the site from scratch."
-        };
         let store = self
             .sh
             .mission_store
             .read()
             .clone()
             .ok_or(LoopError::NoPendingApproval(call_id))?;
-        store
-            .finish_live_handover(&key, done, note, storage::now_ms())
-            .ok()
-            .flatten()
-            .map(|row| row.mission_id)
-            .ok_or(LoopError::NoPendingApproval(call_id))
+        let token = info.lease.ok_or(LoopError::NoPendingApproval(call_id))?;
+        let note = if done {
+            "The owner finished the CAPTCHA on the page. That page is the main tab of your browser now: take a fresh browser_snapshot and continue from it; do not open the site from scratch."
+        } else {
+            "the owner cancelled the hand-over on the page"
+        };
+        let settled = store
+            .finish_live_handover(&key, token, done, note, storage::now_ms())
+            .map_err(|_| LoopError::NoPendingApproval(call_id))?;
+        if settled.handover().is_some() {
+            builtin_tools::handover_hub().release_parked(&key);
+        }
+        Ok(settled)
     }
 
-    /// A mission's parked CAPTCHA ended without an answer (the supervisor expired it, a
-    /// restart lost it, or the owner settled its item by hand): let go of its page
-    /// (`give_back`: it stays open as an ordinary tab of the bot, otherwise it is closed).
-    pub async fn release_parked_handover(&self, call_id: &str, give_back: bool) {
-        builtin_tools::handover_hub()
-            .release_parked(call_id, give_back)
-            .await;
+    /// Let go of every bot browser locked for a mission's CAPTCHA whose hand-over the ledger has
+    /// settled (it ran out, a restart lost it, the owner settled its item by hand, or an answer
+    /// settled it but did not get to unlock). The hub is read first, so a lock committed after
+    /// that read is never let go by this sweep; a hand-over this ledger does not know is left
+    /// alone.
+    pub fn sweep_parked_handovers(&self) {
+        let hub = builtin_tools::handover_hub();
+        let held = hub.committed_parked();
+        if held.is_empty() {
+            return;
+        }
+        let Some(store) = self.sh.mission_store.read().clone() else {
+            return;
+        };
+        // A ledger error keeps every lock: the next sweep tries again.
+        let Ok(settled) = store.settled_live_handovers(&held) else {
+            return;
+        };
+        for key in settled {
+            hub.release_parked(&key);
+        }
     }
 
     /// The [`tool_registry::Elicitor`] to install into the MCP bridge: a server's
@@ -4201,7 +4222,11 @@ fn format_wait_duration(d: Duration) -> String {
 }
 
 /// The facts of a mission's parked CAPTCHA, read from its ledger row.
-fn mission_handover_info(row: &missions::ParkedHandover, now_ms: i64) -> crate::HandoverInfo {
+fn mission_handover_info(
+    row: &missions::ParkedHandover,
+    lease: Option<i64>,
+    now_ms: i64,
+) -> crate::HandoverInfo {
     let left = u64::try_from(row.expires_at_ms.saturating_sub(now_ms)).unwrap_or(0);
     crate::HandoverInfo {
         run_id: RunId(uuid::Uuid::parse_str(&row.run_id).unwrap_or_default()),
@@ -4212,6 +4237,7 @@ fn mission_handover_info(row: &missions::ParkedHandover, now_ms: i64) -> crate::
             item: row.item.clone(),
         }),
         deadline: tokio::time::Instant::now() + std::time::Duration::from_millis(left),
+        lease,
     }
 }
 

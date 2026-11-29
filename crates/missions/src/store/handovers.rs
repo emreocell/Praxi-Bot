@@ -1,12 +1,24 @@
-//! Parked live hand-overs: a CAPTCHA a mission session left for the owner on the live page.
+//! Parked live hand-overs: a CAPTCHA a mission session left for the owner on the live page,
+//! and the deadline of every other step only the owner can do on the site.
 //!
-//! One row per tool call (`call_id`). The row, not a timer in memory, is what keeps the item
-//! parked: it outlives the session that asked and a restart, the supervisor's wake pass expires
-//! it, and the owner's answer claims it. Claim, finish, restore and expiry are each one
-//! transaction, so two of them never both act on the same row.
+//! One row per tool call (`call_id`). While a row is open the bot's whole browser is locked
+//! (the daemon's hub holds the lock and lets go only after the row is settled here). The row,
+//! not a timer in memory, keeps the item parked: it outlives the session and a restart, and
+//! its deadline is absolute.
 //!
-//! The item of a row is `blocked` with `live_only` set; only the owner (through these functions
-//! or an owner edit of the item) moves it on.
+//! * An owner answer takes a bounded lease fenced by a token ([`MissionStore::claim_live_handover`]).
+//!   Only the holder of the current token settles the row, in one transaction that checks the
+//!   deadline ([`MissionStore::finish_live_handover`]); an answer whose lease ran out or was
+//!   taken over changes nothing.
+//! * The supervisor fails rows past their deadline whose lease is not held, and lets go of rows
+//!   nothing waits on any more (the owner settled the item by hand, the mission ended).
+//! * After a restart no page survives: every open row fails its item (never requeued as if the
+//!   owner had answered, attempts untouched).
+//! * Settled rows stay, so the per-item, per-mission and daily budgets hold across restarts;
+//!   over a budget the item fails instead of asking the owner again.
+//!
+//! A code or a phone / SMS check is parked `live_only` without a row (no page is kept for it):
+//! the item carries `live_until_ms` and fails when it runs out ([`MissionStore::expire_live_items`]).
 
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde_json::json;
@@ -15,9 +27,28 @@ use super::{MissionStore, bump, check_text, event, transition_in};
 use crate::error::Result;
 use crate::model::{ItemStatus, MAX_TEXT_CHARS, MissionState};
 
-/// A claim older than this is treated as abandoned (the answer that took it died): expiry may
-/// take the row again. Checking a page takes seconds.
-pub const CLAIM_STALE_MS: i64 = 10 * 60 * 1000;
+/// How long one owner answer may hold a hand-over while it checks the page. A check reads the
+/// page a few times, each waiting at most 45 s for the browser.
+pub const HANDOVER_LEASE_MS: i64 = 5 * 60 * 1000;
+
+/// Hand-overs one item may ask the owner for, ever (a site that shows a CAPTCHA again after
+/// the owner solved one twice is given up).
+pub const MAX_HANDOVERS_PER_ITEM: u32 = 2;
+
+/// Hand-overs one mission may ask the owner for, ever.
+pub const MAX_HANDOVERS_PER_MISSION: u32 = 6;
+
+/// Hand-overs all missions together may ask the owner for in 24 hours.
+pub const MAX_HANDOVERS_PER_DAY: u32 = 12;
+
+/// How long a step only the owner can do on the site waits when no page is kept for it (a code,
+/// a phone or SMS check): then the item fails.
+pub const LIVE_STEP_MS: i64 = 8 * 3_600_000;
+
+const DAY_MS: i64 = 24 * 3_600_000;
+
+/// What the item says when it ran out.
+const TIMED_OUT: &str = "a CAPTCHA nobody finished on the page in time";
 
 const COLS: &str = "call_id, mission_id, item_key, bot_id, run_id, kind, expires_at_ms";
 
@@ -30,13 +61,13 @@ pub struct ParkedHandover {
     pub mission_id: String,
     /// The item parked as blocked (`live_only`).
     pub item: String,
-    /// The bot whose browser holds the page.
+    /// The bot whose browser is locked for the page.
     pub bot_id: String,
     /// The session run that asked.
     pub run_id: String,
     /// `captcha`.
     pub kind: String,
-    /// When the supervisor gives it up.
+    /// The absolute deadline: after it the item fails.
     pub expires_at_ms: i64,
 }
 
@@ -65,7 +96,7 @@ pub struct NewHandover<'a> {
     pub kind: &'a str,
     /// Blocked reason the owner reads.
     pub reason: &'a str,
-    /// When it expires.
+    /// The absolute deadline.
     pub expires_at_ms: i64,
 }
 
@@ -76,8 +107,49 @@ pub enum Park {
     Parked(String),
     /// No single item is `doing`: nothing was changed.
     NoSoleItem,
-    /// The mission already has `cap` parked hand-overs waiting: nothing was changed.
+    /// The mission already has `cap` hand-overs waiting: nothing was changed.
     OverCap,
+    /// A budget is used up: the item with this key failed (`why` is its error), nobody is asked.
+    Exhausted {
+        /// The item that failed.
+        item: String,
+        /// Its error.
+        why: String,
+    },
+}
+
+/// A claimed hand-over: the row and the fencing token of this claim.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Claim {
+    /// The row.
+    pub handover: ParkedHandover,
+    /// Pass back to [`MissionStore::finish_live_handover`] / [`MissionStore::unclaim_live_handover`].
+    pub token: i64,
+}
+
+/// What [`MissionStore::finish_live_handover`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Settle {
+    /// Solved: the item is back to `todo` for the next session.
+    Released(ParkedHandover),
+    /// The owner gave up: the item failed.
+    Failed(ParkedHandover),
+    /// The deadline passed before the answer settled: the item failed as timed out.
+    Expired(ParkedHandover),
+    /// This claim no longer holds the row (its lease ran out and another answer or the expiry
+    /// took it, or it is settled): nothing changed.
+    Lost,
+}
+
+impl Settle {
+    /// The row, when this answer settled it.
+    #[must_use]
+    pub fn handover(&self) -> Option<&ParkedHandover> {
+        match self {
+            Self::Released(h) | Self::Failed(h) | Self::Expired(h) => Some(h),
+            Self::Lost => None,
+        }
+    }
 }
 
 /// What [`MissionStore::unclaim_live_handover`] did.
@@ -85,75 +157,111 @@ pub enum Park {
 pub enum Unclaim {
     /// The row waits again for the next answer.
     Restored,
-    /// It ran out while it was claimed: the item failed and the row is gone.
+    /// It ran out while it was claimed: the item failed and the row is settled.
     Expired(ParkedHandover),
-    /// Nothing claimed under that id.
-    Gone,
+    /// This claim no longer holds the row: nothing changed.
+    Lost,
 }
 
-fn row_in(tx: &Transaction<'_>, call_id: &str) -> Result<Option<ParkedHandover>> {
+/// The open row under `call_id` whose lease `token` still holds at `now`.
+fn leased_in(
+    tx: &Transaction<'_>,
+    call_id: &str,
+    token: i64,
+    now: i64,
+) -> Result<Option<ParkedHandover>> {
     Ok(tx
         .query_row(
-            &format!("SELECT {COLS} FROM mission_handovers WHERE call_id = ?1"),
-            [call_id],
+            &format!(
+                "SELECT {COLS} FROM mission_handovers WHERE call_id = ?1 AND settled_at_ms IS NULL \
+                 AND lease_token = ?2 AND lease_until_ms > ?3"
+            ),
+            params![call_id, token, now],
             parked_of,
         )
         .optional()?)
 }
 
-/// Fail the item of `h` (when it is still parked live) and drop the row.
-fn fail_in(
-    tx: &Transaction<'_>,
-    h: &ParkedHandover,
-    error: &str,
-    by: &str,
-    now: i64,
-) -> Result<()> {
+fn settle_row(tx: &Transaction<'_>, call_id: &str, outcome: &str, now: i64) -> Result<()> {
     tx.execute(
-        "DELETE FROM mission_handovers WHERE call_id = ?1",
-        [&h.call_id],
+        "UPDATE mission_handovers SET settled_at_ms = ?2, outcome = ?3, lease_until_ms = NULL \
+         WHERE call_id = ?1",
+        params![call_id, now, outcome],
     )?;
-    let error = check_text("error", error, MAX_TEXT_CHARS)?;
-    let n = tx.execute(
-        "UPDATE mission_items SET status = 'failed', last_error = ?3, blocked_reason = NULL, live_only = 0, updated_at_ms = ?4 \
-         WHERE mission_id = ?1 AND key = ?2 AND status = 'blocked' AND live_only = 1",
-        params![h.mission_id, h.item, error, now],
-    )?;
-    if n > 0 {
-        event(
-            tx,
-            &h.mission_id,
-            now,
-            "item",
-            Some(&h.item),
-            &json!({"from": "blocked", "to": "failed", "by": by}),
-        )?;
-        bump(tx, &h.mission_id, now)?;
-    }
     Ok(())
 }
 
-/// Put the item of `h` (when it is still parked live) back to `todo` with `note` for the next
-/// session, drop the row, and let a mission that waits for the owner run again.
-fn release_in(
+/// A mission that waits only for the owner runs again (a session then finishes it, or goes on).
+fn resume_in(tx: &Transaction<'_>, id: &str, why: &str, now: i64) -> Result<bool> {
+    let state: String = tx.query_row("SELECT state FROM missions WHERE id = ?1", [id], |r| {
+        r.get(0)
+    })?;
+    if matches!(
+        MissionState::parse(&state),
+        Some(MissionState::Blocked | MissionState::Waiting)
+    ) {
+        transition_in(tx, id, MissionState::Running, Some(why), now)?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// Fail `key` of `mission` when it is still parked live. Returns whether it changed.
+fn fail_item_in(
     tx: &Transaction<'_>,
-    h: &ParkedHandover,
-    note: &str,
+    mission: &str,
+    key: &str,
+    error: &str,
     by: &str,
     now: i64,
 ) -> Result<bool> {
-    tx.execute(
-        "DELETE FROM mission_handovers WHERE call_id = ?1",
-        [&h.call_id],
+    let error = check_text("error", error, MAX_TEXT_CHARS)?;
+    let n = tx.execute(
+        "UPDATE mission_items SET status = 'failed', last_error = ?3, blocked_reason = NULL, live_only = 0, live_until_ms = NULL, updated_at_ms = ?4 \
+         WHERE mission_id = ?1 AND key = ?2 AND status = 'blocked' AND live_only = 1",
+        params![mission, key, error, now],
     )?;
+    if n == 0 {
+        return Ok(false);
+    }
+    event(
+        tx,
+        mission,
+        now,
+        "item",
+        Some(key),
+        &json!({"from": "blocked", "to": "failed", "by": by}),
+    )?;
+    bump(tx, mission, now)?;
+    resume_in(tx, mission, "a step left for the owner ran out", now)?;
+    Ok(true)
+}
+
+/// Settle `h` with `outcome` and fail its item.
+fn fail_in(
+    tx: &Transaction<'_>,
+    h: &ParkedHandover,
+    outcome: &str,
+    error: &str,
+    now: i64,
+) -> Result<()> {
+    settle_row(tx, &h.call_id, outcome, now)?;
+    fail_item_in(tx, &h.mission_id, &h.item, error, outcome, now)?;
+    Ok(())
+}
+
+/// Settle `h` as solved: its item goes back to `todo` with `note` for the next session (with a
+/// fresh attempt budget, like any owner answer) and a mission waiting for the owner runs again.
+fn release_in(tx: &Transaction<'_>, h: &ParkedHandover, note: &str, now: i64) -> Result<()> {
+    settle_row(tx, &h.call_id, "solved", now)?;
     let note = check_text("answer", note, MAX_TEXT_CHARS)?;
     let n = tx.execute(
-        "UPDATE mission_items SET status = 'todo', owner_answer = ?3, blocked_reason = NULL, live_only = 0, attempts = 0, cuts = 0, updated_at_ms = ?4 \
+        "UPDATE mission_items SET status = 'todo', owner_answer = ?3, blocked_reason = NULL, live_only = 0, live_until_ms = NULL, attempts = 0, cuts = 0, updated_at_ms = ?4 \
          WHERE mission_id = ?1 AND key = ?2 AND status = 'blocked' AND live_only = 1",
         params![h.mission_id, h.item, note, now],
     )?;
     if n == 0 {
-        return Ok(false);
+        return Ok(());
     }
     event(
         tx,
@@ -161,33 +269,59 @@ fn release_in(
         now,
         "item",
         Some(&h.item),
-        &json!({"from": "blocked", "to": "todo", "by": by}),
+        &json!({"from": "blocked", "to": "todo", "by": "owner_live"}),
     )?;
     bump(tx, &h.mission_id, now)?;
-    let state: String = tx.query_row(
-        "SELECT state FROM missions WHERE id = ?1",
-        [&h.mission_id],
-        |r| r.get(0),
+    resume_in(tx, &h.mission_id, "the owner finished on the page", now)?;
+    Ok(())
+}
+
+fn count(tx: &Transaction<'_>, sql: &str, p: impl rusqlite::Params) -> Result<u32> {
+    Ok(tx.query_row(sql, p, |r| r.get(0))?)
+}
+
+/// Why `key` of mission `id` may not ask the owner again: its item, its mission or the day
+/// used up the hand-over budget. Counted from the ledger, so it holds across restarts.
+fn used_up(tx: &Transaction<'_>, id: &str, key: &str, now: i64) -> Result<Option<String>> {
+    let per_item = count(
+        tx,
+        "SELECT COUNT(*) FROM mission_handovers WHERE mission_id = ?1 AND item_key = ?2",
+        params![id, key],
     )?;
-    if matches!(
-        MissionState::parse(&state),
-        Some(MissionState::Blocked | MissionState::Waiting)
-    ) {
-        transition_in(
-            tx,
-            &h.mission_id,
-            MissionState::Running,
-            Some("the owner finished on the page"),
-            now,
-        )?;
-    }
-    Ok(true)
+    let per_mission = count(
+        tx,
+        "SELECT COUNT(*) FROM mission_handovers WHERE mission_id = ?1",
+        [id],
+    )?;
+    let today = count(
+        tx,
+        "SELECT COUNT(*) FROM mission_handovers WHERE created_at_ms > ?1",
+        [now - DAY_MS],
+    )?;
+    let why = if per_item >= MAX_HANDOVERS_PER_ITEM {
+        Some(format!(
+            "the owner was asked {per_item} times to solve a CAPTCHA for this item already"
+        ))
+    } else if per_mission >= MAX_HANDOVERS_PER_MISSION {
+        Some(format!(
+            "this mission asked the owner {per_mission} times to solve a CAPTCHA already"
+        ))
+    } else if today >= MAX_HANDOVERS_PER_DAY {
+        Some(format!(
+            "the owner was asked {today} times today to solve a CAPTCHA already"
+        ))
+    } else {
+        None
+    };
+    Ok(why)
 }
 
 impl MissionStore {
     /// A CAPTCHA stopped the item the session is on (the only one `doing`): park it as blocked
-    /// `live_only` and record the hand-over, in one transaction. Refused without a change when
-    /// the mission already has `cap` hand-overs waiting for the owner.
+    /// `live_only` until the absolute deadline and record the hand-over, in one transaction.
+    /// Refused without a change when the mission already has `cap` hand-overs open. When the
+    /// item, the mission or the day used up its hand-over budget the item fails instead
+    /// ([`Park::Exhausted`]): the owner is not asked again.
     ///
     /// # Errors
     /// Invalid reason, SQLite failure.
@@ -201,15 +335,12 @@ impl MissionStore {
         let reason = check_text("blocked reason", new.reason, MAX_TEXT_CHARS)?;
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        // Only rows whose item still waits count: an item the owner settled by hand frees its slot.
-        let waiting: u32 = tx.query_row(
-            "SELECT COUNT(*) FROM mission_handovers h JOIN mission_items i \
-             ON i.mission_id = h.mission_id AND i.key = h.item_key \
-             WHERE h.mission_id = ?1 AND i.status = 'blocked' AND i.live_only = 1",
+        let open = count(
+            &tx,
+            "SELECT COUNT(*) FROM mission_handovers WHERE mission_id = ?1 AND settled_at_ms IS NULL",
             [id],
-            |r| r.get(0),
         )?;
-        if waiting >= cap {
+        if open >= cap {
             return Ok(Park::OverCap);
         }
         let doing: Vec<String> = {
@@ -221,10 +352,35 @@ impl MissionStore {
         let [key] = doing.as_slice() else {
             return Ok(Park::NoSoleItem);
         };
+        let exhausted = used_up(&tx, id, key, now)?;
+        if let Some(why) = exhausted {
+            let why = format!("{reason}; {why}");
+            let error = check_text("error", &why, MAX_TEXT_CHARS)?;
+            tx.execute(
+                "UPDATE mission_items SET status = 'failed', last_error = ?3, updated_at_ms = ?4 \
+                 WHERE mission_id = ?1 AND key = ?2",
+                params![id, key, error, now],
+            )?;
+            super::waits::consume_item_wakes(&tx, id, key, now)?;
+            event(
+                &tx,
+                id,
+                now,
+                "item",
+                Some(key),
+                &json!({"from": "doing", "to": "failed", "by": "handover_budget"}),
+            )?;
+            bump(&tx, id, now)?;
+            tx.commit()?;
+            return Ok(Park::Exhausted {
+                item: key.clone(),
+                why: error,
+            });
+        }
         tx.execute(
-            "UPDATE mission_items SET status = 'blocked', blocked_reason = ?3, live_only = 1, updated_at_ms = ?4 \
+            "UPDATE mission_items SET status = 'blocked', blocked_reason = ?3, live_only = 1, live_until_ms = ?5, updated_at_ms = ?4 \
              WHERE mission_id = ?1 AND key = ?2",
-            params![id, key, reason, now],
+            params![id, key, reason, now, new.expires_at_ms],
         )?;
         super::waits::consume_item_wakes(&tx, id, key, now)?;
         event(
@@ -254,7 +410,7 @@ impl MissionStore {
         Ok(Park::Parked(key.clone()))
     }
 
-    /// The parked hand-over under `call_id`, claimed or not.
+    /// The open hand-over under `call_id` (claimed or not).
     ///
     /// # Errors
     /// SQLite failure.
@@ -262,65 +418,99 @@ impl MissionStore {
         let conn = self.conn();
         Ok(conn
             .query_row(
-                &format!("SELECT {COLS} FROM mission_handovers WHERE call_id = ?1"),
+                &format!(
+                    "SELECT {COLS} FROM mission_handovers WHERE call_id = ?1 AND settled_at_ms IS NULL"
+                ),
                 [call_id],
                 parked_of,
             )
             .optional()?)
     }
 
-    /// Take the hand-over for one owner answer: exactly one caller gets it, and only before it
-    /// expires. Finish it with [`Self::finish_live_handover`] or give it back with
-    /// [`Self::unclaim_live_handover`].
+    /// Call ids of every open hand-over: the pages whose browsers stay locked.
     ///
     /// # Errors
     /// SQLite failure.
-    pub fn claim_live_handover(&self, call_id: &str, now: i64) -> Result<Option<ParkedHandover>> {
+    pub fn open_live_handovers(&self) -> Result<Vec<String>> {
+        let conn = self.conn();
+        let mut stmt =
+            conn.prepare("SELECT call_id FROM mission_handovers WHERE settled_at_ms IS NULL")?;
+        let ids = stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(ids)
+    }
+
+    /// Which of `call_ids` the ledger has settled: their browsers may be let go. An id the
+    /// ledger does not know is not returned.
+    ///
+    /// # Errors
+    /// SQLite failure.
+    pub fn settled_live_handovers(&self, call_ids: &[String]) -> Result<Vec<String>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT 1 FROM mission_handovers WHERE call_id = ?1 AND settled_at_ms IS NOT NULL",
+        )?;
+        let mut out = Vec::new();
+        for id in call_ids {
+            if stmt.exists([id])? {
+                out.push(id.clone());
+            }
+        }
+        Ok(out)
+    }
+
+    /// Take the hand-over for one owner answer: a lease of [`HANDOVER_LEASE_MS`], granted only
+    /// before the deadline and while no other lease holds. Every claim gets a new token; settle
+    /// with [`Self::finish_live_handover`] or give it back with [`Self::unclaim_live_handover`].
+    ///
+    /// # Errors
+    /// SQLite failure.
+    pub fn claim_live_handover(&self, call_id: &str, now: i64) -> Result<Option<Claim>> {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let n = tx.execute(
-            "UPDATE mission_handovers SET claimed_at_ms = ?2 \
-             WHERE call_id = ?1 AND claimed_at_ms IS NULL AND expires_at_ms > ?2",
-            params![call_id, now],
+            "UPDATE mission_handovers SET lease_token = lease_token + 1, lease_until_ms = ?2 + ?3 \
+             WHERE call_id = ?1 AND settled_at_ms IS NULL AND expires_at_ms > ?2 \
+             AND (lease_until_ms IS NULL OR lease_until_ms <= ?2)",
+            params![call_id, now, HANDOVER_LEASE_MS],
         )?;
-        let row = if n > 0 { row_in(&tx, call_id)? } else { None };
+        let claim = if n > 0 {
+            tx.query_row(
+                &format!("SELECT {COLS}, lease_token FROM mission_handovers WHERE call_id = ?1"),
+                [call_id],
+                |r| {
+                    Ok(Claim {
+                        handover: parked_of(r)?,
+                        token: r.get(7)?,
+                    })
+                },
+            )
+            .optional()?
+        } else {
+            None
+        };
         tx.commit()?;
-        Ok(row)
+        Ok(claim)
     }
 
     /// An answer failed (the check is still on the page): the hand-over waits again, unless it
-    /// ran out meanwhile, in which case the item fails now (it never stays blocked without a
-    /// row that expires it).
+    /// ran out meanwhile, in which case the item fails now.
     ///
     /// # Errors
     /// SQLite failure.
-    pub fn unclaim_live_handover(&self, call_id: &str, now: i64) -> Result<Unclaim> {
+    pub fn unclaim_live_handover(&self, call_id: &str, token: i64, now: i64) -> Result<Unclaim> {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let Some(h) = tx
-            .query_row(
-                &format!(
-                    "SELECT {COLS} FROM mission_handovers WHERE call_id = ?1 AND claimed_at_ms IS NOT NULL"
-                ),
-                [call_id],
-                parked_of,
-            )
-            .optional()?
-        else {
-            return Ok(Unclaim::Gone);
+        let Some(h) = leased_in(&tx, call_id, token, now)? else {
+            return Ok(Unclaim::Lost);
         };
         let out = if h.expires_at_ms <= now {
-            fail_in(
-                &tx,
-                &h,
-                "a CAPTCHA nobody finished on the page in time",
-                "handover_timeout",
-                now,
-            )?;
+            fail_in(&tx, &h, "expired", TIMED_OUT, now)?;
             Unclaim::Expired(h)
         } else {
             tx.execute(
-                "UPDATE mission_handovers SET claimed_at_ms = NULL WHERE call_id = ?1",
+                "UPDATE mission_handovers SET lease_until_ms = NULL WHERE call_id = ?1",
                 [call_id],
             )?;
             Unclaim::Restored
@@ -329,45 +519,43 @@ impl MissionStore {
         Ok(out)
     }
 
-    /// End a claimed hand-over: `solved` puts the item back to `todo` with `note` for the next
-    /// session (and lets a mission waiting for the owner run again), otherwise the item fails
-    /// with `note` as the error. Returns the row, `None` when nothing was claimed under the id.
+    /// Settle a claimed hand-over, in one transaction that checks the lease and the deadline:
+    /// `solved` puts the item back to `todo` with `note` for the next session, otherwise the item
+    /// fails with `note`. Past the deadline the item fails as timed out whatever the answer. A
+    /// claim whose lease no longer holds changes nothing ([`Settle::Lost`]).
     ///
     /// # Errors
     /// Invalid note, SQLite failure.
     pub fn finish_live_handover(
         &self,
         call_id: &str,
+        token: i64,
         solved: bool,
         note: &str,
         now: i64,
-    ) -> Result<Option<ParkedHandover>> {
+    ) -> Result<Settle> {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let Some(h) = tx
-            .query_row(
-                &format!(
-                    "SELECT {COLS} FROM mission_handovers WHERE call_id = ?1 AND claimed_at_ms IS NOT NULL"
-                ),
-                [call_id],
-                parked_of,
-            )
-            .optional()?
-        else {
-            return Ok(None);
+        let Some(h) = leased_in(&tx, call_id, token, now)? else {
+            return Ok(Settle::Lost);
         };
-        if solved {
-            release_in(&tx, &h, note, "owner_live", now)?;
+        let out = if h.expires_at_ms <= now {
+            fail_in(&tx, &h, "expired", TIMED_OUT, now)?;
+            Settle::Expired(h)
+        } else if solved {
+            release_in(&tx, &h, note, now)?;
+            Settle::Released(h)
         } else {
-            fail_in(&tx, &h, note, "owner_live", now)?;
-        }
+            fail_in(&tx, &h, "cancelled", note, now)?;
+            Settle::Failed(h)
+        };
         tx.commit()?;
-        Ok(Some(h))
+        Ok(out)
     }
 
-    /// The supervisor's expiry: every unclaimed hand-over past its time (and a claim abandoned
-    /// for [`CLAIM_STALE_MS`]) fails its item and is removed. Returns what expired, so the
-    /// caller lets go of the pages.
+    /// The supervisor's expiry: every open hand-over past its deadline whose lease is not held
+    /// fails its item. A held lease ends at most [`HANDOVER_LEASE_MS`] after it was taken, and
+    /// its own settlement checks the deadline. Returns what expired.
     ///
     /// # Errors
     /// SQLite failure.
@@ -376,108 +564,135 @@ impl MissionStore {
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let due: Vec<ParkedHandover> = {
             let mut stmt = tx.prepare(&format!(
-                "SELECT {COLS} FROM mission_handovers WHERE \
-                 (claimed_at_ms IS NULL AND expires_at_ms <= ?1) OR claimed_at_ms <= ?2"
+                "SELECT {COLS} FROM mission_handovers WHERE settled_at_ms IS NULL \
+                 AND expires_at_ms <= ?1 AND (lease_until_ms IS NULL OR lease_until_ms <= ?1)"
             ))?;
-            stmt.query_map(params![now, now - CLAIM_STALE_MS], parked_of)?
+            stmt.query_map([now], parked_of)?
                 .collect::<rusqlite::Result<_>>()?
         };
         for h in &due {
-            fail_in(
-                &tx,
-                h,
-                "a CAPTCHA nobody finished on the page in time",
-                "handover_timeout",
-                now,
-            )?;
+            fail_in(&tx, h, "expired", TIMED_OUT, now)?;
         }
         tx.commit()?;
         Ok(due)
     }
 
-    /// Hand-overs nobody waits on any more: the owner settled the item by hand (skipped it)
-    /// or the mission ended. Each unclaimed such row is removed and returned with whether its
-    /// page goes back to the bot (`true`: the item is open or done again, the owner may have
-    /// moved on from that page) or is closed (the item was given up or the mission is over).
-    /// The item itself is left as the owner set it.
+    /// Hand-overs nothing waits on any more: the owner settled the item by hand (skipped it,
+    /// reopened it) or the mission ended. Each such open row whose lease is not held is settled
+    /// (`orphan`) and returned; the item is left as the owner set it.
     ///
     /// # Errors
     /// SQLite failure.
-    pub fn settle_orphan_live_handovers(&self) -> Result<Vec<(ParkedHandover, bool)>> {
+    pub fn settle_orphan_live_handovers(&self, now: i64) -> Result<Vec<ParkedHandover>> {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let orphans: Vec<(ParkedHandover, bool)> = {
+        let orphans: Vec<ParkedHandover> = {
             let cols = COLS
                 .split(", ")
                 .map(|c| format!("h.{c}"))
                 .collect::<Vec<_>>()
                 .join(", ");
             let mut stmt = tx.prepare(&format!(
-                "SELECT {cols}, i.status, m.state FROM mission_handovers h \
+                "SELECT {cols} FROM mission_handovers h \
                  JOIN missions m ON m.id = h.mission_id \
                  LEFT JOIN mission_items i ON i.mission_id = h.mission_id AND i.key = h.item_key \
-                 WHERE h.claimed_at_ms IS NULL AND ( \
+                 WHERE h.settled_at_ms IS NULL AND (h.lease_until_ms IS NULL OR h.lease_until_ms <= ?1) AND ( \
                    m.state IN ('done', 'failed', 'cancelled') \
                    OR i.key IS NULL OR i.status != 'blocked' OR i.live_only = 0)"
             ))?;
-            stmt.query_map([], |r| {
-                let h = parked_of(r)?;
-                let item: Option<String> = r.get(7)?;
-                let mission: String = r.get(8)?;
-                let open = matches!(
-                    item.as_deref().and_then(ItemStatus::parse),
-                    Some(ItemStatus::Todo | ItemStatus::Doing | ItemStatus::Done)
-                );
-                let over = MissionState::parse(&mission).is_none_or(MissionState::is_terminal);
-                Ok((h, open && !over))
-            })?
-            .collect::<rusqlite::Result<_>>()?
+            stmt.query_map([now], parked_of)?
+                .collect::<rusqlite::Result<_>>()?
         };
-        for (h, _) in &orphans {
-            tx.execute(
-                "DELETE FROM mission_handovers WHERE call_id = ?1",
-                [&h.call_id],
-            )?;
+        for h in &orphans {
+            settle_row(&tx, &h.call_id, "orphan", now)?;
         }
         tx.commit()?;
         Ok(orphans)
     }
 
-    /// After a restart no browser page survives, so no parked hand-over can be answered any
-    /// more: one that ran out fails, the others go back to `todo` (the next session opens the
-    /// site again and, if the CAPTCHA is still there, parks a fresh hand-over). Returns every
-    /// row it settled.
+    /// After a restart no browser page survives, so no open hand-over can be answered: each
+    /// fails its item (`restart`, or `expired` when it ran out while the daemon was down). The
+    /// item is never put back as if the owner had answered, and its attempts stay. The owner can
+    /// retry it by hand. Returns every row it settled.
     ///
     /// # Errors
     /// SQLite failure.
     pub fn recover_live_handovers(&self, now: i64) -> Result<Vec<ParkedHandover>> {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let all: Vec<ParkedHandover> = {
-            let mut stmt = tx.prepare(&format!("SELECT {COLS} FROM mission_handovers"))?;
+        let open: Vec<ParkedHandover> = {
+            let mut stmt = tx.prepare(&format!(
+                "SELECT {COLS} FROM mission_handovers WHERE settled_at_ms IS NULL"
+            ))?;
             stmt.query_map([], parked_of)?
                 .collect::<rusqlite::Result<_>>()?
         };
-        for h in &all {
+        for h in &open {
             if h.expires_at_ms <= now {
+                fail_in(&tx, h, "expired", TIMED_OUT, now)?;
+            } else {
                 fail_in(
                     &tx,
                     h,
-                    "a CAPTCHA nobody finished on the page in time",
-                    "handover_timeout",
-                    now,
-                )?;
-            } else {
-                release_in(
-                    &tx,
-                    h,
-                    "The page kept for the owner was lost when Praxi restarted. Open the site again; if the CAPTCHA is still there, hand it over again with browser_handover.",
                     "restart",
+                    "the page kept for the owner's CAPTCHA was lost when Praxi restarted; retry the item by hand if it is still wanted",
                     now,
                 )?;
             }
         }
         tx.commit()?;
-        Ok(all)
+        Ok(open)
+    }
+
+    /// Steps only the owner can do on the site that ran out: every item parked `live_only`
+    /// past its `live_until_ms` without an open hand-over row (a code, a phone or SMS check)
+    /// fails. Returns the missions it touched.
+    ///
+    /// # Errors
+    /// SQLite failure.
+    pub fn expire_live_items(&self, now: i64) -> Result<Vec<String>> {
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let due: Vec<(String, String)> = {
+            let mut stmt = tx.prepare(
+                "SELECT i.mission_id, i.key FROM mission_items i JOIN missions m ON m.id = i.mission_id \
+                 WHERE i.status = 'blocked' AND i.live_only = 1 AND i.live_until_ms <= ?1 \
+                 AND m.state NOT IN ('done', 'failed', 'cancelled') \
+                 AND NOT EXISTS (SELECT 1 FROM mission_handovers h WHERE h.mission_id = i.mission_id \
+                   AND h.item_key = i.key AND h.settled_at_ms IS NULL)",
+            )?;
+            stmt.query_map([now], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?
+        };
+        let mut touched = Vec::new();
+        for (mission, key) in &due {
+            if fail_item_in(
+                &tx,
+                mission,
+                key,
+                "nobody finished this step on the site in time",
+                "live_timeout",
+                now,
+            )? && !touched.contains(mission)
+            {
+                touched.push(mission.clone());
+            }
+        }
+        tx.commit()?;
+        Ok(touched)
+    }
+
+    /// Delete settled hand-overs of ended missions older than `max_age_ms` (the budgets of a
+    /// running mission keep their rows).
+    ///
+    /// # Errors
+    /// SQLite failure.
+    pub fn prune_live_handovers(&self, now: i64, max_age_ms: i64) -> Result<usize> {
+        let conn = self.conn();
+        Ok(conn.execute(
+            "DELETE FROM mission_handovers WHERE settled_at_ms IS NOT NULL AND created_at_ms < ?1 \
+             AND mission_id IN (SELECT id FROM missions WHERE state IN ('done', 'failed', 'cancelled'))",
+            [now - max_age_ms.max(DAY_MS)],
+        )?)
     }
 }

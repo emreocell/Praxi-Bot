@@ -102,7 +102,7 @@ pub fn tools(
         "status":{"type":"string","enum":["doing","done","blocked","failed","skipped","todo"]},
         "result":{"type":"string","description":"Evidence of what was achieved (done)."},
         "error":{"type":"string","description":"What went wrong (failed)."},
-        "reason":{"type":"string","description":"What the owner must do or answer (blocked): 2FA code, payment, a question. A CAPTCHA is handed to the owner with browser_handover, not marked here. Phone/SMS verification needs the owner on the page: mark blocked with that reason."}
+        "reason":{"type":"string","description":"What the owner must do or answer (blocked): 2FA code, payment, a question. A CAPTCHA is handed to the owner with browser_handover, not marked here. A phone/SMS check only the owner can pass: mark blocked with that reason (it fails after 8 hours unless the owner finishes it)."}
     },"required":["key","status"]});
     let note_schema = json!({"type":"object","properties":{
         "kind":{"type":"string","enum":["decision","learned","warning"]},
@@ -421,7 +421,7 @@ impl MissionTool {
         );
         if live_page {
             s.push_str(
-                " The owner must finish this on the page (live view, Take control). Do not wait: take the next item now.",
+                " Only the owner can do this step, on the site itself (no page is kept for it, and nobody can release it but the owner); if it is not done within 8 hours the item fails. Do not retry it and do not wait: take the next item now.",
             );
         } else if it.status == ItemStatus::Blocked {
             s.push_str(" It is parked for the owner. Do not wait: take the next item now.");
@@ -793,7 +793,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(r.contains("live view") && r.contains("next item"), "{r}");
+        assert!(r.contains("8 hours") && r.contains("next item"), "{r}");
         let items = f.store.items(&f.mission, None).unwrap();
         assert_eq!(items[1].status, ItemStatus::Blocked);
         assert!(items[1].live_only);

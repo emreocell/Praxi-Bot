@@ -4123,13 +4123,14 @@ impl Shared {
     /// waits for the owner. The item the bot is working on is parked in the ledger
     /// (the owner finds it in the blocked list and the digest) and the session moves on.
     ///
-    /// A CAPTCHA is parked for the owner on the live page: the ledger row (keyed by the call
-    /// id, see [`missions::MissionStore::park_live_handover`]) outlives the session and a
-    /// restart, and the supervisor expires it; the page moves to a tab no run of the bot can
-    /// reach (or the bot's browser is locked, see [`builtin_tools::HandoverHub::park`]). Over
-    /// the caps the item is given up instead. A code is never parked with a card: the owner
-    /// finishes that step on the site.
-    #[allow(clippy::too_many_lines)] // Ledger row, held page, caps and give-ups, card, notice.
+    /// A CAPTCHA is parked for the owner on the live page. First the bot's whole browser is
+    /// locked ([`builtin_tools::HandoverHub::park`]): no browser call of any run of the bot
+    /// reaches it until the hand-over is settled, only the owner's live view. Then the ledger
+    /// records it with an absolute deadline ([`missions::MissionStore::park_live_handover`]);
+    /// the row outlives the session and a restart, and the supervisor expires it. Over a cap
+    /// or a budget the item is given up instead and the lock let go. A code is never parked
+    /// with a card: the owner finishes that step on the site.
+    #[allow(clippy::too_many_lines)] // Lock, ledger row, caps and give-ups, card, notice.
     async fn park_item_for_handover(
         self: &Arc<Self>,
         ctx: &RunCtx,
@@ -4146,29 +4147,11 @@ impl Shared {
         let store = self.mission_store.read().clone();
         let limit = self.cfg.mission_handover_timeout;
         let reason = format!("needs you on this page: a CAPTCHA on {site}");
-        let now = storage::now_ms();
-        let expires_at_ms =
-            now.saturating_add(i64::try_from(limit.as_millis()).unwrap_or(i64::MAX));
         let (call, run, bot) = (
             call_id.0.to_string(),
             ctx.run_id.to_string(),
             ctx.bot_id.to_string(),
         );
-        let parked = store.as_ref().map(|s| {
-            s.park_live_handover(
-                mission,
-                &missions::NewHandover {
-                    call_id: &call,
-                    bot_id: &bot,
-                    run_id: &run,
-                    kind: "captcha",
-                    reason: &reason,
-                    expires_at_ms,
-                },
-                self.cfg.max_parked_handovers_per_mission,
-                now,
-            )
-        });
         let give_up = |why: &str| {
             hub.disarm(&run);
             let reason = format!("a CAPTCHA on {site}; {why}");
@@ -4185,57 +4168,78 @@ impl Shared {
             );
             (mission_give_up_text(key.as_deref(), &reason), true)
         };
-        let item = match parked {
-            Some(Ok(missions::Park::Parked(item))) => item,
-            Some(Ok(missions::Park::NoSoleItem)) => {
-                // The page can only be kept for the item it stops: the model names it first.
-                hub.disarm(&run);
-                return (
-                    "Not waiting: this is a mission, and no single item is marked doing, so this CAPTCHA could not be parked for the owner. Mark the item of this site as doing with mission_item, then call browser_handover once more; if that is refused again, mark the item failed with the CAPTCHA as the error and take the next open item. Never try to solve the CAPTCHA.".to_owned(),
-                    true,
-                );
-            }
-            Some(Ok(missions::Park::OverCap)) => {
-                return give_up("this mission already has a page waiting for the owner");
-            }
-            Some(Err(_)) | None => return give_up("the page could not be kept for the owner"),
+        let Some(store) = store.clone() else {
+            return give_up("the page could not be kept for the owner");
         };
-        let until = std::time::Instant::now() + limit;
-        let page = match hub.park(&run, &call, &bot, until).await {
-            Ok(page) => page,
-            Err(refused) => {
-                // Nothing holds the page: the parked row is settled again, the item given up.
-                let why = match refused {
-                    builtin_tools::ParkRefused::BotBusy => {
-                        "this bot already keeps a page waiting for the owner"
+        // 1. Lock the bot's browser: from here on nothing of the bot moves the page.
+        if let Err(refused) = hub.park(&run, &call, &bot).await {
+            return give_up(match refused {
+                builtin_tools::ParkRefused::BotBusy => {
+                    "this bot's browser is already held for the owner on another page"
+                }
+                builtin_tools::ParkRefused::Full => {
+                    "the app already keeps as many pages for the owner as it allows"
+                }
+                builtin_tools::ParkRefused::NotArmed | builtin_tools::ParkRefused::PageGone => {
+                    "the page could not be kept for the owner"
+                }
+            });
+        }
+        // 2. Record it with its absolute deadline. Anything but a recorded row lets go of the
+        //    browser again (nothing in the ledger holds it).
+        let now = storage::now_ms();
+        let expires_at_ms =
+            now.saturating_add(i64::try_from(limit.as_millis()).unwrap_or(i64::MAX));
+        let parked = store.park_live_handover(
+            mission,
+            &missions::NewHandover {
+                call_id: &call,
+                bot_id: &bot,
+                run_id: &run,
+                kind: "captcha",
+                reason: &reason,
+                expires_at_ms,
+            },
+            self.cfg.max_parked_handovers_per_mission,
+            now,
+        );
+        let item = match parked {
+            Ok(missions::Park::Parked(item)) => {
+                hub.commit_parked(&call);
+                item
+            }
+            other => {
+                hub.release_parked(&call);
+                return match other {
+                    Ok(missions::Park::NoSoleItem) => (
+                        // The page can only be kept for the item it stops: the model names it first.
+                        "Not waiting: this is a mission, and no single item is marked doing, so this CAPTCHA could not be parked for the owner. Mark the item of this site as doing with mission_item, then call browser_handover once more; if that is refused again, mark the item failed with the CAPTCHA as the error and take the next open item. Never try to solve the CAPTCHA.".to_owned(),
+                        true,
+                    ),
+                    Ok(missions::Park::Exhausted { item, why }) => {
+                        // The budget is used up: the item failed in the ledger, nobody is asked.
+                        self.audit(
+                            ctx,
+                            "system",
+                            "handover.given_up",
+                            &json!({"call_id": call_id, "kind": kind, "site": card.site, "item": item, "reason": "budget"}),
+                        );
+                        (mission_give_up_text(Some(&item), &why), true)
                     }
-                    builtin_tools::ParkRefused::Full => {
-                        "the app already keeps as many pages for the owner as it allows"
+                    Ok(missions::Park::OverCap) => {
+                        give_up("this mission already has a page waiting for the owner")
                     }
-                    builtin_tools::ParkRefused::NotArmed => {
-                        "the page could not be kept for the owner"
+                    Ok(missions::Park::Parked(_)) | Err(_) => {
+                        give_up("the page could not be kept for the owner")
                     }
                 };
-                let reason = format!("a CAPTCHA on {site}; {why}");
-                if let Some(s) = &store {
-                    let _ = s.claim_live_handover(&call, now);
-                    let _ = s.finish_live_handover(&call, false, &reason, storage::now_ms());
-                }
-                self.audit(
-                    ctx,
-                    "system",
-                    "handover.given_up",
-                    &json!({"call_id": call_id, "kind": kind, "site": card.site, "item": item, "reason": why}),
-                );
-                return (mission_give_up_text(Some(&item), &reason), true);
             }
         };
-        let locked = page == builtin_tools::ParkedPage::Locked;
         self.audit(
             ctx,
             "system",
             "handover.parked",
-            &json!({"call_id": call_id, "kind": kind, "site": card.site, "item": item, "browser_locked": locked}),
+            &json!({"call_id": call_id, "kind": kind, "site": card.site, "item": item, "expires_at_ms": expires_at_ms}),
         );
         let tainted = self
             .root_run_id(ctx)
@@ -4260,13 +4264,10 @@ impl Shared {
                 bot_id: bot,
                 call_id,
                 site: site_shown,
-                browser_locked: locked,
             });
         }
         let mut text = mission_park_text(Some(&item), &reason);
-        if locked {
-            text.push_str(" The browser is held for the owner until then: do not use it; take an item that needs no browser, or end the session.");
-        }
+        text.push_str(" This bot's browser is locked for the owner until then: do not use it; take an item that needs no browser, or end the session.");
         (text, true)
     }
 
@@ -4474,6 +4475,9 @@ impl Shared {
                 "only a run the owner started at the desktop can hand a step over; tell the owner in your answer instead",
             );
         }
+        // A mission's CAPTCHA does not count against this per-run limit (a run over many sites
+        // must reach the later items); its budgets are kept in the mission ledger instead, per
+        // item, per mission and per day, and survive restarts.
         let mission_park = ctx.mission.clone();
         let skip_handover_limit = mission_park.is_some() && kind == HandoverKind::Captcha;
         if !skip_handover_limit {
@@ -4509,6 +4513,7 @@ impl Shared {
                 bot_id: ctx.bot_id.to_string(),
                 mission: None,
                 deadline: tokio::time::Instant::now() + limit,
+                lease: None,
             },
         );
         self.audit(

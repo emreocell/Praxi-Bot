@@ -51,7 +51,7 @@ impl World {
                 .collect::<Vec<_>>()
         );
         let book = self.sites.book.lock();
-        for host in [PLAIN, VERIFY, TWOFA] {
+        for host in [PLAIN, VERIFY, TWOFA, CAPTCHA] {
             let mine: Vec<_> = accounts.iter().filter(|a| a.site.contains(host)).collect();
             assert_eq!(mine.len(), 1, "one account for {host}: {accounts:#?}");
             let a = mine[0];
@@ -70,7 +70,7 @@ impl World {
                 "{host}: the site got the vault's password"
             );
         }
-        // The CAPTCHA site never got a sign-up, so there is nothing to keep two-factor for.
+        // The CAPTCHA site's sign-up keeps no two-factor key.
         assert!(
             accounts
                 .iter()
@@ -123,9 +123,9 @@ impl World {
         assert_eq!(parked.len(), 1, "{parked:#?}");
         assert_eq!(parked[0].detail["item"], CAPTCHA);
         assert_eq!(parked[0].detail["kind"], "captcha");
-        assert_eq!(
-            parked[0].detail["browser_locked"], false,
-            "the page moved to its own tab: the bot keeps its browser"
+        assert!(
+            audit.iter().any(|a| a.action == "handover.captcha_done"),
+            "the owner answered the hand-over"
         );
         for a in &audit {
             let decided = a.action.starts_with("approval.") || a.action.starts_with("secret.");
@@ -139,7 +139,8 @@ impl World {
     }
 
     /// The owner is told once: one terminal notice of the mission (and the same one on the push
-    /// stream the bridges read), with the counts and the reason the CAPTCHA site was given up.
+    /// stream the bridges read), with the counts: every site signed up, the CAPTCHA one after
+    /// the owner solved it on the page.
     pub async fn assert_one_report(&self, id: &str, items: &[Item]) -> OwnerNotice {
         // The notice is published right after the mission ends.
         let t0 = Instant::now();
@@ -168,24 +169,20 @@ impl World {
         let p = report.progress.expect("the report carries the counts");
         assert_eq!(
             (p.total, p.done, p.failed, p.blocked, p.skipped),
-            (4, 3, 0, 1, 0),
+            (4, 4, 0, 0, 0),
             "{report:#?}"
-        );
-        assert!(
-            !report.failed.is_empty() || !report.app_only.is_empty(),
-            "the CAPTCHA appears in the report: {report:#?}"
         );
         assert!(report.questions.is_empty(), "{report:#?}");
         assert_eq!(
             items.iter().filter(|i| i.status.as_str() == "done").count(),
-            3
+            4
         );
 
         // Telegram and Discord render the very same notice, in either language.
         for lang in [NoticeLang::En, NoticeLang::Tr] {
             for flavor in [Flavor::Plain, Flavor::Discord] {
                 let text = render(report, lang, flavor);
-                assert!(text.contains('3') && text.contains("CAPTCHA"), "{text}");
+                assert!(text.contains('4'), "{text}");
             }
         }
 
@@ -207,7 +204,7 @@ impl World {
             .map(|m| m.content)
             .collect();
         assert_eq!(reports.len(), 1, "{reports:#?}");
-        for part in ["3 done", "of 4", "CAPTCHA", CAPTCHA] {
+        for part in ["4 done", "of 4"] {
             assert!(
                 reports[0].contains(part),
                 "the report lacks {part:?}: {}",
@@ -216,9 +213,10 @@ impl World {
         }
         let digest = &detail["digest"];
         assert_eq!(digest["outcome"], "done", "{digest}");
-        assert_eq!(
-            digest["done_sample"].as_array().map(Vec::len),
-            Some(3),
+        assert!(
+            digest["done_sample"]
+                .as_array()
+                .is_some_and(|d| d.len() >= 3),
             "{digest}"
         );
 

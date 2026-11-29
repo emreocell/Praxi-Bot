@@ -130,6 +130,11 @@ fn open_keys(brief: &str) -> Vec<String> {
     keys
 }
 
+/// Whether the mission has a plan (from an earlier session, or made in this one).
+fn planned_already(brief: &str, planned: bool) -> bool {
+    planned || !brief.contains("THE LEDGER IS EMPTY")
+}
+
 impl SignupModel {
     pub fn new() -> std::sync::Arc<Self> {
         std::sync::Arc::new(Self {
@@ -245,7 +250,7 @@ impl SignupModel {
                     handled.insert(c.args["item"].as_str().unwrap_or_default().to_owned());
                     current = None;
                 }
-                // A CAPTCHA hand-over ends the item by code: the item is given up.
+                // A CAPTCHA hand-over parks the item for the owner on the page.
                 "browser_handover" => {
                     if let Some((k, _)) = current.take() {
                         handled.insert(k);
@@ -265,7 +270,18 @@ impl SignupModel {
                 _ => {}
             }
         }
+        // A CAPTCHA waits for the owner: the bot's whole browser is locked until the owner
+        // answers, so no site is started meanwhile (the brief and the hand-over result say so).
+        let locked = brief.contains("needs you on this page")
+            || calls
+                .iter()
+                .any(|c| c.name == "browser_handover" && c.result.contains("locked for the owner"));
         let Some((key, at)) = current else {
+            if locked && planned_already(brief, planned) {
+                return say(
+                    "The browser is held for the owner on the CAPTCHA page; the other sites wait for it.",
+                );
+            }
             if brief.contains("THE LEDGER IS EMPTY") && !planned {
                 let mut seen = Vec::new();
                 for h in [PLAIN, VERIFY, CAPTCHA, TWOFA] {
@@ -295,7 +311,7 @@ impl SignupModel {
             {
                 return call(
                     "mission_complete",
-                    &json!({"summary": "Signed up on the sites that allow it; one was given up (CAPTCHA)."}),
+                    &json!({"summary": "Signed up on all four sites; the owner solved the CAPTCHA on one."}),
                 );
             }
             return say("Done for now: everything I could reach is in the ledger.");
@@ -306,6 +322,19 @@ impl SignupModel {
             .lines()
             .any(|l| l.contains(&format!("- \"{key}\"")) && l.contains("a mail that matches"));
         let since = &calls[at + 1..];
+        // The owner solved the CAPTCHA on the page the bot left open: continue from that page.
+        let owner_finished = brief.lines().any(|l| {
+            l.contains(&format!("- \"{key}\"")) && l.contains("The owner finished the CAPTCHA")
+        });
+        if owner_finished {
+            return match since.len() {
+                0 => call("browser_snapshot", &json!({})),
+                _ => call(
+                    "mission_item",
+                    &json!({"key": key, "status": "done", "result": evidence(&since[0].result)}),
+                ),
+            };
+        }
         if woken {
             // The wake brief says how: open the site, then ask the inbox once for that site.
             return match since.len() {

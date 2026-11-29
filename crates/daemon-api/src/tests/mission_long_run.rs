@@ -378,8 +378,8 @@ impl Tool for CaptchaTool {
     }
 }
 
-/// The page the CAPTCHA is on. It cannot keep a page apart, so a parked CAPTCHA locks the
-/// bot's browser instead (see `HandoverHub::park`).
+/// The page the CAPTCHA is on. A parked CAPTCHA locks the bot's whole browser (see
+/// `HandoverHub::park`).
 struct CaptchaPage;
 
 #[async_trait]
@@ -737,9 +737,10 @@ async fn a_captcha_parks_one_item_the_rest_continue_and_the_mission_waits_for_th
     // The parked row outlives the sessions; the mission's supervisor expires it.
     let call_id = parked.detail["call_id"].as_str().unwrap().to_owned();
     assert!(w.store.live_handover(&call_id).unwrap().is_some());
-    builtin_tools::handover_hub()
-        .release_parked(&call_id, false)
-        .await;
+    // The bot's browser stays locked for the owner after the sessions ended.
+    let bot = w.store.get(&id).unwrap().unwrap().bot_id;
+    assert!(builtin_tools::handover_hub().browser_locked(&bot));
+    builtin_tools::handover_hub().release_parked(&call_id);
 }
 
 #[tokio::test(flavor = "multi_thread")]

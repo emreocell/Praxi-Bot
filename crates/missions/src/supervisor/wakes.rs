@@ -34,7 +34,8 @@ pub struct WakePass {
     pub probes: u32,
     /// Missions moved back to `running`.
     pub released: u32,
-    /// Parked live hand-overs that ran out, or that nothing waits on any more.
+    /// Parked live hand-overs that ran out or that nothing waits on any more, and missions with
+    /// a live step that ran out.
     pub handovers_expired: u32,
 }
 
@@ -78,17 +79,23 @@ impl Supervisor {
         self.store.requeue_orphan_waiting(now)?;
         self.prune_old(now);
 
-        // A CAPTCHA nobody finished on the page in time: its item fails, the page is let go.
+        // A CAPTCHA nobody finished on the page in time: its item fails. One whose item the
+        // owner settled by hand, or whose mission ended: nothing waits on it any more. A code or
+        // a phone check left for the owner that ran out: its item fails.
         for h in self.store.expire_live_handovers(now)? {
             pass.handovers_expired += 1;
-            self.handover_ended(&h, false);
+            touched.insert(h.mission_id);
         }
-        // One whose item the owner settled by hand, or whose mission ended: nothing waits on
-        // its page any more, so the bot's browser is not held (or locked) for it.
-        for (h, give_back) in self.store.settle_orphan_live_handovers()? {
+        for h in self.store.settle_orphan_live_handovers(now)? {
             pass.handovers_expired += 1;
-            self.handover_ended(&h, give_back);
+            touched.insert(h.mission_id);
         }
+        for id in self.store.expire_live_items(now)? {
+            pass.handovers_expired += 1;
+            touched.insert(id);
+        }
+        // Browsers stay locked until the ledger settled their hand-over; then they are let go.
+        self.sweep_handovers();
 
         for w in self.store.due_timers(now)? {
             if self
@@ -169,7 +176,7 @@ impl Supervisor {
         for id in &touched {
             self.changed(id);
         }
-        if pass.released > 0 {
+        if pass.released > 0 || pass.handovers_expired > 0 {
             self.wake();
         }
         Ok(pass)
@@ -185,6 +192,9 @@ impl Supervisor {
         self.last_prune_ms.store(now, Ordering::Relaxed);
         if let Err(e) = self.store.prune_wakes(now, WAKE_RETENTION_MS) {
             tracing::warn!("missions: pruning old waits failed: {e}");
+        }
+        if let Err(e) = self.store.prune_live_handovers(now, WAKE_RETENTION_MS) {
+            tracing::warn!("missions: pruning old hand-overs failed: {e}");
         }
     }
 

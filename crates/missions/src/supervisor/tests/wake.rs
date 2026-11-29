@@ -761,15 +761,17 @@ async fn without_a_mailbox_probe_a_mail_wait_only_times_out() {
 }
 
 #[tokio::test]
-async fn the_wake_pass_expires_parked_handovers_and_lets_go_of_pages_nothing_waits_on() {
-    let w = world(sites(2), Budgets::default(), signup_then_finish);
-    let ended: Arc<Mutex<Vec<(String, bool)>>> = Arc::default();
-    let seen = Arc::clone(&ended);
-    w.sup.set_handover_ended_hook(Arc::new(move |h, give_back| {
-        seen.lock().push((h.call_id.clone(), give_back));
+async fn the_wake_pass_expires_parked_handovers_and_sweeps_the_locks_after_the_ledger() {
+    let w = world(sites(3), Budgets::default(), signup_then_finish);
+    // What the daemon's sweep sees: the hand-overs still open when it runs.
+    let swept: Arc<Mutex<Vec<Vec<String>>>> = Arc::default();
+    let seen = Arc::clone(&swept);
+    let store = Arc::clone(&w.store);
+    w.sup.set_handover_sweep_hook(Arc::new(move || {
+        seen.lock().push(store.open_live_handovers().unwrap());
     }));
     let now = w.clock.now_ms();
-    for (i, key) in ["site-0.example", "site-1.example"].into_iter().enumerate() {
+    let doing = |key: &str| {
         w.store
             .update_item(
                 &w.mission,
@@ -782,6 +784,9 @@ async fn the_wake_pass_expires_parked_handovers_and_lets_go_of_pages_nothing_wai
                 now,
             )
             .unwrap();
+    };
+    for (i, key) in ["site-0.example", "site-1.example"].into_iter().enumerate() {
+        doing(key);
         let call = format!("call-{i}");
         let parked = w
             .store
@@ -801,9 +806,15 @@ async fn the_wake_pass_expires_parked_handovers_and_lets_go_of_pages_nothing_wai
             .unwrap();
         assert_eq!(parked, crate::Park::Parked(key.to_owned()));
     }
+    // A phone check left for the owner, without a page.
+    doing("site-2.example");
+    w.store
+        .block_sole_doing_item(&w.mission, "phone verification by SMS", true, now)
+        .unwrap();
     assert_eq!(w.sup.wake_pass().await.unwrap().handovers_expired, 0);
+    assert_eq!(swept.lock().last().unwrap().len(), 2);
 
-    // The owner skips one by hand: its page is closed at the next pass, the item stays skipped.
+    // The owner skips one by hand: its row is settled at the next pass, then swept.
     w.store
         .update_item(
             &w.mission,
@@ -817,13 +828,18 @@ async fn the_wake_pass_expires_parked_handovers_and_lets_go_of_pages_nothing_wai
         )
         .unwrap();
     assert_eq!(w.sup.wake_pass().await.unwrap().handovers_expired, 1);
-    assert_eq!(*ended.lock(), vec![("call-0".to_owned(), false)]);
+    assert_eq!(*swept.lock().last().unwrap(), vec!["call-1".to_owned()]);
     assert_eq!(w.item("site-0.example").status, ItemStatus::Skipped);
 
-    // The other runs out: its item fails and its page is closed, by the supervisor alone.
+    // The other runs out: its item fails by the supervisor alone, and nothing stays locked.
     w.advance(61 * MIN);
     assert_eq!(w.sup.wake_pass().await.unwrap().handovers_expired, 1);
-    assert_eq!(ended.lock().last(), Some(&("call-1".to_owned(), false)));
+    assert_eq!(swept.lock().last().unwrap().as_slice(), [] as [String; 0]);
     assert_eq!(w.item("site-1.example").status, ItemStatus::Failed);
     assert!(w.store.live_handover("call-1").unwrap().is_none());
+
+    // The phone check runs out after its own deadline.
+    w.advance(8 * 60 * MIN);
+    assert_eq!(w.sup.wake_pass().await.unwrap().handovers_expired, 1);
+    assert_eq!(w.item("site-2.example").status, ItemStatus::Failed);
 }

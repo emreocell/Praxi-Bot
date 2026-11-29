@@ -37,7 +37,6 @@ mod capture;
 pub mod files;
 #[cfg(test)]
 mod files_tests;
-mod held;
 pub(crate) mod payment;
 mod pointer;
 #[cfg(test)]
@@ -437,16 +436,13 @@ pub trait BrowserDriver: Send + Sync {
     fn live_view_attached(&self) -> Option<bool> {
         None
     }
-    /// Take the page this call is on away from the bot into a tab held under `key` (a
-    /// mission's CAPTCHA waiting for the owner): it leaves the tab list of every run of this
-    /// bot, the bot goes on in a fresh tab, and the live view shows the held page. The returned
-    /// driver reaches only the held page. `Err`: this browser cannot keep a page apart.
-    async fn hold_page(&self, _key: &str) -> Result<Arc<dyn BrowserDriver>, String> {
-        Err("this browser cannot keep a page apart".into())
+    /// A mission's CAPTCHA waits for the owner on the page this call is on (the bot's browser is
+    /// locked meanwhile): make that page the bot's main tab, the one the live view shows and the
+    /// next session continues on. A subagent's tab takes that place and the subagent gets a
+    /// fresh tab. `Err`: the browser is gone.
+    async fn show_to_owner(&self) -> Result<(), String> {
+        Ok(())
     }
-    /// Let go of the page held under `key`: `give_back` makes it an ordinary tab of the bot
-    /// again (the owner finished on it), otherwise it is closed.
-    async fn release_held_page(&self, _key: &str, _give_back: bool) {}
 }
 
 /// The last line of a browser tool result: whether the user can see the page.
@@ -532,9 +528,6 @@ struct Session {
     /// first. The top-level run keeps `page`; a lane's page is swapped into
     /// `page` for the length of one driver call (see [`with_session!`]).
     lanes: Vec<(String, Page)>,
-    /// Pages held for the owner under a hand-over key (see [`BrowserDriver::hold_page`]):
-    /// no run's tab list or browser call reaches them.
-    held: Vec<(String, Page)>,
     profile: Option<String>,
     headless: bool,
     last_work: tokio::time::Instant,
@@ -556,6 +549,9 @@ struct SessionExtra {
     /// changes when a tab is activated).
     tab_order: Vec<String>,
 }
+
+/// Said when the bot's browser is locked for the owner (a mission's CAPTCHA).
+pub(crate) const BROWSER_HELD: &str = "this bot's browser is held for the owner, who has to finish a CAPTCHA on one of its pages; no browser call of this bot runs until the owner answers or the hand-over expires: work on something that needs no browser, or end this session";
 
 /// The whole browser start (spawn, debugging endpoint, first tab) gets this long
 /// per attempt. Without it a stuck start plus the one relaunch outlasted the
@@ -883,7 +879,6 @@ impl CdpDriver {
                 headless,
                 last_work: tokio::time::Instant::now(),
                 lanes: Vec::new(),
-                held: Vec::new(),
                 extra: SessionExtra::default(),
             });
         }
@@ -917,7 +912,6 @@ impl CdpDriver {
             headless,
             last_work: tokio::time::Instant::now(),
             lanes: Vec::new(),
-            held: Vec::new(),
             extra: SessionExtra::default(),
         })
     }
@@ -1141,8 +1135,6 @@ impl CdpDriver {
             }
         }
         pages.sort_by_key(|t| order.iter().position(|id| *id == t.target_id));
-        // A page held for the owner is nobody's tab.
-        pages.retain(|t| !sess.held.iter().any(|(_, p)| p.target_id() == t.target_id));
         if current_lane().is_some() {
             let own = sess.page.target_id().to_string();
             pages.retain(|t| t.target_id == own);
@@ -1353,12 +1345,30 @@ macro_rules! with_session {
 
 #[async_trait]
 impl BrowserDriver for CdpDriver {
-    async fn hold_page(&self, key: &str) -> Result<Arc<dyn BrowserDriver>, String> {
-        self.hold_current_page(key).await
-    }
-
-    async fn release_held_page(&self, key: &str, give_back: bool) {
-        self.release_held(key, give_back).await;
+    async fn show_to_owner(&self) -> Result<(), String> {
+        let mut guard = self.session.lock().await;
+        let sess = guard.as_mut().ok_or("the browser is not running")?;
+        if !Self::session_alive(sess) {
+            return Err("the browser was closed".into());
+        }
+        if let Some(lane) = current_lane() {
+            let i = sess
+                .lanes
+                .iter()
+                .position(|(name, _)| *name == lane)
+                .ok_or("this run has no tab of its own")?;
+            let fresh = sess.browser.new_page("about:blank").await.map_err(s)?;
+            sess.page = std::mem::replace(&mut sess.lanes[i].1, fresh);
+        }
+        sess.extra.home_tab = Some(sess.page.target_id().to_owned());
+        let _ = sess.page.bring_to_front().await;
+        if let Some(view) = &self.view
+            && view.attach_page(&sess.page).is_err()
+        {
+            let _ = view.detach_to_idle().await;
+            let _ = view.attach_page(&sess.page);
+        }
+        Ok(())
     }
 
     fn on_desktop(&self) -> bool {
@@ -2228,13 +2238,15 @@ impl Shared {
                 views.register(target.clone());
                 cdp.view = Some(target);
             }
-            if let Some(gate) = self.control.clone() {
-                let bot_id = id.to_owned();
-                cdp.set_activity_probe(Arc::new(move || {
-                    gate.computer_in_use_for_bot(&bot_id)
-                        || crate::handover::handover_hub().browser_hold_active(&bot_id)
-                }));
-            }
+            // A page held for the owner keeps the browser open, with or without a control gate.
+            let gate = self.control.clone();
+            let bot_id = id.to_owned();
+            cdp.set_activity_probe(Arc::new(move || {
+                crate::handover::handover_hub().browser_locked(&bot_id)
+                    || gate
+                        .as_ref()
+                        .is_some_and(|g| g.computer_in_use_for_bot(&bot_id))
+            }));
             let cdp = Arc::new(cdp);
             managed.peers.lock().insert(id.into(), Arc::downgrade(&cdp));
             Arc::new(Shared {
@@ -4261,16 +4273,15 @@ impl BrowserTool {
     }
 
     async fn call_in_lane(&self, ctx: &ToolContext, input: Value) -> Result<ToolOutput, ToolError> {
-        // A mission's CAPTCHA waits for the owner on this bot's page and the browser could not
-        // keep that page apart: nothing of the bot may touch the browser until it ends.
+        // A mission's CAPTCHA waits for the owner on this bot's page: the bot's whole browser
+        // (every tab, the profile's cookies and storage) is the owner's until the hand-over is
+        // settled. Every browser tool of every run of the bot stops here.
         if ctx
             .bot_id
             .as_deref()
             .is_some_and(|bot| crate::handover::handover_hub().browser_locked(bot))
         {
-            return Err(exec_err(
-                "the browser is held for the owner, who has to finish a CAPTCHA on its page; do not use the browser until then: work on something that needs no browser, or end this session",
-            ));
+            return Err(exec_err(BROWSER_HELD));
         }
         if self
             .shared
@@ -6447,7 +6458,6 @@ mod tests {
             headless: true,
             last_work: tokio::time::Instant::now(),
             lanes: Vec::new(),
-            held: Vec::new(),
             extra: SessionExtra::default(),
         });
         let active = Arc::new(std::sync::atomic::AtomicBool::new(true));
@@ -6531,54 +6541,39 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_held_page_leaves_every_tab_list_and_the_bot_goes_on_in_a_fresh_tab() {
+    async fn a_page_shown_to_the_owner_becomes_the_main_tab_also_from_a_subagent_tab() {
         let server = FakeCdp::start();
         let dir = tempfile::tempdir().unwrap();
         let driver = CdpDriver::new(BrowserSettings::isolated(dir.path()));
         *driver.session.lock().await = Some(session_for(&server).await);
-        let current = async || -> String {
-            let id: Result<String, String> = async {
-                with_session!(driver, None, false, |sess| {
-                    Ok::<String, browser_cdp::Error>(sess.page.target_id().to_string())
+        let page_in = async |lane: Option<&str>| -> String {
+            let id: Result<String, String> = BROWSER_LANE
+                .scope(lane.map(str::to_owned), async {
+                    with_session!(driver, None, false, |sess| {
+                        Ok::<String, browser_cdp::Error>(sess.page.target_id().to_string())
+                    })
                 })
-            }
-            .await;
+                .await;
             id.unwrap()
         };
-        assert_eq!(current().await, "t1");
-        let held = driver.hold_page("call-1").await.unwrap();
-        // The bot is on a fresh tab now; the held one is in nobody's list.
-        let fresh = current().await;
-        assert_ne!(fresh, "t1");
+        assert_eq!(page_in(None).await, "t1");
+        // A subagent's CAPTCHA tab becomes the main tab; the subagent gets a fresh one.
+        let lane_tab = page_in(Some("run-a")).await;
+        assert_ne!(lane_tab, "t1");
+        BROWSER_LANE
+            .scope(Some("run-a".to_owned()), driver.show_to_owner())
+            .await
+            .unwrap();
+        assert_eq!(page_in(None).await, lane_tab);
+        assert_ne!(page_in(Some("run-a")).await, lane_tab);
         {
-            let mut guard = driver.session.lock().await;
-            let sess = guard.as_mut().unwrap();
-            let listed = driver.tab_pages(sess).await.unwrap();
-            assert!(listed.iter().all(|t| t.target_id != "t1"), "{listed:?}");
-            assert_eq!(sess.held.len(), 1);
-            assert_eq!(sess.extra.home_tab.as_deref(), Some(fresh.as_str()));
+            let guard = driver.session.lock().await;
+            let sess = guard.as_ref().unwrap();
+            assert_eq!(sess.extra.home_tab.as_deref(), Some(lane_tab.as_str()));
         }
-        // The held page's handle reads it but cannot act on it.
-        assert!(held.capture_epoch().await.is_some());
-        assert!(held.click("e1").await.is_err());
-        assert!(held.open("https://example.com", None).await.is_err());
-        assert!(
-            driver.hold_page("call-1").await.is_err(),
-            "one page per key"
-        );
-        // Given back, it is an ordinary tab of the bot again.
-        driver.release_held_page("call-1", true).await;
-        assert!(
-            driver
-                .session
-                .lock()
-                .await
-                .as_ref()
-                .unwrap()
-                .held
-                .is_empty()
-        );
-        assert!(held.capture_epoch().await.is_none(), "the handle is dead");
+        // From the main tab nothing moves.
+        driver.show_to_owner().await.unwrap();
+        assert_eq!(page_in(None).await, lane_tab);
         server.kill();
     }
 
@@ -6638,7 +6633,6 @@ mod tests {
             headless: true,
             last_work: tokio::time::Instant::now(),
             lanes: Vec::new(),
-            held: Vec::new(),
             extra: SessionExtra::default(),
         });
         driver.set_takeover_pin(true);
@@ -6687,7 +6681,6 @@ mod tests {
             headless: true,
             last_work: tokio::time::Instant::now(),
             lanes: Vec::new(),
-            held: Vec::new(),
             extra: SessionExtra::default(),
         });
         // Connected over real I/O; from here the clock is frozen and advanced by hand.
@@ -6746,7 +6739,6 @@ mod tests {
             headless: true,
             last_work: tokio::time::Instant::now(),
             lanes: Vec::new(),
-            held: Vec::new(),
             extra: SessionExtra::default(),
         });
         tokio::time::pause();
@@ -6819,7 +6811,6 @@ mod tests {
             headless: true,
             last_work: tokio::time::Instant::now(),
             lanes: Vec::new(),
-            held: Vec::new(),
             extra: SessionExtra::default(),
         });
         let tools = tools(drv, dir.path(), None);
@@ -6877,7 +6868,6 @@ mod tests {
             headless: true,
             last_work: tokio::time::Instant::now(),
             lanes: Vec::new(),
-            held: Vec::new(),
             extra: SessionExtra::default(),
         });
         let tools = tools(
@@ -6959,7 +6949,6 @@ mod tests {
             headless: true,
             last_work: tokio::time::Instant::now(),
             lanes: Vec::new(),
-            held: Vec::new(),
             extra: SessionExtra::default(),
         }
     }
@@ -7140,7 +7129,6 @@ mod tests {
                 headless: true,
                 last_work: tokio::time::Instant::now(),
                 lanes: Vec::new(),
-                held: Vec::new(),
                 extra: SessionExtra::default(),
             });
             // Delete the bot.

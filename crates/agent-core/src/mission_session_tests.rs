@@ -37,6 +37,16 @@ impl Tool for CaptchaTool {
         &self.0
     }
     async fn call(&self, ctx: &ToolContext, _: Value) -> Result<ToolOutput, ToolError> {
+        // As the real tool: a browser held for the owner refuses every browser call of the bot.
+        if ctx
+            .bot_id
+            .as_deref()
+            .is_some_and(|b| builtin_tools::handover_hub().browser_locked(b))
+        {
+            return Err(ToolError::Execution(
+                "this bot's browser is held for the owner".into(),
+            ));
+        }
         // As the real tool: the page is checked and the request armed for the run.
         builtin_tools::handover_hub().arm(
             &ctx.run_id,
@@ -58,8 +68,8 @@ impl Tool for CaptchaTool {
     }
 }
 
-/// The page the CAPTCHA is on. It cannot keep a page apart, so a parked CAPTCHA locks the
-/// bot's browser instead (see `HandoverHub::park`).
+/// The page the CAPTCHA is on. A parked CAPTCHA locks the bot's whole browser (see
+/// `HandoverHub::park`).
 struct CaptchaPage;
 
 #[async_trait]
@@ -1356,14 +1366,13 @@ async fn a_captcha_parks_only_that_item_and_the_session_carries_on() {
         (row.item.as_str(), row.kind.as_str()),
         ("a.example", "captcha")
     );
-    // This fake browser cannot keep a page apart, so the bot's browser is locked (and the
-    // model was told so) until the owner answers.
-    assert_eq!(parked.detail["browser_locked"], true);
+    assert!(parked.detail["expires_at_ms"].as_i64().unwrap() > 0);
+    // The bot's whole browser is locked (and the model was told so) until the owner answers.
     assert!(builtin_tools::handover_hub().browser_locked(&w.env.bot.to_string()));
     assert!(
         tools
             .iter()
-            .any(|t| t.contains("browser is held for the owner")),
+            .any(|t| t.contains("browser is locked for the owner")),
         "{tools:?}"
     );
     // The session ended: the parked request is still armed under its call id.
@@ -1373,15 +1382,104 @@ async fn a_captcha_parks_only_that_item_and_the_session_carries_on() {
         ))
         .is_some()
     );
-    builtin_tools::handover_hub()
-        .release_parked(&call_id, false)
-        .await;
+    // The owner answers: the ledger settles first, then the browser is let go.
+    let id = protocol::ToolCallId(uuid::Uuid::parse_str(&call_id).unwrap());
+    let info = lp.claim_handover(id).expect("claimed");
+    assert!(info.lease.is_some());
+    assert!(lp.claim_handover(id).is_none(), "one answer at a time");
+    let settled = lp.finish_parked_handover(id, &info, true).unwrap();
+    assert!(
+        matches!(settled, missions::Settle::Released(_)),
+        "{settled:?}"
+    );
     assert!(!builtin_tools::handover_hub().browser_locked(&w.env.bot.to_string()));
+    let a = w
+        .store
+        .items(&w.mission, None)
+        .unwrap()
+        .into_iter()
+        .find(|i| i.key == "a.example")
+        .unwrap();
+    assert_eq!(a.status, ItemStatus::Todo);
+    assert!(a.owner_answer.as_deref().unwrap().contains("main tab"));
+    // A second settlement with the same lease changes nothing.
+    assert_eq!(
+        lp.finish_parked_handover(id, &info, true).unwrap(),
+        missions::Settle::Lost
+    );
 }
 
 #[tokio::test]
-async fn captcha_parks_never_use_up_the_per_run_handover_limit_and_are_capped_per_mission() {
-    let keys = ["a.example", "b.example", "c.example", "d.example"];
+async fn a_failed_settlement_keeps_the_browser_locked_and_the_sweep_lets_go_after_the_ledger() {
+    let w = world(&["a.example"]);
+    let fake = Fake::new(vec![
+        calls(&[(
+            "c0",
+            "mission_item",
+            json!({"key": "a.example", "status": "doing"}),
+        )]),
+        calls(&[("c1", "browser_handover", json!({"kind": "captcha"}))]),
+        text("Parked."),
+    ]);
+    let lp = lp(&w, &fake);
+    let run = lp
+        .run_mission_session(w.env.chat, &w.mission, "brief")
+        .unwrap();
+    assert_eq!(lp.wait(run).await.unwrap(), RunState::Succeeded);
+    let bot = w.env.bot.to_string();
+    let audit = w.env.storage.list_audit(w.env.user).unwrap();
+    let call_id = audit
+        .iter()
+        .find(|a| a.action == "handover.parked")
+        .expect("parked")
+        .detail["call_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let id = protocol::ToolCallId(uuid::Uuid::parse_str(&call_id).unwrap());
+    // An answer whose lease is not the current one settles nothing and unlocks nothing.
+    let mut info = lp.claim_handover(id).expect("claimed");
+    let token = info.lease.unwrap();
+    info.lease = Some(token + 1);
+    assert_eq!(
+        lp.finish_parked_handover(id, &info, true).unwrap(),
+        missions::Settle::Lost
+    );
+    assert!(builtin_tools::handover_hub().browser_locked(&bot));
+    // The sweep leaves an open hand-over locked.
+    lp.sweep_parked_handovers();
+    assert!(builtin_tools::handover_hub().browser_locked(&bot));
+    // The ledger settles it without the answer (the owner skipped the item by hand): the
+    // sweep lets go of the browser only now.
+    info.lease = Some(token);
+    lp.restore_handover(id, info);
+    w.store
+        .update_item(
+            &w.mission,
+            "a.example",
+            &missions::ItemUpdate {
+                status: Some(ItemStatus::Skipped),
+                ..missions::ItemUpdate::default()
+            },
+            true,
+            storage::now_ms(),
+        )
+        .unwrap();
+    assert_eq!(
+        w.store
+            .settle_orphan_live_handovers(storage::now_ms())
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(builtin_tools::handover_hub().browser_locked(&bot));
+    lp.sweep_parked_handovers();
+    assert!(!builtin_tools::handover_hub().browser_locked(&bot));
+}
+
+#[tokio::test]
+async fn after_a_captcha_park_the_bot_browser_is_locked_and_later_sites_wait() {
+    let keys = ["a.example", "b.example", "c.example"];
     let w = world(&keys);
     // Every site throws a CAPTCHA; the limit allows two handovers per run.
     let mut script = Vec::new();
@@ -1397,40 +1495,44 @@ async fn captcha_parks_never_use_up_the_per_run_handover_limit_and_are_capped_pe
             json!({"kind": "captcha"}),
         )]));
     }
-    script.push(text("Done: every site needed a person."));
+    script.push(text("Done: the browser is held for the owner."));
     let fake = Fake::new(script);
     let lp = lp_with(&w, &fake, |c| c.max_handovers_per_run = 2);
     let run = lp
         .run_mission_session(w.env.chat, &w.mission, "brief")
         .unwrap();
     assert_eq!(lp.wait(run).await.unwrap(), RunState::Succeeded);
-    // One page per mission waits for the owner; the other CAPTCHA sites are given up (the
-    // report lists them) instead of piling up held pages and notices.
+    // One page waits for the owner and locks the bot's browser; the later sites cannot reach
+    // the browser, so nothing more is parked or given up: they wait for a later session.
     let blocked = w
         .store
         .items(&w.mission, Some(ItemStatus::Blocked))
         .unwrap();
     assert_eq!(blocked.len(), 1, "{blocked:?}");
     assert!(blocked[0].live_only);
-    let failed = w.store.items(&w.mission, Some(ItemStatus::Failed)).unwrap();
-    assert_eq!(failed.len(), 3, "{failed:?}");
-    assert!(failed.iter().all(|i| {
-        i.last_error
-            .as_deref()
+    assert_eq!(
+        w.store
+            .items(&w.mission, Some(ItemStatus::Failed))
             .unwrap()
-            .contains("already has a page waiting")
-    }));
-    let tools = crate::tests::tool_messages(&without_ledger(fake.request(8)));
+            .len(),
+        0
+    );
+    let tools = crate::tests::tool_messages(&without_ledger(fake.request(6)));
+    assert!(
+        tools.iter().any(|t| t.contains("held for the owner")),
+        "{tools:?}"
+    );
     assert!(
         !tools.iter().any(|t| t.contains("asked for help too often")),
         "{tools:?}"
     );
     let audit = w.env.storage.list_audit(w.env.user).unwrap();
-    for a in audit.iter().filter(|a| a.action == "handover.parked") {
-        builtin_tools::handover_hub()
-            .release_parked(a.detail["call_id"].as_str().unwrap(), false)
-            .await;
-    }
+    let parked: Vec<_> = audit
+        .iter()
+        .filter(|a| a.action == "handover.parked")
+        .collect();
+    assert_eq!(parked.len(), 1);
+    builtin_tools::handover_hub().release_parked(parked[0].detail["call_id"].as_str().unwrap());
 }
 
 #[tokio::test]

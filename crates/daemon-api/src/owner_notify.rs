@@ -739,14 +739,9 @@ impl AppState {
             failed: p.failed,
             skipped: p.skipped,
         });
-        let locked = if notice.browser_locked {
-            " The bot's browser is locked until you answer."
-        } else {
-            ""
-        };
         d.app_only.push(clip(
             &format!(
-                "{}: a CAPTCHA needs you on the page ({}). Open Live view for {bot_name}, press Take control, solve it, then press Done on the hand-over card.{locked}",
+                "{}: a CAPTCHA needs you on the page ({}). Open Live view for {bot_name}, press Take control, solve it, then press Done on the hand-over card. The bot's browser is locked until you answer or the hand-over runs out.",
                 scrubbed(&notice.item, 80),
                 scrubbed(&notice.site, 80),
             ),
