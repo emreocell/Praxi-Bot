@@ -805,7 +805,20 @@ fn read_value(env_var: Option<&str>, prompt: &str) -> Result<SecretValue> {
 static SERVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn main() {
+    #[cfg(unix)]
+    {
+        // Let closed pipes terminate quietly instead of panicking in writeln!.
+        #[allow(unsafe_code)]
+        unsafe {
+            libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+        }
+    }
     if let Err(e) = run() {
+        if e.downcast_ref::<std::io::Error>()
+            .is_some_and(|io| io.kind() == std::io::ErrorKind::BrokenPipe)
+        {
+            std::process::exit(0);
+        }
         if SERVING.load(std::sync::atomic::Ordering::Relaxed) {
             let reason = if e.to_string().contains("no usable provider") {
                 "no usable provider"
@@ -967,9 +980,13 @@ fn run() -> Result<()> {
         } => return mcp_serve::run(&cli, args, &data_dir),
         Command::Token { action } => {
             let client = make_client(&cli, &data_dir)?;
-            let result =
-                current_thread_runtime()?.block_on(mcp_serve::token_command(&client, action))?;
-            println!("{}", serde_json::to_string_pretty(&result)?);
+            let json = cli.json;
+            current_thread_runtime()?.block_on(mcp_serve::token_command(
+                &client,
+                action,
+                json,
+                &mut std::io::stdout(),
+            ))?;
             return Ok(());
         }
         Command::Serve { .. } => return run_serve(&cli, command, &data_dir),
@@ -1074,7 +1091,7 @@ fn run() -> Result<()> {
     };
 
     match command {
-        Command::Setup(c) => run_setup(c, &env),
+        Command::Setup(c) => run_setup(c, &env, &cli),
         Command::Backup { action } => backup_cmd::run(
             action,
             &data_dir,
@@ -1492,8 +1509,8 @@ fn make_client(cli: &Cli, data_dir: &std::path::Path) -> Result<Client> {
 
 fn no_verified_daemon() -> Box<dyn std::error::Error> {
     client::fail(
-        client::exit::AUTH,
-        "no verified Praxi daemon for this data directory (its recorded process must own the          loopback port, run as you and be this `bot` binary); start `bot serve`, or set          `BOT_API_TOKEN` with `--url` to a daemon you trust",
+        client::exit::UNREACHABLE,
+        "no verified Praxi daemon for this data directory (its recorded process must own the loopback port, run as you and be this `bot` binary); start `bot serve`, or set `BOT_API_TOKEN` with `--url` to a daemon you trust",
     )
 }
 
@@ -1966,7 +1983,7 @@ async fn run_schedules(
     }
 }
 
-fn run_setup(c: &SetupCmd, env: &SetupEnv<'_>) -> Result<()> {
+fn run_setup(c: &SetupCmd, env: &SetupEnv<'_>, cli: &Cli) -> Result<()> {
     let plan = if let Some(provider) = &c.provider {
         let args = SetupArgs {
             provider: provider.clone(),
@@ -2014,6 +2031,27 @@ fn run_setup(c: &SetupCmd, env: &SetupEnv<'_>) -> Result<()> {
     if let Some(hint) = import_cmd::setup_hint(env.data_dir) {
         println!("{hint}");
     }
+    reload_providers_if_daemon_running(cli, env.data_dir)?;
+    Ok(())
+}
+
+/// Pick up `providers.toml` without making the user restart `bot serve`.
+fn reload_providers_if_daemon_running(cli: &Cli, data_dir: &std::path::Path) -> Result<()> {
+    let Ok(Some(_)) = recorded_daemon(data_dir) else {
+        return Ok(());
+    };
+    let Ok(client) = make_client(cli, data_dir) else {
+        return Ok(());
+    };
+    let Some(key) = client.owner_key() else {
+        return Ok(());
+    };
+    let _ = current_thread_runtime()?.block_on(client.request_owner(
+        reqwest::Method::POST,
+        "/v1/providers/reload",
+        None,
+        key,
+    ));
     Ok(())
 }
 

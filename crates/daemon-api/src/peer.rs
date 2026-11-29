@@ -400,6 +400,8 @@ fn is_components_path(path: &str) -> bool {
 /// Same API and permissions as loopback, with transport authentication.
 pub fn peer_router(state: AppState) -> Router {
     crate::api_routes()
+        .fallback(crate::error::not_found)
+        .method_not_allowed_fallback(crate::error::method_not_allowed)
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             crate::mission_routes::mission_gate,

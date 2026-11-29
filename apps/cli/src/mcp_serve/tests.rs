@@ -1,6 +1,7 @@
 //! Real rmcp framing over pipes and an HTTP fake daemon; no desktop or account.
 
 use clap::Parser;
+use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use wiremock::matchers::{body_json, header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};

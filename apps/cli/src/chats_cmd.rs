@@ -190,10 +190,12 @@ async fn import(
 /// checked and read with a hard byte cap.
 fn read_import_file(path: &std::path::Path) -> Result<Vec<u8>> {
     let meta = std::fs::symlink_metadata(path).map_err(|error| {
-        fail(
-            exit::GENERIC,
-            format!("cannot read {}: {error}", path.display()),
-        )
+        let code = if error.kind() == std::io::ErrorKind::NotFound {
+            exit::NOT_FOUND
+        } else {
+            exit::GENERIC
+        };
+        fail(code, format!("cannot read {}: {error}", path.display()))
     })?;
     if meta.file_type().is_symlink() {
         return Err(fail(
@@ -285,9 +287,9 @@ fn write_export(path: &std::path::Path, bytes: &[u8], force: bool) -> Result<()>
         }
         Ok(_) if !force => {
             return Err(fail(
-                exit::GENERIC,
+                exit::REJECTED,
                 format!(
-                    "{} already exists; pass --force to replace it",
+                    "{} already exists; pass --force to replace it\n",
                     path.display()
                 ),
             ));

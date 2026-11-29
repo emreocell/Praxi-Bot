@@ -315,6 +315,13 @@ pub(crate) async fn revoke_token(
     owner_only(peer.as_ref(), scoped.as_ref())?;
     let Path(id) = id.map_err(|_| ApiError::bad_request("invalid MCP token id"))?;
     let store = store(&state)?;
+    if store
+        .get(&meta_name(id))
+        .map_err(|_| ApiError::internal("cannot read MCP grant"))?
+        .is_none()
+    {
+        return Err(ApiError::not_found("MCP token"));
+    }
     let mut book = state.0.mcp_server.lock();
     audit(&state, "mcp.token_revoked", id, None)?;
     store

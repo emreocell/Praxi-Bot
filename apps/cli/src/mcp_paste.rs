@@ -5,6 +5,7 @@
 
 pub use mcp_bridge::paste::*;
 use serde_json::json;
+use std::time::Duration;
 
 /// `bot mcp add`: create the server, store each pasted value in the secret
 /// store (through the daemon, write-only), then enable it; the daemon
@@ -17,6 +18,7 @@ use serde_json::json;
 ///
 /// # Errors
 /// The daemon refusing a secret or the server (exit 6), or unreachable.
+#[allow(clippy::too_many_lines)]
 pub async fn add(
     c: &crate::client::Client,
     parsed: &[Parsed],
@@ -49,15 +51,25 @@ pub async fn add(
         }
         if p.secrets.is_empty() {
             results.push(
-                c.request(reqwest::Method::POST, "/v1/mcp/servers", Some(body))
-                    .await?,
+                c.request_long(
+                    reqwest::Method::POST,
+                    "/v1/mcp/servers",
+                    Some(body),
+                    Duration::from_secs(120),
+                )
+                .await?,
             );
             continue;
         }
         let mut disabled = body;
         disabled["enabled"] = json!(false);
-        c.request(reqwest::Method::POST, "/v1/mcp/servers", Some(disabled))
-            .await?;
+        c.request_long(
+            reqwest::Method::POST,
+            "/v1/mcp/servers",
+            Some(disabled),
+            Duration::from_secs(120),
+        )
+        .await?;
         let path = format!("/v1/mcp/servers/{}", p.config.id);
         for (secret, value) in &p.secrets {
             let stored = c
@@ -72,14 +84,28 @@ pub async fn add(
                 return Err(error);
             }
         }
-        results.push(
-            c.request(
+        let reply = c
+            .request_long(
                 reqwest::Method::PUT,
                 &path,
                 Some(json!({ "enabled": p.config.enabled })),
+                Duration::from_secs(120),
             )
-            .await?,
-        );
+            .await?;
+        if !dry_run {
+            let status = reply["status"].as_str().unwrap_or("?");
+            if matches!(status, "error" | "quarantined") {
+                let name = reply["name"].as_str().unwrap_or("?");
+                let detail = reply["error"]
+                    .as_str()
+                    .unwrap_or("the MCP server could not be reached");
+                return Err(crate::client::fail(
+                    crate::client::exit::REJECTED,
+                    format!("MCP server {name} could not be reached: {detail}"),
+                ));
+            }
+        }
+        results.push(reply);
     }
     if json_out {
         writeln!(out, "{}", serde_json::to_string_pretty(&results)?)?;
@@ -284,7 +310,12 @@ mod tests {
         };
         let first = parse(&missing("original-value"), Some("files")).unwrap();
         let mut out = Vec::new();
-        add(&client, &first, false, false, &mut out).await.unwrap();
+        assert!(
+            add(&client, &first, false, false, &mut out)
+                .await
+                .is_err(),
+            "an unreachable MCP server must not exit successfully"
+        );
         assert_eq!(
             store
                 .get("mcp/files/env/API_KEY")

@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use axum::{
     Json, Router,
-    extract::{Path, Query, State},
+    extract::{Path, State},
     http::StatusCode,
     routing::{get, post},
 };
@@ -17,7 +17,11 @@ use workflow_replay::{
     Param, RecordOptions, Recorder, Recording, StoreError, Workflow, WorkflowStore,
 };
 
-use crate::{ApiError, AppState, error::ErrorBody, routes::ApiJson};
+use crate::{
+    ApiError, AppState,
+    error::ErrorBody,
+    routes::{ApiJson, ApiQuery},
+};
 
 pub(crate) mod edit;
 mod privacy;
@@ -268,7 +272,7 @@ pub(crate) async fn propose(
     params(("bot_id" = Uuid, Query)), responses((status = 200, body = Vec<WorkflowDto>)))]
 pub(crate) async fn list(
     State(s): State<AppState>,
-    Query(scope): Query<WorkflowScope>,
+    ApiQuery(scope): ApiQuery<WorkflowScope>,
 ) -> Result<Json<Vec<WorkflowDto>>, ApiError> {
     tokio::task::spawn_blocking(move || {
         let store = store(&s, protocol::BotId(scope.bot_id))?;
@@ -288,7 +292,7 @@ pub(crate) async fn list(
 pub(crate) async fn show(
     State(s): State<AppState>,
     Path(name): Path<String>,
-    Query(scope): Query<WorkflowScope>,
+    ApiQuery(scope): ApiQuery<WorkflowScope>,
 ) -> Result<Json<WorkflowDto>, ApiError> {
     tokio::task::spawn_blocking(move || {
         WorkflowDto::from_workflow(
@@ -344,7 +348,7 @@ pub(crate) async fn save(
 pub(crate) async fn delete(
     State(s): State<AppState>,
     Path(name): Path<String>,
-    Query(scope): Query<WorkflowScope>,
+    ApiQuery(scope): ApiQuery<WorkflowScope>,
 ) -> Result<StatusCode, ApiError> {
     tokio::task::spawn_blocking(move || {
         if !store(&s, protocol::BotId(scope.bot_id))?

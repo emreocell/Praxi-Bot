@@ -160,7 +160,7 @@ pub async fn chat(c: &Client, o: &ChatOpts<'_>, json_out: bool, out: &mut dyn Wr
     let sent = c
         .request(
             Method::POST,
-            &format!("/v1/chats/{chat_id}/messages"),
+            &format!("/v1/chats/{chat_id}/messages?bot_id={}", o.bot_id),
             Some(json!({ "text": o.message, "mode": o.mode })),
         )
         .await?;
@@ -1212,4 +1212,5 @@ mod tests {
         assert_eq!(fmt_ms(Some(1_767_225_600_000)), "2026-01-01 00:00Z");
         assert_eq!(fmt_ms(None), "-");
     }
+
 }

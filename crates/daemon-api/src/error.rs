@@ -105,6 +105,20 @@ impl std::fmt::Display for ApiError {
 
 impl std::error::Error for ApiError {}
 
+/// JSON body for unknown routes.
+pub(crate) async fn not_found() -> impl IntoResponse {
+    ApiError::not_found("route")
+}
+
+/// JSON body for disallowed HTTP methods.
+pub(crate) async fn method_not_allowed() -> impl IntoResponse {
+    ApiError::new(
+        StatusCode::METHOD_NOT_ALLOWED,
+        "method_not_allowed",
+        "method not allowed",
+    )
+}
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let body = Json(serde_json::json!({

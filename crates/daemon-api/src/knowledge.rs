@@ -251,7 +251,8 @@ pub struct KnowledgeSourceChange {
 pub(crate) fn err(error: memory_store::MemoryError) -> ApiError {
     match error {
         memory_store::MemoryError::NotFound(message) => ApiError::not_found(message),
-        memory_store::MemoryError::Invalid(message) => ApiError::conflict(message),
+        memory_store::MemoryError::Invalid(message) => ApiError::bad_request(message),
+        memory_store::MemoryError::Io(error) => ApiError::bad_request(error.to_string()),
         _ => ApiError::internal("knowledge operation failed"),
     }
 }

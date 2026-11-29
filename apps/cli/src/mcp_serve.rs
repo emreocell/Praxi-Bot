@@ -17,7 +17,7 @@ use rmcp::model::{
 };
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
-use serde_json::{Value, json};
+use serde_json::json;
 use tokio::io::{AsyncRead, ReadBuf};
 use uuid::Uuid;
 
@@ -68,23 +68,40 @@ pub enum TokenCmd {
 ///
 /// # Errors
 /// Invalid TTL, unavailable daemon or a rejected owner request.
-pub async fn token_command(client: &Client, action: &TokenCmd) -> Result<Value> {
+pub async fn token_command(
+    client: &Client,
+    action: &TokenCmd,
+    json_out: bool,
+    out: &mut dyn std::io::Write,
+) -> Result<()> {
     match action {
         TokenCmd::Create { bot, scope, ttl } => {
-            client
+            let value = client
                 .request(
                     Method::POST,
                     "/v1/mcp-server/tokens",
                     Some(json!({"bots":bot,"scopes":scope,"ttl_seconds":parse_ttl(ttl)?})),
                 )
-                .await
+                .await?;
+            if json_out {
+                writeln!(out, "{}", serde_json::to_string_pretty(&value)?)?;
+            } else {
+                let id = value["id"].as_str().unwrap_or("?");
+                writeln!(out, "created credential {id}")?;
+            }
         }
         TokenCmd::Revoke { id } => {
             client
                 .request(Method::DELETE, &format!("/v1/mcp-server/tokens/{id}"), None)
-                .await
+                .await?;
+            if json_out {
+                writeln!(out, r#"{{"revoked":"{id}"}}"#)?;
+            } else {
+                writeln!(out, "revoked credential {id}")?;
+            }
         }
     }
+    Ok(())
 }
 
 fn parse_ttl(value: &str) -> Result<u64> {

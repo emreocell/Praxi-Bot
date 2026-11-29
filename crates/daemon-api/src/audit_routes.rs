@@ -9,18 +9,13 @@
 
 use std::collections::HashMap;
 
-use axum::{
-    Json,
-    extract::{Query, State},
-    http::header,
-    response::IntoResponse,
-};
+use axum::{Json, extract::State, http::header, response::IntoResponse};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use storage::AuditEntry;
 use utoipa::{IntoParams, ToSchema};
 
-use crate::{ApiError, AppState, error::ErrorBody, usage::csv_escape};
+use crate::{ApiError, AppState, error::ErrorBody, routes::ApiQuery, usage::csv_escape};
 
 /// Largest page the viewer may ask for.
 const MAX_PAGE: usize = 200;
@@ -300,7 +295,7 @@ fn to_dto(
         (status = 403, body = ErrorBody)))]
 pub(crate) async fn list(
     State(s): State<AppState>,
-    Query(q): Query<AuditQuery>,
+    ApiQuery(q): ApiQuery<AuditQuery>,
 ) -> Result<Json<AuditPage>, ApiError> {
     let m = matching(&s, &q)?;
     let limit = q.limit.unwrap_or(50).clamp(1, MAX_PAGE);
@@ -323,7 +318,7 @@ pub(crate) async fn list(
         (status = 400, body = ErrorBody), (status = 403, body = ErrorBody)))]
 pub(crate) async fn export(
     State(s): State<AppState>,
-    Query(q): Query<AuditQuery>,
+    ApiQuery(q): ApiQuery<AuditQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
     let json = match q.format.as_deref() {
         None | Some("" | "csv") => false,
