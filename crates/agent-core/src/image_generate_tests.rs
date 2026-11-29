@@ -89,7 +89,7 @@ async fn an_unknown_price_is_refused_never_free() {
             .expect("refused");
         assert!(err.contains("not known"), "{err}");
     }
-    assert!(usage_rows(&env).is_empty());
+    assert_eq!(usage_rows(&env), Vec::<serde_json::Value>::new());
 }
 
 #[tokio::test]
@@ -473,7 +473,7 @@ async fn an_unpriced_model_never_reaches_a_card_or_the_provider() {
     .with_builtin_tools(tools);
     let run = lp.run_turn(env.chat, "draw").unwrap();
     lp.wait(run).await.unwrap();
-    assert!(env.storage.list_approvals(run).unwrap().is_empty());
+    assert_eq!(env.storage.list_approvals(run).unwrap().len(), 0, "no card");
     assert_eq!(backend.paid.load(std::sync::atomic::Ordering::SeqCst), 0);
     let msgs = tool_messages(&fake.request(1));
     assert!(

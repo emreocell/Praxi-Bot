@@ -6,7 +6,6 @@ use wiremock::{
 };
 
 use super::*;
-use crate::image::pricing::*;
 use crate::{
     Auth, CompatFlags, ModelCapabilities, OpenAiCompatConfig, ProviderEntry, ProviderKind,
     build_image_provider, provider::ModelRef,
