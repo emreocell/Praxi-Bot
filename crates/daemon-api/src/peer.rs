@@ -185,7 +185,11 @@ pub(crate) fn protect_execution_config(
 ///    the vault (the handler also insists on the person at the host's own app);
 /// 9. mint or open a phone approval link (`/v1/phone-approval/links`,
 ///    `/v1/phone-approval/p/…`): its credential is the nonce plus the PIN on the
-///    owner's tunnel, never a paired device (setting the PIN up is allowed).
+///    owner's tunnel, never a paired device; nor set or change that PIN or the
+///    tunnel address (`PUT /v1/phone-approval`): a desktop that chose them could
+///    approve a payment through the owner's tunnel with its own PIN (the handler
+///    also insists on the person at the host's own app). Reading the settings
+///    and turning phone approval off stay open: they only take the phone away.
 ///
 /// No other route returns secret material: the API token and the owner key are
 /// never an output, provider/mail/search/voice keys and secrets are write-only,
@@ -229,6 +233,9 @@ pub(crate) fn admin_desktop_never(method: &Method, check_path: &str) -> Option<&
         return Some(
             "phone approval links are minted by the host's chat channel and opened through the owner's tunnel",
         );
+    }
+    if check_path == "/v1/phone-approval" && is_mutating(method) && *method != Method::DELETE {
+        return Some("the phone approval PIN and address are set at the host's own app");
     }
     None
 }
@@ -1092,7 +1099,10 @@ mod tests {
             (Method::PUT, "/v1/view/privileges/abc"),
             // 8. plaintext of a stored secret
             (Method::POST, "/v1/fill-secrets/reveal"),
-            // 9. phone approval links and the page behind them
+            // 9. phone approval links and the page behind them, and its PIN and address
+            (Method::PUT, "/v1/phone-approval"),
+            (Method::POST, "/v1/phone-approval"),
+            (Method::PATCH, "/v1/phone-approval"),
             (Method::POST, "/v1/phone-approval/links"),
             (Method::GET, "/v1/phone-approval/p/abc"),
             (Method::POST, "/v1/phone-approval/p/abc/unlock"),
@@ -1133,7 +1143,9 @@ mod tests {
                 "/v1/bots/abc/incoming-webhooks/x/rotate-secret",
             ),
             (Method::GET, "/v1/channels/telegram"),
-            (Method::PUT, "/v1/phone-approval"),
+            // reading phone approval and turning it off only take the phone path away
+            (Method::GET, "/v1/phone-approval"),
+            (Method::DELETE, "/v1/phone-approval"),
             // a path that only starts like a listed one
             (Method::POST, "/v1/hostage"),
             (Method::GET, "/v1/mcp-servers"),
