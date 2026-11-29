@@ -131,6 +131,12 @@ pub fn redact(text: &str) -> String {
     let mut in_key = false;
     for raw in text.lines() {
         let line: String = strip_ansi(raw);
+        // Invisible characters inside a keyword and full-width letters must not
+        // hide it: `pass<ZWSP>word=x` is a password line.
+        let line = secret_store::fold_for_detection(&line)
+            .into_iter()
+            .next()
+            .unwrap_or(line);
         if line.contains("-----BEGIN") {
             in_key = true;
         }
@@ -247,5 +253,25 @@ mod tests {
             assert!(!out.contains(leak), "{leak}");
         }
         assert!(out.contains("hello"));
+    }
+
+    #[test]
+    fn hidden_characters_do_not_hide_a_keyword_or_a_key_block() {
+        for line in [
+            "pass\u{200B}word=hunter2",
+            "BOT_SECRETS_PASS\u{00AD}PHRASE=hunter2",
+            "\u{202E}token\u{202C}: hunter2",
+            "ｐａｓｓｗｏｒｄ=hunter2",
+            "Ｐａｓｓｗｏｒｄ: hunter2",
+        ] {
+            let out = redact(line);
+            assert!(!out.contains("hunter2"), "{line:?}: {out:?}");
+        }
+        let block = "-----BEGIN OPENSSH PRI\u{200B}VATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----\nhello";
+        let out = redact(block);
+        assert!(!out.contains("abc") && out.contains("hello"), "{out:?}");
+        // Plain text in other scripts is left alone.
+        let text = "Sunucu hazır ✓ 服务器已就绪 😀";
+        assert_eq!(redact(text), text);
     }
 }

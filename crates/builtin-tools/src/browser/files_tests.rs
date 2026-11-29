@@ -563,6 +563,46 @@ fn secret_files_are_recognised_by_name_folder_and_first_bytes() {
     let _ = Path::new("");
 }
 
+#[test]
+fn invisible_and_full_width_characters_do_not_hide_a_secret_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let make = |rel: &str, body: &str| -> PathBuf {
+        let p = dir.path().join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, body).unwrap();
+        p
+    };
+    for rel in [
+        "pass\u{200B}words.txt",
+        "ｐａｓｓｗｏｒｄｓ.txt",
+        "prod_sec\u{00AD}ret_key.txt",
+        "\u{202E}github_token.txt",
+        "key.p\u{200B}em",
+        "x/.aws\u{200B}/config",
+    ] {
+        assert!(secret_file_reason(&make(rel, "x")).is_some(), "{rel:?}");
+    }
+    for (rel, body) in [
+        ("a.txt", "-----BEGIN RSA PRI\u{200B}VATE KEY-----"),
+        ("b.txt", "[default]\naws_sec\u{00AD}ret_access_key = abc"),
+        ("c.txt", "key id: ASIA\u{200B}IOSFODNN7EXAMPLE"),
+        (
+            "d.txt",
+            "token g\u{200B}hp_0123456789abcdefghijklmnopqrstuvwxyz0123",
+        ),
+        ("e.txt", "ｓｋ-ａｎｔ-0123456789abcdefghijklmnopqrstuvwxyz"),
+    ] {
+        assert!(secret_file_reason(&make(rel, body)).is_some(), "{rel}");
+    }
+    for (rel, body) in [
+        ("Türkçe özet.txt", "Merhaba dünya 😀 zero\u{200B}width"),
+        ("笔记.md", "中文内容，没有密钥"),
+        ("ｆｕｌｌ.txt", "ｆｕｌｌ ｗｉｄｔｈ"),
+    ] {
+        assert!(secret_file_reason(&make(rel, body)).is_none(), "{rel}");
+    }
+}
+
 /// A hook that changes `file` the first time the browser is asked for a snapshot: the control
 /// gate does that right after the paths were judged and before the files are handed on, which
 /// is where the approval of a real call is waited for.

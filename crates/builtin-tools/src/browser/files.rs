@@ -246,6 +246,7 @@ fn secret_content_reason(head: &[u8]) -> Option<&'static str> {
         ),
         _ => String::from_utf8_lossy(head).into_owned(),
     };
+    let text = folded(text);
     let lower = text.to_ascii_lowercase();
     if text.contains("PRIVATE KEY-----")
         || lower.contains("-----begin pgp private")
@@ -270,6 +271,15 @@ fn secret_content_reason(head: &[u8]) -> Option<&'static str> {
         return Some("it holds an access token or a service key");
     }
     None
+}
+
+/// `text` with invisible characters dropped and compatibility forms (full-width letters, ligatures)
+/// folded, so `pass<ZWSP>word.txt` and a key with a zero-width space inside read as they look.
+fn folded(text: String) -> String {
+    secret_store::fold_for_detection(&text)
+        .into_iter()
+        .next()
+        .unwrap_or(text)
 }
 
 /// `AKIA` / `ASIA` and sixteen upper-case letters or digits: an AWS access key id.
@@ -316,10 +326,9 @@ fn has_service_token(text: &str) -> bool {
 pub(super) fn secret_file_reason(path: &Path) -> Option<&'static str> {
     let name = path
         .file_name()
-        .map(|n| n.to_string_lossy().to_ascii_lowercase())
+        .map(|n| folded(n.to_string_lossy().into_owned()).to_ascii_lowercase())
         .unwrap_or_default();
-    let norm = path
-        .to_string_lossy()
+    let norm = folded(path.to_string_lossy().into_owned())
         .replace('\\', "/")
         .to_ascii_lowercase();
     if name == ".env"

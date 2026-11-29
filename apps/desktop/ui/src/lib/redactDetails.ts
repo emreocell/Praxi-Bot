@@ -1,12 +1,15 @@
 import { detectSecrets } from "./secretDetect.ts";
+import { foldForRedaction } from "./secretFold.ts";
 
 /**
  * Makes error text safe to show behind a "Details" disclosure and to copy into a bug report:
  * credential shapes, token-bearing URLs, the person's user-profile folder and stack frames are
  * removed. Line breaks are kept (service logs are multi-line); nothing here changes meaning.
  */
-export function redactDetails(text: string): string {
-  if (!text) return text;
+export function redactDetails(raw: string): string {
+  if (!raw) return raw;
+  // Invisible characters inside a keyword and full-width letters must not hide it from the masks below.
+  const text = foldForRedaction(raw);
   let out = "";
   let at = 0;
   for (const c of detectSecrets(text)) {
