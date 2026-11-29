@@ -4617,8 +4617,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Switch a coding CLI provider off and remember that: it is not turned on again
-         *     automatically when it is detected.
+         * Switch a coding CLI provider off. Nothing switches an engine on except the owner's own
+         *     `POST /v1/providers/cli/enable`.
          */
         post: operations["disable_cli_provider"];
         delete?: never;
@@ -7299,7 +7299,8 @@ export interface components {
             path?: string | null;
             /**
              * @description The owner switched this engine off. Recorded as a `cli:<id>` entry with
-             *     `enabled = false` in `providers.toml`; such an engine is never auto-enabled.
+             *     `enabled = false` in `providers.toml`. No engine is ever switched on by detection or by
+             *     listing: enabling is always an explicit owner action.
              */
             user_disabled: boolean;
             version_args: string[];
@@ -9774,6 +9775,8 @@ export interface components {
         };
         /** @description The preview. */
         ImportScanDto: {
+            /** @description The home folder that was scanned (the daemon's own). `import/run` reads the same one. */
+            home: string;
             /** @description Everything found, importable or not. */
             items: components["schemas"]["ImportItemDto"][];
         };

@@ -957,13 +957,20 @@ fn run() -> Result<()> {
         Command::Import {
             action: import_cmd::ImportCmd::Detect { from, folder },
         } => {
-            return import_cmd::detect(
+            let client = match make_client(&cli, &data_dir) {
+                Ok(client) => Some(client),
+                // A `--url` the user typed must be judged, not ignored.
+                Err(e) if cli.url.is_some() => return Err(e),
+                Err(_) => None,
+            };
+            return current_thread_runtime()?.block_on(import_cmd::detect(
+                client.as_ref(),
                 &data_dir,
                 from.as_deref(),
                 folder.as_deref(),
                 cli.json,
                 &mut std::io::stdout(),
-            );
+            ));
         }
         Command::Mcp {
             action: McpCmd::Serve(args),

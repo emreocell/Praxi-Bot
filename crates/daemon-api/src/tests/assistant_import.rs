@@ -80,6 +80,8 @@ async fn scan_lists_what_was_found_and_never_a_value() {
     let (t, fake, store) = setup();
     let r = call(&t, Method::POST, "/v1/import/scan", Some(json!({}))).await;
     assert_eq!(r.status, StatusCode::OK);
+    // The preview says which home folder it read: the one `import/run` reads too.
+    assert_eq!(r.json()["home"], home().display().to_string());
     let body = String::from_utf8(r.body.clone()).unwrap();
     for canary in CANARIES {
         assert!(!body.contains(canary), "{canary} in the scan response");

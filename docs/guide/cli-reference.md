@@ -264,7 +264,7 @@ inside it are not followed and very large files are not read.
 
 | Subcommand | Meaning |
 | --- | --- |
-| `bot import detect [--from APP] [--folder DIR]` | Look for other apps' setups and show the preview; writes nothing, needs no daemon |
+| `bot import detect [--from APP] [--folder DIR]` | Look for other apps' setups and show the preview; writes nothing. With a running daemon it shows exactly what `bot import run` would import (the daemon's own home folder, named in the first line); without one it scans this shell's home folder and says so |
 | `bot import run [--from APP] [--folder DIR] [--yes] [--move-secrets] [--bot BOT_ID]` | Show the preview; with `--yes` import it through the daemon. `APP` is `claude`, `cursor`, `vscode`, `codex`, `openclaw`, `hermes` or `folder` |
 
 ### `bot approve <TOOL_CALL_ID>`

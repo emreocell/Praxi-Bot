@@ -2347,8 +2347,8 @@ pub(crate) async fn enable_cli_provider(
     Ok(Json(dto))
 }
 
-/// Switch a coding CLI provider off and remember that: it is not turned on again
-/// automatically when it is detected.
+/// Switch a coding CLI provider off. Nothing switches an engine on except the owner's own
+/// `POST /v1/providers/cli/enable`.
 #[utoipa::path(post, path = "/v1/providers/cli/disable", tag = "providers",
     security(("bearer" = [])),
     request_body = EnableCliProviderInput,

@@ -58,7 +58,8 @@ pub struct CliEngineDto {
     /// `cli:<id>` is switched on in `providers.toml`.
     pub enabled: bool,
     /// The owner switched this engine off. Recorded as a `cli:<id>` entry with
-    /// `enabled = false` in `providers.toml`; such an engine is never auto-enabled.
+    /// `enabled = false` in `providers.toml`. No engine is ever switched on by detection or by
+    /// listing: enabling is always an explicit owner action.
     pub user_disabled: bool,
 }
 
