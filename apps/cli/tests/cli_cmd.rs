@@ -187,11 +187,8 @@ fn an_install_as_the_wrong_user_stops_before_installing_or_pinning() {
     assert!(!Path::new("/usr/cli-install-pins.json").exists());
 }
 
-/// `bot cli` starts in the home folder, so the home exception is what finds the CLIs. A home
-/// whose CLI folder others can write is a plant spot, not a service user's home: nothing in it
-/// is found (and so nothing would be run).
 /// `bot cli status` must not `chdir` to `$HOME` before detection: CLIs installed under
-/// `~/.nvm/versions/node/.../bin` are refused when cwd is the home folder.
+/// `~/.nvm/versions/node/.../bin` stay visible when the shell starts outside home.
 #[test]
 fn status_finds_nvm_installed_clis_even_when_the_shell_starts_in_home() {
     let root = tempfile::tempdir().unwrap();
@@ -226,6 +223,53 @@ fn status_finds_nvm_installed_clis_even_when_the_shell_starts_in_home() {
     assert_eq!(codex["installed"], true, "{report}");
 }
 
+/// When the working directory was removed under the process (`getcwd` fails), `bot cli status`
+/// falls back to `$HOME` and still finds CLIs there.
+#[test]
+fn status_works_when_the_working_directory_is_unreadable() {
+    let root = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(root.path()).unwrap();
+    let home = base.join("service-home");
+    let bin = home.join(".local/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let data = base.join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    script(&bin, "agy", "echo 1.0.0");
+    for dir in [&base, &home, &home.join(".local"), &bin] {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o750)).unwrap();
+    }
+    let cwd = base.join("ephemeral-cwd");
+    std::fs::create_dir(&cwd).unwrap();
+    let bot = env!("CARGO_BIN_EXE_bot");
+    let body = format!(
+        "cd '{}' && rmdir '{}' && exec '{}' --data-dir '{}' --json cli status",
+        cwd.display(),
+        cwd.display(),
+        bot,
+        data.display()
+    );
+    let out = Command::new("sh")
+        .arg("-c")
+        .arg(body)
+        .env_clear()
+        .env("HOME", &home)
+        .env("PATH", "/usr/bin:/bin")
+        .env("LC_ALL", "C")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let agy = report["engines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == "agy")
+        .unwrap();
+    assert_eq!(agy["installed"], true, "{report}");
+}
+
+/// A home whose CLI folder others can write is a plant spot, not a service user's home: nothing
+/// in it is found (and so nothing would be run).
 #[test]
 fn a_cli_folder_that_others_can_write_is_not_searched() {
     let l = layout();

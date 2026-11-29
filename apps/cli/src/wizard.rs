@@ -284,10 +284,6 @@ pub struct SetupArgs {
     pub permission: PermissionPreset,
 }
 
-/// Build a plan from flags, testing the connection on the way.
-///
-/// # Errors
-/// Unknown provider, unset key variable, failed connection, no model available.
 fn cli_models(provider_id: &str) -> Vec<String> {
     embedded_metadata().find_provider(provider_id).map_or_else(
         || vec!["default".to_owned()],
@@ -295,6 +291,10 @@ fn cli_models(provider_id: &str) -> Vec<String> {
     )
 }
 
+/// Build a plan from flags, testing the connection on the way.
+///
+/// # Errors
+/// Unknown provider, unset key variable, failed connection, no model available.
 pub fn plan_from_args(
     args: &SetupArgs,
     env: &SetupEnv<'_>,
@@ -308,6 +308,16 @@ pub fn plan_from_args(
         None => ProviderChoice::Catalog(args.provider.clone()),
     };
     if args.provider.starts_with("cli:") {
+        if args.base_url.is_some() {
+            return Err(
+                "coding CLI providers (`cli:<engine>`) do not take `--base-url`; use a catalog API provider or a custom OpenAI-compatible id with `--base-url`".into(),
+            );
+        }
+        if args.key_env.is_some() {
+            return Err(
+                "coding CLI providers (`cli:<engine>`) sign in through `bot cli login`; do not pass `--key-env`".into(),
+            );
+        }
         let engine = args.provider.strip_prefix("cli:").unwrap();
         cli_provider::engine_spec(engine).ok_or_else(|| {
             format!(
@@ -902,6 +912,23 @@ mod tests {
         let cfg = ProviderConfig::load(&config_path(f.dir.path())).unwrap();
         assert!(cfg.get("mine").unwrap().custom.is_some());
         assert_eq!(out.model_ref.unwrap().0, "mine/m");
+    }
+
+    #[test]
+    fn cli_providers_reject_base_url_and_key_env() {
+        let f = Fixture::new(FakeConnector::ok(&[]));
+        let mut a = args("cli:codex");
+        a.base_url = Some("http://localhost/v1".into());
+        let err = plan_from_args(&a, &f.env(), &|_| None)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("base-url"), "{err}");
+        let mut a = args("cli:codex");
+        a.key_env = Some("OPENAI_API_KEY".into());
+        let err = plan_from_args(&a, &f.env(), &|_| None)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("key-env"), "{err}");
     }
 
     #[test]

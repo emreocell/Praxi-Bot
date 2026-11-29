@@ -180,7 +180,15 @@ fn private_home_program(euid: u32, path: &Path, real: &Path, home: &Path) -> boo
         std::fs::canonicalize(home.join(rel))
             .is_ok_and(|bin| bin.starts_with(home) && named.starts_with(bin))
     });
-    in_bin_dir && owned_private_chain(euid, home, real)
+    let in_nvm_bin = named.strip_prefix(home).is_ok_and(|rest| {
+        let s = rest.to_string_lossy();
+        s.starts_with("/.nvm/versions/node/")
+            && s.split('/').nth(5) == Some("bin")
+            && named
+                .parent()
+                .is_some_and(|p| p.file_name() == Some(std::ffi::OsStr::new("bin")))
+    });
+    (in_bin_dir || in_nvm_bin) && owned_private_chain(euid, home, real)
 }
 
 /// `path` is `top` or inside it, and `top` down to `path` (each folder and the file) belongs to

@@ -72,7 +72,7 @@ pub fn enc(segment: &str) -> String {
     out
 }
 
-pub(crate) use crate::bot_ref::resolve_bot;
+pub(crate) use crate::bot_ref::resolve_bot_email as resolve_bot;
 
 fn print_json(out: &mut dyn Write, v: &Value) -> Result<()> {
     writeln!(out, "{}", serde_json::to_string(v)?)?;

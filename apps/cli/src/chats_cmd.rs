@@ -398,6 +398,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn list_filters_by_bot_name() {
+        let bot_id = uuid::Uuid::from_u128(10);
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/bots"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!([{
+                    "id": bot_id.to_string(),
+                    "name": "Atlas",
+                }])),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v1/chats"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+                chat(1, 10, "mine"),
+                chat(2, 20, "other"),
+            ])))
+            .mount(&server)
+            .await;
+        let client = Client::new(&server.uri(), "tok".into());
+        let mut out = Vec::new();
+        run(
+            &client,
+            &ChatsCmd::List {
+                bot: Some("Atlas".into()),
+            },
+            false,
+            &mut out,
+        )
+        .await
+        .unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("mine"), "{text}");
+        assert!(!text.contains("other"), "{text}");
+    }
+
+    #[tokio::test]
     async fn export_writes_the_daemon_body_and_carries_the_owner_key() {
         let server = MockServer::start().await;
         let chat_id = uuid::Uuid::from_u128(7);

@@ -33,7 +33,10 @@ pub fn run(
 ) -> Result<()> {
     let rt = crate::current_thread_runtime()?;
     match action {
-        CliAction::Status => rt.block_on(status(data_dir, json_out, out)),
+        CliAction::Status => {
+            use_service_home_if_cwd_unreadable();
+            rt.block_on(status(data_dir, json_out, out))
+        }
         CliAction::Install { engine } => {
             use_service_home();
             rt.block_on(install(engine, data_dir, out))
@@ -51,6 +54,15 @@ fn use_service_home() {
     if let Some(home) = std::env::var_os("HOME").filter(|h| Path::new(h).is_dir()) {
         let _ = std::env::set_current_dir(home);
     }
+}
+
+/// `bot cli status` keeps the caller's cwd (so NVM installs under home stay visible), but
+/// falls back to `$HOME` when the cwd was removed or is unreadable (`sudo -u` from a locked-down dir).
+fn use_service_home_if_cwd_unreadable() {
+    if std::env::current_dir().is_ok() {
+        return;
+    }
+    use_service_home();
 }
 
 /// What to say when this command runs as someone other than the service user.

@@ -293,7 +293,7 @@ async fn a_bot_can_be_given_by_name_and_unknown_or_ambiguous_names_are_refused()
         smtp_port: Some(port),
         smtp_security: None,
         username: None,
-        bot: Some("T"),
+        bot: Some("t"),
         allowed_senders: &[],
     };
     out.clear();
