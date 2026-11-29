@@ -85,6 +85,34 @@ request never starts a second one. The chat you asked in also shows the mission
 card. Below the Full level the tool does not exist, and `/mission` is refused with
 the reason: raise the bot to Full first.
 
+## Start, inspect and cancel from the API
+
+Everything the app does for missions is also on the local HTTP API (`/v1/missions`), for
+scripts on the same computer. A mission is owner-only: send the daemon token as
+`Authorization: Bearer <api-token>` **and** the owner key as `x-praxi-owner-key: <owner-key>`
+(see [REST APIs](rest-apis.md) and [Security](security.md) for where they live). With the
+token alone you get a refusal.
+
+| What | Call |
+| --- | --- |
+| Start one | `POST /v1/missions` with `{"bot_id": "<id>", "goal": "<the task in your words>"}`. Optional: `title`, `target_done` (finish when this many items are done) and `budgets` (`max_sessions`, `max_model_steps`, `max_minutes`, `max_cost_usd`, `max_stalled_sessions`, `max_failed_sessions`); what you leave out gets the defaults. The bot must be on the **Full** level, otherwise the call is refused and says why. |
+| List them | `GET /v1/missions` (newest first); `?state=active` keeps the running, waiting, paused and blocked ones; `?bot_id=<id>` one bot's. |
+| Look at one | `GET /v1/missions/<id>`: the mission (state and the reason for it, progress, budgets, spend), every item, the blocked items that wait for you and, once it ended or blocked, the report (`digest`). |
+| Pause / resume | `POST /v1/missions/<id>/pause` and `.../resume` (resume also takes a blocked mission back). |
+| Cancel | `POST /v1/missions/<id>/cancel`: the session in flight is stopped for good and the report is written. |
+| Answer blocked items | `POST /v1/missions/<id>/answers` with `{"answers": [{"key": "<item>", "answer": "<text>"}, {"key": "<item>", "skip": true}]}`. Never put a code or a password in an answer. |
+
+```sh
+curl -s -X POST http://127.0.0.1:<port>/v1/missions \
+  -H "Authorization: Bearer $TOKEN" -H "x-praxi-owner-key: $OWNER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"bot_id": "<bot-id>", "goal": "Sign up on these 20 directory sites and report which ones worked"}'
+```
+
+A mistake in the request comes back as the usual JSON error (`{"error": {"code": ..., "message": ...}}`)
+with a sentence that says what to fix. There is no `bot missions` command yet; use the app, the API or
+the chat commands.
+
 ## What you see
 
 The bot panel's **Activity** tab lists the missions one line each: the title, a
@@ -180,7 +208,10 @@ mission keeps working while the form is open (24 hours).
   14 days) or an optional spend cap are used up. The report says which, with the
   numbers. The bot cannot raise a budget.
 * **No progress:** four sessions in a row changed nothing, or three in a row
-  failed (a provider outage, for example).
+  failed (a provider outage, for example). A bot that works with its own CLI tools
+  (a **native tools** engine) cannot write to the list: when such a session ends
+  by itself, its closing answer is saved as one finished item, so the work counts,
+  the mission completes and the report quotes that answer.
 * **A question:** the bot's one batch of questions at the start is the only thing
   that still pauses the whole mission when you do not answer in time.
 * **Paused / stopped:** you did it. Stopping ends the run in flight.

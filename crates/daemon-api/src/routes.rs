@@ -48,9 +48,79 @@ impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for ApiJson<T> {
                 "unsupported_media_type",
                 e.body_text(),
             )),
-            Err(e) => Err(ApiError::bad_request(e.body_text())),
+            Err(e) => Err(json_rejection_error(&e)),
         }
     }
+}
+
+/// The API error for a request body that did not parse: what is wrong in plain words, never the
+/// deserializer's own text (type names, line and column of a body the caller may not have sent
+/// as one line).
+fn json_rejection_error(e: &JsonRejection) -> ApiError {
+    match e {
+        JsonRejection::JsonSyntaxError(_) => {
+            ApiError::bad_request("the request body is not valid JSON")
+        }
+        JsonRejection::JsonDataError(_) => {
+            ApiError::bad_request(readable_serde_message(&e.body_text()))
+        }
+        JsonRejection::BytesRejection(_) if e.status() == StatusCode::PAYLOAD_TOO_LARGE => {
+            ApiError::new(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "payload_too_large",
+                "the request body is too large",
+            )
+        }
+        _ => ApiError::bad_request("the request body could not be read"),
+    }
+}
+
+/// A serde message such as ``invalid type: integer `5`, expected a string at line 1 column 9``
+/// turned into a sentence about the request body: the position goes, the cause stays.
+pub(crate) fn readable_serde_message(raw: &str) -> String {
+    let detail = raw
+        .rsplit_once("target type: ")
+        .map_or(raw, |(_, rest)| rest);
+    let detail = detail
+        .rsplit_once(" at line ")
+        .map_or(detail, |(head, _)| head)
+        .trim();
+    // The deserializer names the field it stopped at: `name: invalid type: ...`.
+    let (field, detail) = match detail.split_once(": ") {
+        Some((path, rest))
+            if !path.is_empty()
+                && path
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '[' | ']')) =>
+        {
+            (
+                if path == "." {
+                    "a field".to_owned()
+                } else {
+                    format!("the field `{path}`")
+                },
+                rest,
+            )
+        }
+        _ => ("a field".to_owned(), detail),
+    };
+    let detail = if let Some(rest) = detail.strip_prefix("invalid type: ")
+        && let Some((got, want)) = rest.split_once(", expected ")
+    {
+        format!("{field} has the wrong type (got {got}, expected {want})")
+    } else if let Some(rest) = detail.strip_prefix("invalid value: ")
+        && let Some((got, want)) = rest.split_once(", expected ")
+    {
+        format!("{field} has an invalid value (got {got}, expected {want})")
+    } else if let Some(name) = detail.strip_prefix("missing field ") {
+        format!("the field {name} is missing")
+    } else if let Some(rest) = detail.strip_prefix("unknown field ") {
+        let name = rest.split(", expected").next().unwrap_or(rest);
+        format!("the field {name} is not known to this route")
+    } else {
+        format!("{field} is not valid ({detail})")
+    };
+    format!("the request body does not fit this route: {detail}")
 }
 
 pub(crate) fn id(s: &str) -> Result<Uuid, ApiError> {
@@ -2411,6 +2481,27 @@ enum CatchupChange {
 /// Longest catch-up window the owner can pick.
 const MAX_CATCHUP_WINDOW_SECS: u64 = 30 * 24 * 3600;
 
+/// A one-shot whose time has passed and whose policy is `skip` can only ever become a "missed"
+/// row: refuse it with the reason, so the owner picks a future time (or `run_once` to run it
+/// late on purpose). A paused one is kept as it is: the owner may set the time later.
+fn reject_past_one_shot(
+    spec: &ScheduleSpec,
+    policy: MisfirePolicy,
+    enabled: Option<bool>,
+) -> Result<(), ApiError> {
+    if enabled != Some(false)
+        && policy == MisfirePolicy::Skip
+        && let ScheduleSpec::At { unix_ms } = spec
+        && *unix_ms <= now_ms()
+    {
+        return Err(bad_schedule(
+            "that time is already in the past: pick a time that has not passed yet, or set \
+             misfire_policy to run_once to run it right away",
+        ));
+    }
+    Ok(())
+}
+
 fn schedule_parts(s: &AppState, input: &ScheduleInput) -> Result<ScheduleParts, ApiError> {
     s.bot_of_user(BotId(input.bot_id))?;
     if input.name.trim().is_empty() {
@@ -2609,6 +2700,7 @@ pub(crate) async fn create_schedule(
         ));
     }
     let p = schedule_parts(&s, &input)?;
+    reject_past_one_shot(&p.spec, p.policy, input.enabled)?;
     let mut sc = Schedule::new(
         BotId(input.bot_id),
         p.chat_id,
@@ -2814,6 +2906,10 @@ pub(crate) async fn update_schedule(
         return Err(bad_schedule("the bot of a schedule cannot be changed"));
     }
     let p = schedule_parts(&s, &input)?;
+    // An edit that leaves the time alone (a rename of a one-shot that already ran) stays allowed.
+    if p.spec != sc.spec {
+        reject_past_one_shot(&p.spec, p.policy, input.enabled)?;
+    }
     input.name.trim().clone_into(&mut sc.name);
     sc.chat_id = p.chat_id;
     sc.payload = p.payload;
@@ -3170,8 +3266,13 @@ pub(crate) async fn list_schedule_history(
               (status = 503, body = ErrorBody, description = "the scheduler is not running")))]
 pub(crate) async fn retry_schedule_occurrence(
     State(s): State<AppState>,
-    Path((sid, due_ms)): Path<(String, i64)>,
+    Path((sid, due_ms)): Path<(String, String)>,
 ) -> Result<(StatusCode, Json<AcceptedResponse>), ApiError> {
+    let due_ms: i64 = due_ms.parse().map_err(|_| {
+        ApiError::bad_request(
+            "due_ms must be a whole number of milliseconds since 1970, as shown in the history",
+        )
+    })?;
     let sc = schedule_of_user(&s, &sid)?;
     if s.schedule_store()?.frozen_for(sc.id)?.is_some() {
         return Err(scheduler::SchedulerError::Frozen(sc.id.to_string()).into());

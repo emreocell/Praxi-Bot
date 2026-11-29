@@ -24,8 +24,10 @@ use crate::brief::{BRIEF_ITEMS, BriefInput, build_brief};
 use crate::digest;
 use crate::error::{MissionError, Result};
 pub use crate::model::MAX_ITEM_ATTEMPTS;
-use crate::model::{ItemStatus, Mission, MissionState};
-use crate::store::{Leftover, MissionStore, SESSION_LEASE_PREFIX, SessionEndRecord};
+use crate::model::{ItemStatus, MAX_TEXT_CHARS, Mission, MissionState, clip};
+use crate::store::{
+    ItemUpdate, Leftover, MissionStore, NewItem, SESSION_LEASE_PREFIX, SessionEndRecord,
+};
 use crate::wake::MailProbe;
 
 /// How long the loop waits for the drivers of running sessions after `shutdown` before it
@@ -105,6 +107,10 @@ pub struct SessionResult {
     pub model_steps: u32,
     /// Spend in USD, when known.
     pub cost_usd: f64,
+    /// The session's closing answer, only for a bot that does its work with its own tools and
+    /// so cannot write to the ledger (a CLI in `native_tools` mode). It is the only account of
+    /// what that session did.
+    pub summary: Option<String>,
 }
 
 /// Starts agent runs for the supervisor. The daemon implements it over the
@@ -127,7 +133,7 @@ pub trait SessionRunner: Send + Sync {
     /// soon as the run exists, so the lease survives in the database.
     ///
     /// `req.cancel` firing before the run exists: return
-    /// `SessionResult { end: SessionEnd::Cancelled, model_steps: 0, cost_usd: 0.0 }` without
+    /// `SessionResult { end: SessionEnd::Cancelled, model_steps: 0, cost_usd: 0.0, summary: None }` without
     /// starting a run. Firing after: cancel the run and return its result.
     async fn run_session(
         &self,
@@ -549,6 +555,9 @@ impl Supervisor {
         };
         self.store
             .requeue_stale_doing(id, MAX_ITEM_ATTEMPTS, left, now)?;
+        if !interrupted && result.end == SessionEnd::Finished {
+            self.record_outside_work(id, session, result.summary.as_deref(), now)?;
+        }
         self.store.end_session(
             id,
             session,
@@ -570,6 +579,49 @@ impl Supervisor {
             self.runner.cancel_run(&run);
         }
         Ok(Ran::Ended(result.end))
+    }
+
+    /// A bot that does its work with its own tools cannot call `mission_plan` or
+    /// `mission_item`, so a session that did all of it leaves the ledger empty and would read as
+    /// "no progress". Its closing answer is kept as one finished item instead: the work counts,
+    /// the mission can complete, and the digest says what was done. Does nothing once the
+    /// ledger holds items (the ledger then speaks for the mission).
+    fn record_outside_work(
+        &self,
+        id: &str,
+        session: i64,
+        summary: Option<&str>,
+        now: i64,
+    ) -> Result<()> {
+        let Some(summary) = summary.map(str::trim).filter(|s| !s.is_empty()) else {
+            return Ok(());
+        };
+        if self.store.progress(id)?.total > 0 {
+            return Ok(());
+        }
+        let key = format!("session-{session}");
+        self.store.upsert_items(
+            id,
+            &[NewItem {
+                key: key.clone(),
+                kind: "work".to_owned(),
+                title: "Work the bot did with its own tools".to_owned(),
+                payload: None,
+            }],
+            now,
+        )?;
+        self.store.update_item(
+            id,
+            &key,
+            &ItemUpdate {
+                status: Some(ItemStatus::Done),
+                result: Some(clip(summary, MAX_TEXT_CHARS)),
+                ..ItemUpdate::default()
+            },
+            false,
+            now,
+        )?;
+        Ok(())
     }
 
     /// Decide what follows a session that ended normally, from the ledger.
