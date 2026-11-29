@@ -60,6 +60,8 @@ pub struct FakeDesktop {
     pub input: Mutex<Option<desktop_api::InputTarget>>,
     /// Actions that passed `act_guarded` and ran.
     pub guarded: Mutex<Vec<Action>>,
+    /// A launch waits for this after it is recorded (a test holds it to keep one in flight).
+    pub stall: tokio::sync::Mutex<()>,
     generation: Mutex<u64>,
 }
 
@@ -73,6 +75,7 @@ impl FakeDesktop {
             on_launch: Mutex::new(None),
             input: Mutex::new(None),
             guarded: Mutex::new(Vec::new()),
+            stall: tokio::sync::Mutex::new(()),
             generation: Mutex::new(0),
         })
     }
@@ -174,6 +177,7 @@ impl DesktopBackend for FakeDesktop {
 
     async fn launch(&self, app: AppSpec) -> Result<Pid, DesktopError> {
         self.launched.lock().push(app.executable);
+        drop(self.stall.lock().await);
         if let Some(w) = self.on_launch.lock().take() {
             self.windows.lock().push(w);
         }
@@ -200,6 +204,10 @@ pub struct FakeBrowser {
     pub targets: Mutex<std::collections::HashMap<String, builtin_tools::browser::FieldTarget>>,
     /// What reached the page through `fill_secret`.
     pub typed_secrets: Mutex<Vec<String>>,
+    /// The browser is a window on this computer's screen.
+    pub on_screen: std::sync::atomic::AtomicBool,
+    /// An `open` waits for this after it is recorded (a test holds it to keep one in flight).
+    pub stall: tokio::sync::Mutex<()>,
 }
 
 impl FakeBrowser {
@@ -210,6 +218,8 @@ impl FakeBrowser {
             eval_result: Mutex::new(json!(1)),
             targets: Mutex::new(std::collections::HashMap::new()),
             typed_secrets: Mutex::new(Vec::new()),
+            on_screen: std::sync::atomic::AtomicBool::new(false),
+            stall: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -221,8 +231,18 @@ impl FakeBrowser {
 
 #[async_trait]
 impl BrowserDriver for FakeBrowser {
+    fn on_desktop(&self) -> bool {
+        self.on_screen.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    fn live_handover(&self) -> bool {
+        true
+    }
+    async fn show_to_owner(&self) -> Result<(), String> {
+        Ok(())
+    }
     async fn open(&self, url: &str, _profile: Option<&str>) -> Result<String, String> {
         self.rec(format!("open:{url}"))?;
+        drop(self.stall.lock().await);
         Ok(self.page.lock().clone())
     }
     async fn snapshot(&self, _i: bool) -> Result<String, String> {

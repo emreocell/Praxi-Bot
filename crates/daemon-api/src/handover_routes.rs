@@ -25,6 +25,7 @@ use crate::AppState;
 use crate::error::{ApiError, ErrorBody};
 use crate::fill_routes::audit;
 use crate::live_view::Actor;
+use agent_core::HandoverInfo;
 
 /// Body of `POST /v1/handovers/{call_id}/code`.
 #[derive(Deserialize, ToSchema)]
@@ -65,6 +66,41 @@ fn not_ready(e: &HandoverError) -> ApiError {
         "handover_not_ready",
         e.to_string(),
     )
+}
+
+/// End an answered request. A run waiting on it learns the outcome. A mission's parked CAPTCHA
+/// (no run waits) is settled in the ledger first, checked against its lease and deadline: `done`
+/// puts its item back to `todo`, a cancel fails it; only then is the bot's browser unlocked and
+/// a released mission woken. A hand-over that ran out, or whose lease another answer or the
+/// expiry took, is gone.
+fn finish(s: &AppState, id: ToolCallId, info: &HandoverInfo, done: bool) -> Result<bool, ApiError> {
+    if info.mission.is_none() {
+        return Ok(s.agent().finish_handover(id, done, s.user_id()).is_ok());
+    }
+    let settled = s
+        .agent()
+        .finish_parked_handover(id, info, done)
+        .map_err(|_| gone())?;
+    let mission = match settled {
+        missions::Settle::Released(h) => h.mission_id,
+        missions::Settle::Failed(_) => {
+            // The item failed; a mission that waited only for it runs again.
+            if let Ok(sup) = s.mission_supervisor() {
+                sup.wake();
+            }
+            return Ok(true);
+        }
+        missions::Settle::Expired(_) | missions::Settle::Lost => return Err(gone()),
+    };
+    Ok(s.mission_supervisor().is_ok_and(|sup| {
+        // The settlement already let a blocked or waiting mission run again.
+        sup.wake();
+        sup.store()
+            .get(&mission)
+            .ok()
+            .flatten()
+            .is_some_and(|m| m.state == missions::MissionState::Running)
+    }))
 }
 
 fn call_id(raw: &str) -> Result<ToolCallId, ApiError> {
@@ -118,7 +154,7 @@ pub(crate) async fn submit_handover_code(
         ));
     }
     let typed = handover_hub()
-        .type_code(&info.run_id.to_string(), &input.code)
+        .type_code(&info.hub_key(id), &input.code)
         .await;
     drop(input);
     if let Err(e) = typed {
@@ -130,7 +166,7 @@ pub(crate) async fn submit_handover_code(
     }
     // The audit row names the kind only: never the code.
     audit(&s, &actor, "handover.code_typed", &json!({"kind": "code"}))?;
-    let run_notified = s.agent().finish_handover(id, true, s.user_id()).is_ok();
+    let run_notified = finish(&s, id, &info, true)?;
     Ok(Json(HandoverAnswer {
         call_id: id.0,
         outcome: "done".into(),
@@ -161,7 +197,7 @@ pub(crate) async fn finish_handover_done(
             "this request asks for a code, not a CAPTCHA",
         ));
     }
-    let solved = match handover_hub().verify_solved(&info.run_id.to_string()).await {
+    let solved = match handover_hub().verify_solved(&info.hub_key(id)).await {
         Ok(by) => by,
         Err(e) => {
             s.agent().restore_handover(id, info);
@@ -178,7 +214,7 @@ pub(crate) async fn finish_handover_done(
             SolvedBy::OwnerConfirmed => "owner_confirmed",
         }}),
     )?;
-    let run_notified = s.agent().finish_handover(id, true, s.user_id()).is_ok();
+    let run_notified = finish(&s, id, &info, true)?;
     Ok(Json(HandoverAnswer {
         call_id: id.0,
         outcome: "done".into(),
@@ -200,8 +236,8 @@ pub(crate) async fn cancel_handover(
 ) -> Result<Json<HandoverAnswer>, ApiError> {
     local(&actor)?;
     let id = call_id(&call)?;
-    s.agent().claim_handover(id).ok_or_else(gone)?;
-    let run_notified = s.agent().finish_handover(id, false, s.user_id()).is_ok();
+    let info = s.agent().claim_handover(id).ok_or_else(gone)?;
+    let run_notified = finish(&s, id, &info, false)?;
     Ok(Json(HandoverAnswer {
         call_id: id.0,
         outcome: "cancelled".into(),

@@ -190,7 +190,11 @@ impl ActionPermit {
             return Err(message);
         }
         let hold = std::sync::Arc::clone(&self.inner);
+        // The hand-over passes of the calling tool go with the work: a call cancelled while
+        // the backend still acts must not let a hold for the owner start meanwhile.
+        let passes = held_passes();
         tokio::spawn(async move {
+            let _passes = passes;
             let _hold = hold;
             future.await
         })
@@ -204,6 +208,27 @@ impl Drop for PermitInner {
             f();
         }
     }
+}
+
+// The hand-over passes ([`crate::handover::GatePass`]) of the tool call running on this task.
+// [`ActionPermit::protect`] moves a clone of them into the backend work it spawns, so that work
+// keeps the browser (screen) from being held for the owner until it ends, even when the call
+// that dispatched it is cancelled.
+tokio::task_local! { static ACTION_PASSES: Vec<crate::handover::GatePass>; }
+
+/// Run `call` with `pass` (when there is one) added to the passes every backend work it
+/// dispatches through [`ActionPermit::protect`] takes along.
+pub(crate) async fn with_pass<F: std::future::Future>(
+    pass: Option<crate::handover::GatePass>,
+    call: F,
+) -> F::Output {
+    let mut passes = held_passes();
+    passes.extend(pass);
+    ACTION_PASSES.scope(passes, call).await
+}
+
+fn held_passes() -> Vec<crate::handover::GatePass> {
+    ACTION_PASSES.try_with(Clone::clone).unwrap_or_default()
 }
 
 /// The admission of one script run, taken lazily by its first computer call.

@@ -180,7 +180,23 @@ fn private_home_program(euid: u32, path: &Path, real: &Path, home: &Path) -> boo
         std::fs::canonicalize(home.join(rel))
             .is_ok_and(|bin| bin.starts_with(home) && named.starts_with(bin))
     });
-    in_bin_dir && owned_private_chain(euid, home, real)
+    let in_nvm_bin = named.strip_prefix(home).is_ok_and(|rest| {
+        use std::ffi::OsStr;
+        use std::path::Component;
+        let mut parts = rest.components();
+        let expect = |part: Option<Component<'_>>, want: &str| {
+            part.is_some_and(|c| c.as_os_str() == OsStr::new(want))
+        };
+        expect(parts.next(), ".nvm")
+            && expect(parts.next(), "versions")
+            && expect(parts.next(), "node")
+            && matches!(parts.next(), Some(Component::Normal(_)))
+            && expect(parts.next(), "bin")
+            && named
+                .parent()
+                .is_some_and(|p| p.file_name() == Some(OsStr::new("bin")))
+    });
+    (in_bin_dir || in_nvm_bin) && owned_private_chain(euid, home, real)
 }
 
 /// `path` is `top` or inside it, and `top` down to `path` (each folder and the file) belongs to
@@ -460,6 +476,90 @@ mod tests {
         std::fs::write(cache.join("agy"), b"fixture").unwrap();
         chmod(&cache.join("agy"), 0o755);
         assert!(!h.trusted(&cache.join("agy")));
+    }
+
+    /// NVM lays Node CLIs under `~/.nvm/versions/node/<ver>/bin`; that tree is in the home
+    /// exception when the working directory is `/` (systemd's default).
+    #[cfg(unix)]
+    #[test]
+    fn nvm_node_bins_under_a_private_home_are_trusted_from_root() {
+        let h = private_home();
+        let nvm_bin = h.home.join(".nvm/versions/node/v22.0.0/bin");
+        std::fs::create_dir_all(&nvm_bin).unwrap();
+        chmod(&h.home.join(".nvm"), 0o750);
+        chmod(&h.home.join(".nvm/versions"), 0o750);
+        chmod(&h.home.join(".nvm/versions/node"), 0o750);
+        chmod(&h.home.join(".nvm/versions/node/v22.0.0"), 0o750);
+        chmod(&nvm_bin, 0o750);
+        let codex = nvm_bin.join("codex");
+        std::fs::write(&codex, b"fixture").unwrap();
+        chmod(&codex, 0o755);
+        assert!(outside_working_dir_as(
+            h.euid,
+            &codex,
+            &codex,
+            Path::new("/"),
+            Some(&h.home)
+        ));
+    }
+
+    /// A world-writable NVM `bin` folder is a plant spot: the tree must not vouch for programs there.
+    #[cfg(unix)]
+    #[test]
+    fn a_shared_writable_nvm_bin_folder_is_not_trusted() {
+        let h = private_home();
+        let nvm_bin = h.home.join(".nvm/versions/node/v22.0.0/bin");
+        std::fs::create_dir_all(&nvm_bin).unwrap();
+        for dir in [
+            &h.home.join(".nvm"),
+            &h.home.join(".nvm/versions"),
+            &h.home.join(".nvm/versions/node"),
+            &h.home.join(".nvm/versions/node/v22.0.0"),
+        ] {
+            chmod(dir, 0o750);
+        }
+        chmod(&nvm_bin, 0o750);
+        let codex = nvm_bin.join("codex");
+        std::fs::write(&codex, b"fixture").unwrap();
+        chmod(&codex, 0o755);
+        for mode in [0o770, 0o707, 0o777] {
+            chmod(&nvm_bin, mode);
+            assert!(
+                !outside_working_dir_as(h.euid, &codex, &codex, Path::new("/"), Some(&h.home)),
+                "nvm bin at {mode:o}"
+            );
+        }
+    }
+
+    /// A link in an NVM `bin` folder that resolves outside the home is refused even when the
+    /// folder path looks like a normal NVM layout.
+    #[cfg(unix)]
+    #[test]
+    fn an_nvm_bin_symlink_outside_the_home_is_not_trusted() {
+        let h = private_home();
+        let nvm_bin = h.home.join(".nvm/versions/node/v22.0.0/bin");
+        std::fs::create_dir_all(&nvm_bin).unwrap();
+        for dir in [
+            &h.home.join(".nvm"),
+            &h.home.join(".nvm/versions"),
+            &h.home.join(".nvm/versions/node"),
+            &h.home.join(".nvm/versions/node/v22.0.0"),
+            &nvm_bin,
+        ] {
+            chmod(dir, 0o750);
+        }
+        let outside = h.outer.join("planted-codex");
+        std::fs::write(&outside, b"fixture").unwrap();
+        chmod(&outside, 0o755);
+        let link = nvm_bin.join("codex");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        assert!(!outside_working_dir_as(
+            h.euid,
+            &link,
+            &outside,
+            Path::new("/"),
+            Some(&h.home)
+        ));
     }
 
     /// A `HOME` somebody else controls is not a private home: wrong owner, or writable by others.

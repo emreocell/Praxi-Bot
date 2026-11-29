@@ -416,3 +416,28 @@ export function mailSendDetails(details: unknown): MailSendApprovalDetails | nul
     sendAnyway: warnings.length > 0
   };
 }
+
+/** What `image_generate` asks approval for: one paid image at a known price. */
+export interface ImageGenerateApprovalDetails {
+  model: string;
+  /** The provider API host the call contacts. */
+  host: string;
+  /** Upper bound of the provider charge (USD). */
+  costUsd: number;
+  size: string | null;
+  quality: string | null;
+}
+
+/** Parse `details` of an approval; `null` when it is not an image generation card. */
+export function imageGenerateDetails(details: unknown): ImageGenerateApprovalDetails | null {
+  if (!isObject(details) || details.kind !== "image_generate" ||
+      typeof details.cost_usd !== "number" || !Number.isFinite(details.cost_usd) ||
+      typeof details.host !== "string" || typeof details.model !== "string") return null;
+  return {
+    model: details.model,
+    host: details.host,
+    costUsd: details.cost_usd,
+    size: typeof details.size === "string" ? details.size : null,
+    quality: typeof details.quality === "string" ? details.quality : null
+  };
+}

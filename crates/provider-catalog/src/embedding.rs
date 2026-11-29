@@ -307,9 +307,18 @@ pub(crate) async fn json_response(
     response: Response,
     classify: util::Classify,
 ) -> Result<Value, ProviderError> {
+    json_response_limited(response, classify, limits::MAX_RESPONSE_BYTES).await
+}
+
+/// [`json_response`] whose success body may be up to `limit` bytes.
+pub(crate) async fn json_response_limited(
+    response: Response,
+    classify: util::Classify,
+    limit: usize,
+) -> Result<Value, ProviderError> {
     let status = response.status().as_u16();
     if (200..300).contains(&status) {
-        return limits::response_json(response).await;
+        return limits::response_json_limited(response, limit).await;
     }
     let headers = response.headers().clone();
     let body = limits::error_body(response).await.unwrap_or_default();

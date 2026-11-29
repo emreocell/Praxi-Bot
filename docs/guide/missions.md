@@ -100,10 +100,37 @@ answer for each (or skip it) and send them all with one button. When nothing
 else is left to do, the mission waits for you and the report lists what is
 blocked.
 
-A **CAPTCHA** is not parked: nobody can solve it from that list and a mission has
-no live hand-over, so the item is **given up** with the reason ("a CAPTCHA on
-site X") and the bot goes on to the next site. The report lists the given-up
-sites, so you know where to try by hand.
+A **CAPTCHA** is **parked** as **needs you on this page**. The bot never tries to
+solve it. The page stays open in the bot's browser for up to 8 hours, and the
+bot's **whole browser is locked** meanwhile: no run of that bot (the mission,
+its helpers, a chat with the same bot) can open, read or click anything in it,
+so nothing touches the site's session while you work on it. Work of that bot
+that needs no browser goes on; items that need the browser wait. When that
+browser is a window on your screen, no bot's desktop tools look at or use the
+screen meanwhile either, and signing the bot in or forgetting its saved sites
+is refused. You get a notice. Open **Live view**, press **Take control**, solve
+the check, then press **Done** on the hand-over card. The item goes back to the list, the browser is
+unlocked, and a later session continues on that page.
+
+If nobody answers within the 8 hours, the item is **given up** with the reason
+in the report and the browser is unlocked. If you skip the item, or the mission
+ends, the browser is unlocked too. A restart of Praxi loses the kept page: the
+item is then given up ("the page was lost when Praxi restarted"); move it back
+to the list yourself if you still want it.
+
+A CAPTCHA in a browser on **another computer** (a paired computer the bot works
+on) is not kept: Praxi cannot show that page in Live view or keep that
+computer's other tools away from it. The item is given up with that reason;
+solve the check on that computer yourself and move the item back to the list.
+
+Limits, kept across restarts: one page per bot, at most four in the app, two
+hand-overs per item, six per mission and twelve in a day for all missions
+together. A CAPTCHA over a limit gives its item up without asking you again.
+
+A **phone or SMS check**, or a 2FA code, that the bot cannot complete is parked
+for you without keeping a page: finish that step yourself on the site, then
+skip the item. Only you can move such an item on. If nobody does within 8 hours,
+the item is given up.
 
 An **approval card** nobody answers (for example for money) stays open for five
 minutes. After that only the item it belongs to is parked ("needs your approval")
