@@ -604,6 +604,7 @@ impl Replayer {
             input,
             content,
             control: None,
+            report: false,
         };
         gate.authorize(&req).await.map_err(Stop::Denied)
     }
@@ -635,6 +636,7 @@ impl Replayer {
             input,
             content,
             control: None,
+            report: false,
         };
         let authorization = gate.authorize_tool(&req).await.map_err(Stop::Denied)?;
         if matches!(authorization.payment, PaymentApproval::Unchecked) {
@@ -692,6 +694,7 @@ impl Replayer {
             input,
             content,
             control,
+            report: false,
         };
         let identity = gate.authorize_control(&req).await.map_err(Stop::Denied)?;
         Ok(identity.map(|id| desktop_api::ActGuard {
@@ -918,6 +921,7 @@ impl Replayer {
                 input: input.clone(),
                 content: spec.content,
                 control: None,
+                report: false,
             })
             .await
             .map_err(Stop::Denied)?;

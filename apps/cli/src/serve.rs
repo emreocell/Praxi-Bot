@@ -801,6 +801,7 @@ pub fn load_web_file(data_dir: &Path) -> (WebConfigFile, Vec<String>) {
 /// Build the [`web_tools::WebToolsConfig`] for `file`. Invalid single values are
 /// dropped with a warning in `warnings`; the SSRF policy is always the default.
 #[must_use]
+#[allow(clippy::too_many_lines)]
 pub fn web_tools_config(
     data_dir: &Path,
     file: &WebConfigFile,
@@ -815,6 +816,7 @@ pub fn web_tools_config(
         }),
         secrets: store.cloned(),
         spill_dir: Some(data_dir.join("spill")),
+        research_dir: Some(web_tools::research::pack_dir(data_dir)),
         ..web_tools::WebToolsConfig::default()
     };
     // The optional web scraping add-on: `web_scrape` exists only on a computer where the owner
@@ -1622,6 +1624,8 @@ pub fn serve(
         }
         step("components and apps wired");
         daemon_api::account_health::spawn_daily(state.clone());
+        // A bot delete that did not finish its cleanup (a failing step, a stop half way).
+        daemon_api::spawn_pending_cleanups(state.clone());
         // Loopback only: never bind another interface.
         let listener = tokio::net::TcpListener::from_std(socket)?;
         let addr = listener.local_addr()?;
@@ -2415,7 +2419,7 @@ host = "smtp.example.com"
 
         let dir = tempfile::tempdir().unwrap();
         let reg = ToolRegistry::new();
-        assert_eq!(register_web(dir.path(), 0, &reg, None), 5);
+        assert_eq!(register_web(dir.path(), 0, &reg, None), 6);
         assert_eq!(web_names(&reg), web_tools::TOOL_NAMES);
         for name in web_tools::TOOL_NAMES {
             let t = reg.get(name).unwrap();
@@ -2486,7 +2490,7 @@ max_redirects = 2
             "searxng (http://127.0.0.1:8080) > brave"
         );
         let reg = ToolRegistry::new();
-        assert_eq!(register_web(dir.path(), 0, &reg, Some(&store)), 5);
+        assert_eq!(register_web(dir.path(), 0, &reg, Some(&store)), 6);
     }
 
     #[test]
@@ -2504,7 +2508,7 @@ unknown_key = 1
             assert_eq!(warnings.len(), 1, "{bad}");
             assert!(warnings[0].contains("web.toml"), "{warnings:?}");
             let reg = ToolRegistry::new();
-            assert_eq!(register_web(dir.path(), 0, &reg, None), 5, "{bad}");
+            assert_eq!(register_web(dir.path(), 0, &reg, None), 6, "{bad}");
         }
     }
 
@@ -2520,7 +2524,7 @@ searxng_url = \"not a url\"
         )
         .unwrap();
         let reg = ToolRegistry::new();
-        assert_eq!(register_web(dir.path(), 0, &reg, None), 5);
+        assert_eq!(register_web(dir.path(), 0, &reg, None), 6);
 
         // A Brave key without a secret store is dropped with a warning.
         std::fs::write(
@@ -2542,7 +2546,7 @@ max_bytes = 99999999999
         assert_eq!(cfg.http.timeout, web_tools::HttpConfig::default().timeout);
         assert_eq!(cfg.http.max_bytes, WEB_MAX_BYTES_CAP);
         let reg = ToolRegistry::new();
-        assert_eq!(register_web(dir.path(), 0, &reg, None), 5);
+        assert_eq!(register_web(dir.path(), 0, &reg, None), 6);
     }
 
     #[test]

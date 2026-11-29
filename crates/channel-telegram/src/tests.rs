@@ -1744,6 +1744,28 @@ fn refusals_are_globally_rate_limited_and_per_user_once() {
     );
 }
 
+#[test]
+fn a_deleted_bot_is_forgotten_by_the_chats_that_chose_it_and_only_by_those() {
+    use crate::pairing::PairingStore;
+    let store = PairingStore::in_memory();
+    let (gone, kept) = (BotId::new(), BotId::new());
+    store.set_bot_for_chat(1, gone).unwrap();
+    store.set_bot_for_chat(2, gone).unwrap();
+    store.set_bot_for_chat(3, kept).unwrap();
+    store.set_thread_for(1, gone, ChatId::new()).unwrap();
+    let thread_of_kept = ChatId::new();
+    store.set_thread_for(3, kept, thread_of_kept).unwrap();
+    assert_eq!(store.chats_using(gone), 2);
+
+    // Two choices and one thread go; the other bot's choice and thread stay.
+    assert_eq!(store.forget_bot(gone).unwrap(), 3);
+    assert_eq!(store.chats_using(gone), 0);
+    assert_eq!(store.chats_using(kept), 1);
+    assert_eq!(store.thread_for(3, kept), Some(thread_of_kept));
+    assert_eq!(store.thread_for(1, gone), None);
+    assert_eq!(store.forget_bot(gone).unwrap(), 0);
+}
+
 #[tokio::test]
 async fn transport_errors_never_contain_the_bot_token() {
     // Nothing listens on port 1: reqwest's error text would normally embed the URL.
@@ -2166,12 +2188,24 @@ async fn a_pasted_secret_never_reaches_the_inbox_file_the_daemon_or_a_raw_consum
     );
 
     channel.poll_once().await.unwrap();
-    // The whole file, as bytes: no record anywhere holds a fragment of a value.
+    // The whole file, as bytes: no record anywhere holds a fragment of a value. Only fragments
+    // that cannot occur by chance are searched in the raw bytes: a bare "4111" or "1111" shows up
+    // in the file's own epoch-millisecond timestamps and random ids about once in 250 runs, so
+    // those short digit runs are looked for in what the sender wrote (the stored payload) instead.
     let file = std::fs::read_to_string(dir.path().join("telegram-inbox.jsonl")).unwrap();
-    for fragment in ["Ab12Cd34", "Mn34", "4111", "1111"] {
+    for fragment in ["Ab12Cd34", "Mn34", "4111 1111", "1111 1111", "41111111"] {
         assert!(!file.contains(fragment), "inbox file holds {fragment}");
     }
     let records = inbox_records(dir.path());
+    for record in &records {
+        let payload = record["payload"].to_string();
+        for fragment in ["Ab12Cd34", "Mn34", "4111", "1111"] {
+            assert!(
+                !payload.contains(fragment),
+                "inbox payload holds {fragment}: {payload}"
+            );
+        }
+    }
     let first = |id: i64| records.iter().find(|r| r["update_id"] == id).unwrap();
     assert_eq!(
         first(1)["payload"]["message"]["text"],

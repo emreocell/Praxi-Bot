@@ -128,3 +128,11 @@ test("a browser card says what happens once and offers once, this task and deny"
   });
   assert.ok(!unmarked.includes("in your browser."), "only the daemon's marker words a browser action");
 });
+
+test("research report write card shows its label and complete escaped path", () => {
+  const path = "/workspace/research/report\u202E.md";
+  const html = render("fs_write", { path, content: "Report body" }, { research_report: true, path });
+  assert.ok(html.includes("Report file path"), html);
+  assert.ok(html.includes("/workspace/research/report&lt;U+202E&gt;.md"), html);
+  assert.ok(html.includes("Report body"), html);
+});
