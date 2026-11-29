@@ -83,8 +83,12 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/0024_chat_summaries.sql"),
     ),
     (
-        "0025_hot_path_indexes",
-        include_str!("../migrations/0025_hot_path_indexes.sql"),
+        "0025_bot_delete_cleanup",
+        include_str!("../migrations/0025_bot_delete_cleanup.sql"),
+    ),
+    (
+        "0026_hot_path_indexes",
+        include_str!("../migrations/0026_hot_path_indexes.sql"),
     ),
 ];
 
@@ -207,6 +211,7 @@ mod tests {
             [
                 "approvals",
                 "audit_log",
+                "bot_delete_cleanup",
                 "bot_skill_assignment",
                 "bot_skill_assignment_state",
                 "bot_spend_limits",
@@ -352,13 +357,12 @@ mod tests {
     fn chat_summaries_upgrade_from_0023_cascade_and_an_older_build_refuses_them() {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.pragma_update(None, "foreign_keys", "ON").unwrap();
-        let before = &MIGRATIONS[..MIGRATIONS.len() - 2];
-        let through_0024 = &MIGRATIONS[..MIGRATIONS.len() - 1];
+        let before = &MIGRATIONS[..MIGRATIONS.len() - 3];
         assert_eq!(before.last().unwrap().0, "0023_bot_workspaces");
         migrate_list(&mut conn, before).unwrap();
         assert!(!tables(&conn).contains(&"chat_summaries".to_owned()));
-        assert_eq!(migrate_list(&mut conn, through_0024).unwrap(), 1);
-        assert_eq!(current_version(&conn).unwrap(), 24);
+        assert_eq!(migrate(&mut conn).unwrap(), 3);
+        assert_eq!(current_version(&conn).unwrap(), 26);
         conn.execute_batch(
             "INSERT INTO users (id, name, created_at_ms) VALUES ('u', 'u', 0);
              INSERT INTO bots (id, user_id, name, created_at_ms) VALUES ('b', 'u', 'b', 0);
@@ -382,20 +386,21 @@ mod tests {
         assert!(matches!(
             migrate_list(&mut conn, before),
             Err(StorageError::SchemaTooNew {
-                found: 24,
+                found: 26,
                 supported: 23
             })
         ));
     }
 
     #[test]
-    fn indexes_upgrade_an_existing_0024_database() {
+    fn indexes_upgrade_an_existing_0025_database() {
         let mut conn = Connection::open_in_memory().unwrap();
         let before = &MIGRATIONS[..MIGRATIONS.len() - 1];
+        assert_eq!(before.last().unwrap().0, "0025_bot_delete_cleanup");
         migrate_list(&mut conn, before).unwrap();
-        assert_eq!(current_version(&conn).unwrap(), 24);
-        assert_eq!(migrate(&mut conn).unwrap(), 1);
         assert_eq!(current_version(&conn).unwrap(), 25);
+        assert_eq!(migrate(&mut conn).unwrap(), 1);
+        assert_eq!(current_version(&conn).unwrap(), 26);
         assert_eq!(migrate(&mut conn).unwrap(), 0);
     }
 
