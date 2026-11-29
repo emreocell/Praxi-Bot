@@ -523,12 +523,26 @@ async fn five_wrong_pins_lock_phone_approval() {
 
 #[tokio::test]
 async fn links_are_minted_only_for_pending_money_asks_by_the_owner() {
+    // Off: no link, even for an ask that would otherwise qualify (test-only switch on, a bound
+    // payment). The money and eligibility checks come before the settings read, so this needs
+    // an eligible ask to reach it.
+    {
+        let (t, _) = setup_checkout(true);
+        t.state.phone_book().lock().test_eligible = true;
+        let (pay_id, _) = ask(&t, "pay_now").await;
+        let r = call(
+            &t,
+            Method::POST,
+            "/v1/phone-approval/links",
+            Some(json!({"call_id": pay_id})),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::CONFLICT, "{:?}", r.json());
+        assert_eq!(r.json()["error"]["code"], "phone_approval_off");
+    }
     let (t, _) = setup_checkout(false);
     let (call_id, run) = ask(&t, "danger_run").await;
     let body = || Some(json!({"call_id": call_id}));
-    // Off: no link.
-    let r = call(&t, Method::POST, "/v1/phone-approval/links", body()).await;
-    assert_eq!(r.json()["error"]["code"], "phone_approval_off");
     turn_on(&t).await;
     // Not a money ask.
     let r = call(&t, Method::POST, "/v1/phone-approval/links", body()).await;
