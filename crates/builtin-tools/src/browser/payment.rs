@@ -64,13 +64,45 @@ fn takes_payment_input(op: Op) -> bool {
 /// instead: it is asked about like any payment, and no approval can ever match it.
 pub(super) const UNBOUND: u64 = 0;
 
-/// Identifies one document of the page: its capture epoch and URL. Never [`UNBOUND`];
-/// `None` when the driver reports no epoch.
-async fn document_token(driver: &dyn BrowserDriver, url: Option<&str>) -> Option<u64> {
+/// What a checkout page states about the payment, as one owner decision is bound to it: the
+/// merchant and the total the page shows (cleaned like the card shows them). Two reads of an
+/// unchanged page give the same claims.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+struct Claims {
+    merchant: Option<String>,
+    amount: Option<String>,
+}
+
+async fn read_claims(driver: &dyn BrowserDriver) -> Claims {
+    let page = tokio::time::timeout(FACTS_TIMEOUT, driver.checkout_claims())
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    Claims {
+        merchant: page["site"].as_str().and_then(clean_fact),
+        amount: page["amount"].as_str().and_then(clean_fact),
+    }
+}
+
+/// The token of one payment as the owner is asked about it: the document (capture epoch and
+/// URL, which carries a hosted checkout's session) and what that document says it charges and
+/// to whom. Never [`UNBOUND`].
+fn token_of(epoch: &str, url: Option<&str>, claims: &Claims) -> u64 {
     let mut hasher = DefaultHasher::new();
-    driver.capture_epoch().await?.hash(&mut hasher);
+    epoch.hash(&mut hasher);
     url.hash(&mut hasher);
-    Some(hasher.finish().max(1))
+    claims.hash(&mut hasher);
+    hasher.finish().max(1)
+}
+
+/// Identifies one payment on the page right now: its document and its merchant and amount
+/// ([`token_of`]). An approval of this token does not cover the same document once the page
+/// shows another amount or merchant. `None` when the driver reports no epoch.
+async fn document_token(driver: &dyn BrowserDriver, url: Option<&str>) -> Option<u64> {
+    let epoch = driver.capture_epoch().await?;
+    let claims = read_claims(driver).await;
+    Some(token_of(&epoch, url, &claims))
 }
 
 impl BrowserTool {
@@ -182,6 +214,11 @@ impl BrowserTool {
                     // The owner approved a payment on this document: its own requests to a payment
                     // API (a checkout tokenising a card) must go through.
                     let _ = driver.set_payment_block(false).await;
+                } else if approved != UNBOUND {
+                    return Err(ToolError::PermissionDenied(
+                        "Payment input withheld: the checkout is not the one the owner approved (its page, amount or merchant changed). Take a fresh snapshot and request the payment action again; the owner is asked again."
+                            .into(),
+                    ));
                 }
                 same
             }
@@ -198,7 +235,7 @@ impl BrowserTool {
 
 /// Page script that reads the merchant and the first total-like amount. It only reads; what it
 /// returns is the page's claim (a page can rewrite the DOM functions it calls).
-const CHECKOUT_FACTS_JS: &str = r#"(() => {
+pub(super) const CHECKOUT_FACTS_JS: &str = r#"(() => {
   const og = document.querySelector('meta[property="og:site_name"]');
   const site = ((og && og.getAttribute('content')) || document.title || '').slice(0, 200);
   const cur = '(?:[$€£¥₺]|\\b(?:USD|EUR|GBP|TRY|JPY|CHF|CAD|AUD|TL)\\b)';
@@ -254,29 +291,41 @@ fn image_mime(ext: &str) -> Option<&'static str> {
 }
 
 /// What the current page shows for the owner's money card: the browser's own host name, the
-/// page's merchant and amount, and a viewport screenshot. Every part is best effort.
+/// page's merchant and amount, a viewport screenshot, and the payment token those facts belong
+/// to. Every part is best effort; `binding` is set only when the page did not change while it
+/// was read (same document, same claims before and after the screenshot), so the facts and the
+/// picture are the payment the token identifies.
 pub(super) async fn read_checkout(driver: &dyn BrowserDriver) -> CheckoutFacts {
     let read = async {
-        let domain = driver
-            .current_url()
-            .await
-            .and_then(|u| url::Url::parse(&u).ok())
-            .and_then(|u| u.host_str().map(str::to_owned));
-        let page = driver.eval(CHECKOUT_FACTS_JS).await.unwrap_or_default();
+        let epoch = driver.capture_epoch().await;
+        let url = driver.current_url().await;
+        let claims = read_claims(driver).await;
         let screenshot = driver
             .screenshot(false, None)
             .await
             .ok()
             .filter(|(bytes, _)| !bytes.is_empty() && bytes.len() <= MAX_SHOT_BYTES)
             .and_then(|(bytes, ext)| image_mime(ext).map(|mime| (bytes, mime)));
+        let steady = epoch.is_some()
+            && driver.capture_epoch().await == epoch
+            && driver.current_url().await == url
+            && read_claims(driver).await == claims;
+        let binding = epoch
+            .as_deref()
+            .filter(|_| steady)
+            .map(|e| token_of(e, url.as_deref(), &claims));
         CheckoutFacts {
-            domain,
-            merchant: page["site"].as_str().and_then(clean_fact),
-            amount: page["amount"].as_str().and_then(clean_fact),
+            domain: url
+                .as_deref()
+                .and_then(|u| url::Url::parse(u).ok())
+                .and_then(|u| u.host_str().map(str::to_owned)),
+            merchant: claims.merchant,
+            amount: claims.amount,
             screenshot,
+            binding,
         }
     };
-    tokio::time::timeout(FACTS_TIMEOUT, read)
+    tokio::time::timeout(FACTS_TIMEOUT * 3, read)
         .await
         .unwrap_or_default()
 }

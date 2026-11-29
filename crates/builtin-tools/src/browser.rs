@@ -391,6 +391,12 @@ pub trait BrowserDriver: Send + Sync {
     ) -> Result<(Vec<u8>, &'static str), String>;
     /// Evaluate JavaScript in the page.
     async fn eval(&self, js: &str) -> Result<Value, String>;
+    /// The merchant (`site`) and total (`amount`) the current page states, read by
+    /// [`payment::CHECKOUT_FACTS_JS`]. A payment approval is bound to them (the page's own
+    /// claims). `None`: the page cannot be read.
+    async fn checkout_claims(&self) -> Option<Value> {
+        self.eval(payment::CHECKOUT_FACTS_JS).await.ok()
+    }
     /// Refuse (`true`) or allow again (`false`) requests from the page to payment APIs
     /// ([`tool_registry::payment::blocked_url_patterns`]). A driver that cannot block succeeds
     /// when asked to allow and fails when asked to refuse: the caller then withholds the script.
@@ -4538,6 +4544,9 @@ pub(crate) mod fake {
         pub report: PMutex<Option<browser_cdp::DownloadReport>>,
         /// Why `set_payment_block(true)` fails, when a test wants it to.
         pub block_error: PMutex<Option<String>>,
+        /// What `checkout_claims` reads (`{"site", "amount"}`); a test changes it to model a
+        /// checkout whose total changes on the same document.
+        pub checkout: PMutex<Option<Value>>,
     }
 
     impl FakeBrowser {
@@ -4819,6 +4828,9 @@ pub(crate) mod fake {
             self.calls.lock().push(format!("eval:{js}"));
             Ok(json!({"title": "Example"}))
         }
+        async fn checkout_claims(&self) -> Option<Value> {
+            self.checkout.lock().clone()
+        }
         async fn set_payment_block(&self, on: bool) -> Result<(), String> {
             self.calls.lock().push(format!("block:{on}"));
             match self.block_error.lock().clone() {
@@ -4911,6 +4923,89 @@ mod tests {
             Err(ToolError::PermissionDenied(_))
         ));
         assert_eq!(clicks(), 1);
+    }
+
+    /// Security review of #1067, finding 2: an approval is bound to the total and the merchant
+    /// the checkout shows, not only to its document. Same URL, same document, a new amount or a
+    /// new merchant: the payment is withheld and has to be asked about again.
+    #[tokio::test]
+    async fn an_approval_does_not_cover_a_new_amount_on_the_same_checkout() {
+        use tool_registry::PaymentApproval;
+
+        let (_dir, fake, tools) = build();
+        let click = get(&tools, "browser_click");
+        let args = json!({"ref": "e1"});
+        let clicks = || {
+            fake.calls
+                .lock()
+                .iter()
+                .filter(|call| call.starts_with("click"))
+                .count()
+        };
+        let check = ToolContext {
+            payment: PaymentApproval::Check,
+            ..ToolContext::default()
+        };
+        *fake.url.lock() = Some("https://shop.example/checkout/order-one".into());
+        *fake.checkout.lock() = Some(json!({"site": "Shop", "amount": "€12.00"}));
+        let token = click.payment_page(&check, &args).await.unwrap();
+        // The card's facts are read for this very token: they are what the owner approves.
+        let facts = click.checkout_facts(&check, &args).await.unwrap();
+        assert_eq!(facts.binding, Some(token));
+        assert_eq!(facts.amount.as_deref(), Some("€12.00"));
+        assert_eq!(facts.domain.as_deref(), Some("shop.example"));
+        let approved = ToolContext {
+            payment: PaymentApproval::Approved(token),
+            ..ToolContext::default()
+        };
+        for changed in [
+            json!({"site": "Shop", "amount": "€99.00"}),
+            json!({"site": "Other Shop", "amount": "€12.00"}),
+            json!({"site": "Shop"}),
+        ] {
+            *fake.checkout.lock() = Some(changed.clone());
+            match click.call(&approved, args.clone()).await {
+                Err(ToolError::PermissionDenied(why)) => {
+                    assert!(why.contains("not the one the owner approved"), "{why}");
+                }
+                other => panic!("{changed}: {other:?}"),
+            }
+            assert_eq!(clicks(), 0, "{changed}");
+            // Asked again, the card is bound to the page as it is now, not the old approval.
+            assert_ne!(click.payment_page(&check, &args).await, Some(token));
+        }
+        *fake.checkout.lock() = Some(json!({"site": "Shop", "amount": "€12.00"}));
+        click.call(&approved, args).await.unwrap();
+        assert_eq!(clicks(), 1);
+    }
+
+    /// The card's facts are bound only when the page held still while they were read: a total
+    /// that changes while the screenshot is taken leaves the card unbound (no phone approval).
+    #[tokio::test]
+    async fn checkout_facts_of_a_page_that_moves_while_read_are_unbound() {
+        let (_dir, fake, tools) = build();
+        let click = get(&tools, "browser_click");
+        let args = json!({"ref": "e1"});
+        *fake.url.lock() = Some("https://shop.example/checkout".into());
+        *fake.checkout.lock() = Some(json!({"site": "Shop", "amount": "€12.00"}));
+        let moving = Arc::clone(&fake);
+        *fake.hook.lock() = Some(Arc::new(move |call: &str| {
+            if call.starts_with("screenshot") {
+                *moving.checkout.lock() = Some(json!({"site": "Shop", "amount": "€99.00"}));
+            }
+        }));
+        let facts = click
+            .checkout_facts(&ToolContext::default(), &args)
+            .await
+            .unwrap();
+        assert_eq!(facts.binding, None, "{facts:?}");
+        *fake.hook.lock() = None;
+        let facts = click
+            .checkout_facts(&ToolContext::default(), &args)
+            .await
+            .unwrap();
+        assert!(facts.binding.is_some());
+        assert_eq!(facts.amount.as_deref(), Some("€99.00"));
     }
 
     /// Second review, finding 1: a script of the model's own that names a payment API is a

@@ -2064,6 +2064,7 @@ impl TurnExecutor {
                             &resolved.input,
                             details,
                             target.clone(),
+                            payment_page,
                         )
                         .await
                     {

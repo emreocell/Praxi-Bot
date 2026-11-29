@@ -3316,6 +3316,10 @@ impl Shared {
     /// immediately before invoking the tool: that recheck runs under
     /// [`Shared::exec_gate`] and is what creates a grant. `Err` means the
     /// call is denied (no grant, tool must not run).
+    ///
+    /// `payment` is the payment token the call will run with (`PaymentApproval::Approved`), if
+    /// any: a money card offers the phone approval page only when the checkout facts it shows
+    /// were read for that very token (`checkout.bound`).
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)] // `details` and the control target joined an already wide call
     pub(crate) async fn request_approval(
         self: &Arc<Self>,
@@ -3327,6 +3331,7 @@ impl Shared {
         input: &Value,
         mut details: Option<Value>,
         target: Option<ControlTarget>,
+        payment: Option<u64>,
     ) -> Result<ExecPermit, Option<String>> {
         // The tool's token for this approval: kept for the close guard, never shown.
         let token = details.as_ref().and_then(approval_ref);
@@ -3459,12 +3464,20 @@ impl Shared {
             );
         let always_offered = !once_only && !always_refused;
         let class = self.content_class(ctx, name, input);
-        // What the checkout page shows, for the phone approval page (display only).
+        // What the checkout page shows, for the phone approval page. It is bound to the payment
+        // only when it was read for the token the tool re-checks right before it pays (a
+        // browser checkout on a Full bot); anything else is decided in the app.
         let mut checkout = if category == PermissionCategory::Money {
             self.checkout_facts(ctx, name, input).await
         } else {
             None
         };
+        let bound = checkout.as_ref().is_some_and(|c| {
+            payment.is_some_and(|t| t != 0)
+                && c.binding == payment
+                && c.domain.is_some()
+                && c.amount.is_some()
+        });
         if let Some(obj) = details.get_or_insert_with(|| json!({})).as_object_mut() {
             obj.insert("why".into(), json!(why));
             if category == PermissionCategory::Money {
@@ -3477,6 +3490,7 @@ impl Shared {
                             "domain": c.domain,
                             "merchant": fact(&c.merchant),
                             "amount": fact(&c.amount),
+                            "bound": bound,
                         }),
                     );
                 }
@@ -5088,7 +5102,8 @@ impl LoopGate {
                 req.tool
             )),
             Decision::Ask { .. } => {
-                Self::authorize_asked(&sh, &ctx, req, category, origin.as_deref()).await
+                Self::authorize_asked(&sh, &ctx, req, category, origin.as_deref(), payment_page)
+                    .await
             }
         };
         result?;
@@ -5136,6 +5151,7 @@ impl LoopGate {
         req: &GateRequest,
         category: PermissionCategory,
         origin: Option<&str>,
+        payment_page: Option<u64>,
     ) -> Result<(), String> {
         let details = sh
             .approval_details(ctx, &req.tool, &req.input)
@@ -5164,6 +5180,7 @@ impl LoopGate {
                 &req.input,
                 details,
                 req.control.clone(),
+                payment_page,
             )
             .await
             .and_then(ExecPermit::commit)

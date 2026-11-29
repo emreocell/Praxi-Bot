@@ -232,6 +232,12 @@ pub struct CheckoutFacts {
     pub amount: Option<String>,
     /// A screenshot of the visible part of the page: bytes and MIME type.
     pub screenshot: Option<(Vec<u8>, &'static str)>,
+    /// The payment token ([`Tool::payment_page`]) these facts were read for, when the page held
+    /// still while they were read. The loop offers the phone approval page only when it equals
+    /// the token the call runs with: then what the owner sees is what the tool re-checks right
+    /// before it pays, and any change of the page, its amount or its merchant withholds the
+    /// payment and asks again.
+    pub binding: Option<u64>,
 }
 
 /// A narrow, owner-created standing authorisation that stands in for the
@@ -351,7 +357,8 @@ pub trait Tool: Send + Sync {
     }
 
     /// What the checkout page this call acts on shows, for the owner's money card (the phone
-    /// approval page shows it). Display only, never a permission input. Default: nothing.
+    /// approval page shows it). Never a permission input by itself: the phone page is offered
+    /// only when [`CheckoutFacts::binding`] equals the call's payment token. Default: nothing.
     async fn checkout_facts(&self, _ctx: &ToolContext, _input: &Value) -> Option<CheckoutFacts> {
         None
     }
