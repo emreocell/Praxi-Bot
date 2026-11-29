@@ -1361,6 +1361,63 @@ mod tests {
         assert_eq!(event_type_of(r#"{"event":{"no":"tag"}}"#), None);
     }
 
+    /// The bytes a client receives for one event.
+    async fn wire(event: SseEvent) -> String {
+        use http_body_util::BodyExt as _;
+        let one = stream::iter([Ok::<_, Infallible>(event)]);
+        let body = Sse::new(one).into_response().into_body();
+        String::from_utf8(body.collect().await.unwrap().to_bytes().to_vec()).unwrap()
+    }
+
+    /// `to_sse` must put exactly what the old `json_data` path did on the wire,
+    /// whatever the payload holds: line breaks (the SSE framing characters),
+    /// the text `data:`/`event:`, comment-looking lines, quotes and non-ASCII.
+    #[tokio::test]
+    async fn to_sse_is_byte_identical_to_json_data_for_hostile_payloads() {
+        let run = RunId::new();
+        let mut events = decision_events(run, protocol::ToolCallId::new());
+        for text in [
+            "line one\nline two\r\nline three\rend",
+            "\n\ndata: forged\nevent: forged\n: not a comment\nid: 9\n\n",
+            ": starts like a comment",
+            "\u{2028}\u{2029}\u{0}\u{1b}[31m\"quoted\" \\ \u{1f600} çğış",
+            "",
+        ] {
+            events.push(Event::MessageDelta(protocol::event::MessageDelta {
+                run_id: run,
+                text: text.into(),
+            }));
+        }
+        for (n, event) in events.into_iter().enumerate() {
+            for scoped in [true, false] {
+                let item = StreamItem {
+                    gseq: 100 + n as u64,
+                    run_id: run,
+                    envelope: Envelope::new(n as u64, event.clone()),
+                };
+                let tag = serde_json::to_value(&event).unwrap()["type"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned();
+                let id = if scoped { n as u64 } else { 100 + n as u64 };
+                let old = SseEvent::default()
+                    .id(id.to_string())
+                    .event(tag)
+                    .json_data(&item.envelope)
+                    .unwrap();
+                let (new, old) = (wire(to_sse(&item, scoped)).await, wire(old).await);
+                assert_eq!(new, old);
+                // One frame: a single event line, and every line of it is a
+                // field the server wrote (no payload text became a field).
+                assert_eq!(new.matches("event:").count(), 1, "{new}");
+                assert!(new.ends_with("\n\n") && !new[..new.len() - 2].contains("\n\n"));
+                assert!(new.lines().filter(|l| !l.is_empty()).all(|l| {
+                    l.starts_with("id:") || l.starts_with("event:") || l.starts_with("data:")
+                }));
+            }
+        }
+    }
+
     fn decision_events(run: RunId, call_id: protocol::ToolCallId) -> Vec<Event> {
         use protocol::event::{
             ApprovalNeeded, ControlRequested, MessageDelta, QuestionAsked, ToolCallRequested,

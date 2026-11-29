@@ -397,6 +397,23 @@ mod tests {
     }
 
     #[test]
+    fn snapshot_omits_deleted_values_and_is_empty_without_a_file() {
+        let d = tempfile::tempdir().unwrap();
+        let s = store(d.path(), "pw");
+        assert_eq!(s.all_values().unwrap().len(), 0);
+        s.set("a", "alpha").unwrap();
+        s.set("b", "bravo").unwrap();
+        s.delete("a").unwrap();
+        let values = s.all_values().unwrap();
+        assert_eq!(values.len(), 1);
+        assert_eq!(values[0].expose(), "bravo");
+        assert!(matches!(
+            store(d.path(), "wrong").all_values(),
+            Err(SecretError::WrongPassphrase)
+        ));
+    }
+
+    #[test]
     fn file_does_not_contain_plaintext() {
         let d = tempfile::tempdir().unwrap();
         let s = store(d.path(), "pw");
