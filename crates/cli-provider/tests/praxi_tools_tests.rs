@@ -252,8 +252,54 @@ async fn every_engine_gets_praxi_tools_and_each_call_goes_through_the_gate() {
                     assert_eq!(native[0].tool, "execute", "{id}");
                 }
             }
+            if driver == Driver::Codex {
+                // A tool of a server from the user's own Codex settings is a card for the CLI's
+                // action (declined here), never Praxi's verdict for a Praxi tool.
+                let native = gate.native.lock();
+                assert_eq!(native.len(), 1, "{id}");
+                assert_eq!(native[0].tool, "mcp", "{id}");
+                assert_eq!(native[0].input["server"], "user-server", "{id}");
+                assert!(log(&dir, "other_server_answer").contains("decline"), "{id}");
+                // A form that is not a tool approval is declined without asking anyone.
+                assert!(log(&dir, "form_answer").contains("decline"), "{id}");
+                assert_eq!(gate.approvals.lock().len(), 1, "{id}");
+            }
             assert!(gate.text.lock().contains("praxi done"), "{id}");
         }
+    }
+}
+
+/// Codex before 0.17x asked with `item/mcpToolCall/requestApproval`: the same gate decides.
+#[tokio::test]
+async fn codex_request_approval_for_a_praxi_tool_goes_to_the_gate() {
+    for allow in [true, false] {
+        let (dir, workspace, env) = setup(Driver::Codex, "praxi-call");
+        let env = env.with_env_var("FAKE_CODEX_ASK", "request-approval");
+        let gate = Gate::new(allow);
+        tokio::time::timeout(
+            Duration::from_secs(30),
+            run_native_turn(
+                "fixture",
+                &env,
+                native_turn(Driver::Codex, workspace.path()),
+                gate.clone(),
+                CancellationToken::new(),
+            ),
+        )
+        .await
+        .expect("timed out")
+        .expect("turn failed");
+        let probe = ("praxi_probe".to_owned(), json!({"q":"hello"}));
+        assert_eq!(*gate.approvals.lock(), vec![probe.clone()]);
+        let answer = log(&dir, "praxi_permission_answer");
+        if allow {
+            assert!(answer.contains("accept"), "{answer}");
+            assert_eq!(*gate.calls.lock(), vec![probe]);
+        } else {
+            assert!(answer.contains("decline"), "{answer}");
+            assert!(gate.calls.lock().is_empty());
+        }
+        assert!(gate.native.lock().is_empty());
     }
 }
 

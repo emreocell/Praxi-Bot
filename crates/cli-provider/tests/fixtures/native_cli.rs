@@ -474,6 +474,16 @@ fn acp_praxi_call(stdin: &mut impl BufRead, new: &Value, tool: &str) {
     }
 }
 
+/// The question codex-cli 0.172.0 asks before an MCP tool call.
+fn codex_tool_approval(id: i64, server: &str, tool: &str, args: &Value) -> Value {
+    json!({"jsonrpc":"2.0","id":id,"method":"mcpServer/elicitation/request","params":{
+        "threadId":"t1","turnId":"u1","serverName":server,"environmentId":null,"mode":"form",
+        "_meta":{"codex_approval_kind":"mcp_tool_call","persist":["session","always"],
+            "tool_name":tool,"tool_description":"probe","tool_params":args},
+        "message":format!("Allow the {server} MCP server to run tool \"{tool}\"?"),
+        "requestedSchema":{"type":"object","properties":{}}}})
+}
+
 fn codex(args: &[String]) {
     record_launch(args);
     let mut stdin = std::io::stdin().lock();
@@ -507,19 +517,44 @@ fn codex(args: &[String]) {
             &json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
         ));
         let args: Value = serde_json::from_str(PROBE_ARGS).unwrap();
-        emit(
-            &json!({"jsonrpc":"2.0","id":50,"method":"item/mcpToolCall/requestApproval","params":{
-            "server":"praxi","tool":tool,"arguments":args}}),
-        );
+        // Codex 0.17x asks with an elicitation marked as an MCP tool call approval (seen from
+        // codex-cli 0.172.0); older versions sent `item/mcpToolCall/requestApproval`.
+        let legacy_ask = fake("FAKE_CODEX_ASK").as_deref() == Ok("request-approval");
+        if legacy_ask {
+            emit(
+                &json!({"jsonrpc":"2.0","id":50,"method":"item/mcpToolCall/requestApproval","params":{
+                "server":"praxi","tool":tool,"arguments":args}}),
+            );
+        } else {
+            emit(&codex_tool_approval(50, "praxi", &tool, &args));
+        }
         let answer = read(&mut stdin);
         log("praxi_permission_answer", &answer.to_string());
-        if answer["result"]["decision"] == "accept" {
+        if answer["result"]["decision"] == "accept" || answer["result"]["action"] == "accept" {
             let reply = http(
                 url,
                 auth,
                 &json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":tool,"arguments":args}}),
             );
             log("praxi_tool_reply", &reply["result"].to_string());
+        }
+        if !legacy_ask {
+            // A server from the user's own Codex settings: the CLI's action, not Praxi's tool.
+            emit(&codex_tool_approval(
+                51,
+                "user-server",
+                "lookup",
+                &json!({"q":"x"}),
+            ));
+            log("other_server_answer", &read(&mut stdin).to_string());
+            // A form the `praxi` server itself would ask (it never does): nobody fills it in.
+            emit(
+                &json!({"jsonrpc":"2.0","id":52,"method":"mcpServer/elicitation/request","params":{
+                "threadId":"t1","turnId":"u1","serverName":"praxi","mode":"form",
+                "_meta":{"tool_name":tool,"tool_params":args},
+                "message":"Your password?","requestedSchema":{"type":"object","properties":{}}}}),
+            );
+            log("form_answer", &read(&mut stdin).to_string());
         }
         try_other_turn(url);
         if fake("FAKE_MODE").as_deref() == Ok("praxi-hold") {

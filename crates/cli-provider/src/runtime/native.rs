@@ -667,11 +667,37 @@ impl Run<'_> {
                     }
                 }
                 "mcpServer/elicitation/request" => {
-                    send(
-                        stdin,
-                        json!({"jsonrpc":"2.0","id":id,"result":{"action":"decline"}}),
-                    )
-                    .await?;
+                    let allow = match codex_mcp_approval(p) {
+                        // Praxi's own tool: Praxi's permission engine decides, as above.
+                        Some(("praxi", tool, args)) => match self.bridge.resolve(tool) {
+                            Some(name) => self.host.approve(name, args).await,
+                            None => false,
+                        },
+                        // An MCP server of the user's own Codex settings: a card for the CLI's action.
+                        Some((server, tool, args)) => {
+                            let request = json!({"server":server,"tool":tool,"arguments":args});
+                            match codex_card("mcp", false, &request, &file_changes) {
+                                Some(input) => {
+                                    self.allowed(NativePermission {
+                                        tool: "mcp".into(),
+                                        summary: describe("mcp", &input),
+                                        input,
+                                    })
+                                    .await
+                                }
+                                None => false,
+                            }
+                        }
+                        // A server's own form: Praxi has nobody to fill it in.
+                        None => false,
+                    };
+                    // Accepted once: never a remembered (`persist`) grant.
+                    let result = if allow {
+                        json!({"action":"accept","content":{}})
+                    } else {
+                        json!({"action":"decline"})
+                    };
+                    send(stdin, json!({"jsonrpc":"2.0","id":id,"result":result})).await?;
                 }
                 m if !id.is_null() => {
                     let _ = m;
@@ -1093,6 +1119,22 @@ fn acp_outcome(options: &Value, allow: bool, full: bool) -> Value {
 
 /// What a Codex approval request grants, as the card must show it. `None` when the
 /// action cannot be reconstructed exactly (the request is then declined, never asked).
+/// The MCP tool call a Codex elicitation asks about, as (server, tool, arguments). Codex 0.17x
+/// asks before an MCP call with `mcpServer/elicitation/request` marked
+/// `_meta.codex_approval_kind = "mcp_tool_call"` (older versions sent
+/// `item/mcpToolCall/requestApproval`). Any other elicitation is a server's own form: `None`.
+fn codex_mcp_approval(p: &Value) -> Option<(&str, &str, Value)> {
+    let meta = &p["_meta"];
+    if meta["codex_approval_kind"] != "mcp_tool_call" {
+        return None;
+    }
+    let args = match &meta["tool_params"] {
+        Value::Null => json!({}),
+        args => args.clone(),
+    };
+    Some((p["serverName"].as_str()?, meta["tool_name"].as_str()?, args))
+}
+
 fn codex_card(
     tool: &str,
     legacy: bool,
@@ -1330,6 +1372,30 @@ mod tests {
             {"optionId":"reject","kind":"reject_once"},{"optionId":"always-reject","kind":"reject_always"}]);
         assert_eq!(acp_outcome(&kiro, true, true)["optionId"], "accept");
         assert_eq!(acp_outcome(&kiro, false, true)["optionId"], "reject");
+    }
+
+    /// The question codex-cli 0.172.0 asks before an MCP tool call, and a server's own form.
+    #[test]
+    fn codex_mcp_approvals_are_told_from_forms() {
+        let ask = json!({"threadId":"t","turnId":"u","serverName":"praxi","mode":"form",
+            "_meta":{"codex_approval_kind":"mcp_tool_call","persist":["session","always"],
+                "tool_name":"memory_save","tool_params":{"content":"quince"}},
+            "message":"Allow the praxi MCP server to run tool \"memory_save\"?",
+            "requestedSchema":{"type":"object","properties":{}}});
+        assert_eq!(
+            codex_mcp_approval(&ask),
+            Some(("praxi", "memory_save", json!({"content":"quince"})))
+        );
+        let mut no_args = ask.clone();
+        no_args["_meta"]["tool_params"] = Value::Null;
+        assert_eq!(codex_mcp_approval(&no_args).unwrap().2, json!({}));
+        // Without the approval marker it is a form, whatever it names.
+        let mut form = ask.clone();
+        form["_meta"]["codex_approval_kind"] = Value::Null;
+        assert_eq!(codex_mcp_approval(&form), None);
+        let mut nameless = ask;
+        nameless["_meta"]["tool_name"] = Value::Null;
+        assert_eq!(codex_mcp_approval(&nameless), None);
     }
 
     #[test]
