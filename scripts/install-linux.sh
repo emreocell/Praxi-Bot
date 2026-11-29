@@ -101,7 +101,7 @@ readonly NODE_SHA256_ARM64="8bd3dc69eee8f3f226315a80d7d1d4faccf217a4c8fae500168a
 # quarter of that, only while its own /v1/health answers).
 readonly START_TIMEOUT_SECS=600
 readonly WATCHDOG_SECS=180
-SERVICE_PATH="/usr/local/bin:/usr/bin:/bin:${NODE_DIR}/bin:${DATA_DIR}/.local/bin:${NPM_PREFIX}/bin"
+SERVICE_PATH="/usr/local/bin:/usr/bin:/bin:${NODE_DIR}/bin:${DATA_DIR}/.local/bin:${NPM_PREFIX}/bin:${DATA_DIR}/runtimes/npm-global/bin"
 
 VERSION="latest"
 LOCAL_FILE=""

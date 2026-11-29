@@ -187,6 +187,21 @@ job names are unchanged, `Build & Test (windows-latest, tests 2/2)` is new, and
 `Real-app smoke (windows-latest)` does not appear on UI-only pull requests (`ci-result` accepts a
 skipped job, a branch rule that lists the job names itself would wait for it forever).
 
+**Windows ARM64 (experimental).** CI calls `.github/workflows/windows-arm64.yml` to build and
+test `cli` and `desktop` and run Clippy on `windows-11-arm`, using the default features and the
+`aarch64-pc-windows-msvc` target. It stays outside `ci-result` until the runner is stable (#177).
+Windows Installer uses its packaging mode to build `praxi-bot-windows-arm64-installer`, with
+release builds and silent install and uninstall checks for both install modes. It skips the debug
+tests and Clippy. The smoke test checks the ARM64 architecture
+and hashes of the installed app and daemon, and runs `bot --version`. NSIS itself runs through
+x86 emulation. ARM64 runs on installer PRs, manual runs and the weekly schedule, and skips tag
+pushes so it cannot delay the x64 update feed. ARM64 publishing is follow-up work.
+
+Run `python -B -m unittest discover -s scripts/tests -p test_windows_arm64.py -v` for the local
+architecture, workflow and simulated installer tests. `scripts/installer/smoke-arm64.ps1` needs
+the release build on a disposable ARM64 runner. Desktop interaction and the installer pages
+still need manual testing on ARM64.
+
 **Evaluation scenarios.** Safety behaviour (approvals, the egress gate, prompt injection) is tested by
 hermetic YAML scenarios in `evals/scenarios/`, run by `cargo test -p evals` with no network and no
 real keys. When you change a gate or add a tool that reads untrusted content, add or update a
@@ -233,9 +248,11 @@ when a heading names a command that no longer exists. Update the guide, or add a
 to the test's allow-list, in the same pull request.
 
 **Accessibility check.** `pnpm --dir apps/desktop/ui check:a11y` builds the mock bundle, opens about
-40 screens and states (home, chat, right panel, approval card, schedules, apps, dialogs, first-run
-wizard, every settings section; two themes, plus tr/de samples) in headless Chrome (`CHROME_BIN`) and
-runs [axe-core](https://github.com/dequelabs/axe-core) on each. It takes about 40 seconds, runs in the
+about 50 screens and states (home, chat, bot panel tabs, approval card, schedules, apps,
+notifications, vault, dialogs, first-run wizard, every settings section; clay/obsidian themes; English
+and Turkish on each screen, plus a German settings sample) in headless Chrome (`CHROME_BIN`) and
+runs [axe-core](https://github.com/dequelabs/axe-core) on each. A full run is several minutes (use
+`--budget=` to raise the cap on slow machines); it runs in the
 UI CI job and fails on any violation that is not in `apps/desktop/ui/scripts/a11y-allowlist.mjs`, and
 also on an allow-list entry that no longer matches (delete it once you fix the problem). Prefer fixing
 a violation (a name, a role, a heading level). If you cannot fix it now, add one entry

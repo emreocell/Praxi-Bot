@@ -24,6 +24,14 @@ use uuid::Uuid;
 use crate::mission_wakes::{DaemonWakeChecks, OwnInboxProbe};
 use crate::{AppState, error::ApiError};
 
+struct SupChildWake(Arc<Supervisor>);
+
+impl missions::ChildWakeSink for SupChildWake {
+    fn deliver(&self, child_run_id: &str, summary: &str, mission_id: Option<&str>) {
+        missions::ChildWakeSink::deliver(self.0.as_ref(), child_run_id, summary, mission_id);
+    }
+}
+
 /// How long a session waits for the mission chat to be free (the owner may be typing in it).
 const CHAT_BUSY_PATIENCE: Duration = Duration::from_secs(10 * 60);
 
@@ -287,9 +295,10 @@ impl AppState {
             Supervisor::new(store, runner, clock, pacing, token.clone())
                 .with_guard(self.0.loop_guard.clone()),
         );
-        supervisor.set_mail_probe(Arc::new(OwnInboxProbe {
-            mail: self.0.agent.mail_handle(),
-        }));
+        self.0
+            .agent
+            .set_mission_child_wake(Arc::new(SupChildWake(Arc::clone(&supervisor))));
+        supervisor.set_mail_probe(Arc::new(OwnInboxProbe::new(self.0.agent.mail_handle())));
         let weak = self.downgrade();
         supervisor.set_change_hook(Arc::new(move |id| {
             if let Some(state) = weak.upgrade() {
@@ -309,6 +318,7 @@ impl AppState {
     /// leader change never runs next to a leftover one. The missions stay `running` and
     /// continue from their ledger at the next start.
     pub(crate) async fn stop_missions(&self) {
+        self.0.agent.clear_mission_child_wake();
         let runtime = self.0.missions.lock().take();
         if let Some(r) = runtime {
             r.stop().await;
