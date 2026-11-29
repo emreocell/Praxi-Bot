@@ -127,6 +127,7 @@ export const DAEMON_ERROR_CODES = [
   "trigger_source_unavailable",
   "unauthorized",
   "unavailable",
+  "unknown_provider",
   "unsupported_attachment",
   "unsupported_media_type",
   "version_conflict",

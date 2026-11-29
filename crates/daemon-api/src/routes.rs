@@ -530,7 +530,6 @@ pub(crate) async fn create_bot(
     ApiJson(input): ApiJson<BotInput>,
 ) -> Result<(StatusCode, Json<BotDto>), ApiError> {
     let (name, mut config) = resolve_bot(input)?;
-    check_executor_provider(&s, &config, None)?;
     if config.get("engine").is_some() {
         return Err(engine_in_profile());
     }
@@ -554,6 +553,8 @@ pub(crate) async fn create_bot(
     if peer.is_none() && crate::owner::execution_changed(None, &config) {
         s.require_owner(&headers)?;
     }
+    // After the authority checks: a caller without the right never learns which providers exist.
+    check_executor_provider(&s, &config, None)?;
     if config.get("knowledge").is_some() {
         return Err(ApiError::bad_request(
             "configure knowledge through the bot knowledge settings endpoint",
@@ -668,10 +669,6 @@ pub(crate) async fn update_bot(
     let bot = s.bot_of_user(bot.id)?;
     let preserve_runtime = input.runtime.is_none();
     let (name, mut config) = resolve_bot(input)?;
-    check_executor_provider(&s, &config, Some(&bot.config))?;
-    if config.pointer("/bot/id") != bot.config.pointer("/bot/id") {
-        check_profile_id_free(&s, &config, Some(bot.id))?;
-    }
     let owner = s.bot_authority_peer(peer.as_ref().map(|peer| &peer.0));
     crate::peer::protect_knowledge_config(owner, bot.config.get("knowledge"), &mut config)?;
     crate::peer::protect_execution_config(
@@ -683,6 +680,10 @@ pub(crate) async fn update_bot(
     crate::file_access::guard_files_config(&s, owner, bot.config.get("files"), &mut config)?;
     if peer.is_none() && crate::owner::execution_changed(Some(&bot.config), &config) {
         s.require_owner(&headers)?;
+    }
+    check_executor_provider(&s, &config, Some(&bot.config))?;
+    if config.pointer("/bot/id") != bot.config.pointer("/bot/id") {
+        check_profile_id_free(&s, &config, Some(bot.id))?;
     }
     // The tables only an owner endpoint writes (engine, memory, browser reader) keep their
     // stored value on an edit, and an edit that carries a different one is refused.
