@@ -46,7 +46,9 @@ test("a local date-time is sent as RFC 3339", () => {
   const when = f({ name: "when", type: "string", format: "date-time" });
   const r = buildContent([when], ["2026-11-26T10:30"]);
   assert.ok(r.ok);
-  assert.match(String(r.content.when), /^2026-11-2\dT\d\d:30:00\.000Z$/);
+  // The picker gives local time, so the UTC minutes depend on the machine's time zone
+  // (10:30 in India, UTC+05:30, is 05:00Z). Compare with the same local moment built from parts.
+  assert.equal(r.content.when, new Date(2026, 10, 26, 10, 30).toISOString());
 });
 
 test("input types follow the format, and only a fitting schema default is prefilled", () => {
