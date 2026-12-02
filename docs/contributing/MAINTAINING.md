@@ -199,7 +199,9 @@ python3 scripts/check_mcp_catalog.py --strict   # also fails on attention lines;
 For each HTTP entry it POSTs an unauthenticated MCP `initialize`, then follows
 `WWW-Authenticate` / `/.well-known/oauth-protected-resource` /
 `/.well-known/oauth-authorization-server` to report whether dynamic client registration is
-advertised (`oauth-dcr`) or not (`oauth-no-dcr`). No authorization header or account is used, and
+advertised (`oauth-dcr`) or not (`oauth-no-dcr`). A server without protected-resource metadata
+is then looked up at its origin's `/.well-known/oauth-authorization-server`, the 2025-03-26
+location the client also falls back to. No authorization header or account is used, and
 no response bodies are stored. Stdio entries are skipped here; they are covered by
 `cargo test -p mcp-bridge --test catalog_contract`.
 

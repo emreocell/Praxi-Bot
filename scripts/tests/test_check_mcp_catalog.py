@@ -153,6 +153,77 @@ class EndpointTests(unittest.TestCase):
         self.assertFalse(no_dcr["dcr"])
         self.assertIn(no_dcr["status"], checker.ATTENTION)
 
+    def test_authorization_server_at_the_origin_is_the_legacy_fallback(self):
+        # Atlassian: no protected-resource metadata, but the 2025-03-26 metadata
+        # at the origin, which the client falls back to. Not an attention item.
+        class Legacy(Handler):
+            def do_POST(self):
+                base = f"http://127.0.0.1:{self.server.server_port}"
+                if self.path == "/v1/mcp":
+                    self.reply(401, "unauthorized", "text/plain", {"WWW-Authenticate": 'Bearer realm="OAuth"'})
+                elif self.path == "/.well-known/oauth-authorization-server":
+                    self.reply(200, json.dumps({"issuer": base, "registration_endpoint": f"{base}/v1/register"}))
+                else:
+                    self.reply(404, "not found", "text/plain")
+
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), Legacy)
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            found = checker.check_endpoint(f"http://127.0.0.1:{httpd.server_port}/v1/mcp", 0.5, allow_loopback=True)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+            thread.join(timeout=2)
+        self.assertEqual(found["status"], "oauth-dcr")
+        self.assertTrue(found["dcr"])
+        self.assertNotIn(found["status"], checker.ATTENTION)
+
+    def _check_origin_metadata(self, authorization_server, openid_configuration):
+        """Serve no protected-resource metadata and the given 200 bodies (or None for 404) at the origin."""
+
+        class Origin(Handler):
+            def do_POST(self):
+                documents = {
+                    "/.well-known/oauth-authorization-server": authorization_server,
+                    "/.well-known/openid-configuration": openid_configuration,
+                }
+                if self.path == "/v1/mcp":
+                    self.reply(401, "unauthorized", "text/plain", {"WWW-Authenticate": 'Bearer realm="OAuth"'})
+                elif documents.get(self.path) is not None:
+                    self.reply(200, json.dumps(documents[self.path]))
+                else:
+                    self.reply(404, "not found", "text/plain")
+
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), Origin)
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            return checker.check_endpoint(f"http://127.0.0.1:{httpd.server_port}/v1/mcp", 0.5, allow_loopback=True)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+            thread.join(timeout=2)
+
+    def test_unrelated_json_at_the_origin_is_not_authorization_server_metadata(self):
+        # A 200 {"error": "not_found"} is not metadata: the endpoint is still reported as missing it.
+        junk = {"error": "not_found"}
+        found = self._check_origin_metadata(junk, junk)
+        self.assertEqual(found["status"], "oauth-metadata-missing")
+        self.assertIn(found["status"], checker.ATTENTION)
+
+    def test_origin_discovery_skips_unrelated_json_and_tries_openid_configuration(self):
+        found = self._check_origin_metadata(
+            {"error": "not_found"}, {"issuer": "https://example.test", "registration_endpoint": "https://example.test/register"}
+        )
+        self.assertEqual(found["status"], "oauth-dcr")
+        self.assertTrue(found["dcr"])
+
+    def test_valid_origin_metadata_without_registration_endpoint_is_no_dcr(self):
+        found = self._check_origin_metadata({"issuer": "https://example.test"}, None)
+        self.assertEqual(found["status"], "oauth-no-dcr")
+        self.assertFalse(found["dcr"])
+
     def test_failures_are_attention_not_exceptions(self):
         self.assertEqual(self.check("/missing")["status"], "endpoint-missing")
         self.assertEqual(self.check("/badjson")["status"], "bad-response")
