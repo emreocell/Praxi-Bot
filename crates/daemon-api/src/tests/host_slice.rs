@@ -689,9 +689,9 @@ async fn on_a_host_a_peer_cannot_relax_execution_policy_but_can_edit_the_rest_of
     let r = peer_call(&t, desktop, Method::PUT, "/v1/policy", Some(json!({}))).await;
     assert_eq!(r.status, StatusCode::FORBIDDEN);
     let profile = |extra: &str, name: &str| {
-        format!(
+        crate::tests::unique(&format!(
             "[bot]\nid = \"tester\"\nname = \"{name}\"\n\n[models]\nexecutor = \"fake/echo\"\n{extra}"
-        )
+        ))
     };
     // Creating a bot with a permission preset or tool lists is refused; without them it works.
     for extra in [
@@ -1018,11 +1018,14 @@ async fn bot_profile_authority_needs_the_owner_key() {
         &t,
         Method::POST,
         "/v1/bots",
-        Some(json!({ "profile_toml": PROFILE })),
+        Some(json!({ "profile_toml": crate::tests::unique(PROFILE) })),
     )
     .await;
     assert_eq!(plain.status, StatusCode::CREATED, "{:?}", plain.json());
-    let with_permissions = format!("{PROFILE}\n[permissions]\npreset = \"full\"\n");
+    let with_permissions = format!(
+        "{}\n[permissions]\npreset = \"full\"\n",
+        crate::tests::unique(PROFILE)
+    );
     let powerful = call_token_only(
         &t,
         Method::POST,

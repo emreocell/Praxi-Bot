@@ -3216,6 +3216,10 @@
         "hint": "Réessayez dans un instant.",
         "title": "Ce n'est pas disponible pour le moment"
       },
+      "unknown_provider": {
+        "hint": "Choisissez un modèle d'un fournisseur déjà configuré, puis réessayez.",
+        "title": "Le fournisseur de ce modèle n'est pas configuré"
+      },
       "unsupported_attachment": {
         "hint": "Utilisez une image, un PDF, un fichier Word, Excel, PowerPoint ou un fichier texte.",
         "title": "Ce fichier ne peut pas être joint"

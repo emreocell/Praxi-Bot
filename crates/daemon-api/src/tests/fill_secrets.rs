@@ -419,7 +419,7 @@ async fn vault_bot_scope_ask_toggle_and_confirmed_owner_reveal() {
         &r.t,
         Method::POST,
         "/v1/bots",
-        Some(json!({ "profile_toml": super::PROFILE })),
+        Some(json!({ "profile_toml": crate::tests::unique(super::PROFILE) })),
     )
     .await
     .json()["id"]

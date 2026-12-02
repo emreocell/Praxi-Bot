@@ -3800,6 +3800,10 @@
         "hint": "Versuche es gleich noch einmal.",
         "title": "Das ist gerade nicht verfügbar"
       },
+      "unknown_provider": {
+        "hint": "Wähle ein Modell eines eingerichteten Anbieters und versuche es erneut.",
+        "title": "Der Anbieter dieses Modells ist nicht eingerichtet"
+      },
       "unsupported_attachment": {
         "hint": "Nutze ein Bild, PDF, Word, Excel, PowerPoint oder eine Textdatei.",
         "title": "Diese Datei kann nicht angehängt werden"

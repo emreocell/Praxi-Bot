@@ -326,6 +326,75 @@ fn keep_owner_tables(config: &mut Value, stored: &Value) -> Result<(), ApiError>
     Ok(())
 }
 
+/// The provider a `provider/model` executor names must exist (active or listed in
+/// `providers.toml`). A bare model name uses the default provider and is not checked. A PUT
+/// that keeps the stored executor passes: an old bot is never locked out of editing.
+fn check_executor_provider(
+    s: &AppState,
+    config: &Value,
+    stored: Option<&Value>,
+) -> Result<(), ApiError> {
+    let Some(executor) = executor_of(config) else {
+        return Ok(());
+    };
+    if stored.and_then(executor_of).as_deref() == Some(executor.as_str()) {
+        return Ok(());
+    }
+    let Some((provider, model)) = executor.split_once('/') else {
+        return Ok(());
+    };
+    let mut known = s.agent().providers().ids();
+    if let Ok(cfg) =
+        provider_catalog::ProviderConfig::load(&provider_catalog::config_path(&s.data_dir()))
+    {
+        known.extend(cfg.providers.iter().map(|p| p.id.clone()));
+    }
+    // Nothing is set up yet: there is nothing to check against, and chat says "setup required".
+    if known.is_empty() {
+        return Ok(());
+    }
+    if model.is_empty() || !known.iter().any(|id| id == provider) {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "unknown_provider",
+            format!("models.executor `{executor}` names a provider that is not set up here"),
+        ));
+    }
+    Ok(())
+}
+
+fn executor_of(config: &Value) -> Option<String> {
+    config
+        .pointer("/models/executor")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+
+/// The profile id (`[bot] id`) is unique among the user's bots (`except`: the bot being edited).
+fn check_profile_id_free(
+    s: &AppState,
+    config: &Value,
+    except: Option<BotId>,
+) -> Result<(), ApiError> {
+    let Some(slug) = config.pointer("/bot/id").and_then(Value::as_str) else {
+        return Ok(());
+    };
+    let taken = s
+        .storage()
+        .list_bots_versioned(s.user_id())?
+        .iter()
+        .any(|(bot, _)| {
+            Some(bot.id) != except
+                && bot.config.pointer("/bot/id").and_then(Value::as_str) == Some(slug)
+        });
+    if taken {
+        return Err(ApiError::conflict(format!(
+            "a bot with the profile id `{slug}` already exists; choose another id"
+        )));
+    }
+    Ok(())
+}
+
 /// Validate a bot definition; returns `(name, config json)`.
 pub(crate) fn resolve_bot(input: BotInput) -> Result<(String, Value), ApiError> {
     let mut config = match (input.config, input.profile_toml) {
@@ -367,9 +436,30 @@ pub(crate) fn resolve_bot(input: BotInput) -> Result<(String, Value), ApiError> 
             format!("invalid bot profile: {e}"),
         )
     })?;
+    if profile.id.is_empty()
+        || profile.id.len() > 64
+        || !profile
+            .id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return Err(ApiError::bad_request(
+            "bot id must be 1 to 64 lowercase letters, digits or hyphens",
+        ));
+    }
+    if profile.persona.chars().count() > 8_000 {
+        return Err(ApiError::bad_request("bot persona exceeds 8000 characters"));
+    }
+    if profile.name.trim().is_empty() || profile.name.chars().any(char::is_control) {
+        return Err(ApiError::bad_request(
+            "profile bot name must not be empty or contain control characters",
+        ));
+    }
     let name = input.name.unwrap_or(profile.name);
-    if name.trim().is_empty() {
-        return Err(ApiError::bad_request("bot name must not be empty"));
+    if name.trim().is_empty() || name.chars().any(char::is_control) {
+        return Err(ApiError::bad_request(
+            "bot name must not be empty or contain control characters",
+        ));
     }
     Ok((name, config))
 }
@@ -466,6 +556,8 @@ pub(crate) async fn create_bot(
     if peer.is_none() && crate::owner::execution_changed(None, &config) {
         s.require_owner(&headers)?;
     }
+    // After the authority checks: a caller without the right never learns which providers exist.
+    check_executor_provider(&s, &config, None)?;
     if config.get("knowledge").is_some() {
         return Err(ApiError::bad_request(
             "configure knowledge through the bot knowledge settings endpoint",
@@ -485,6 +577,8 @@ pub(crate) async fn create_bot(
     // with owner deletion's in-use check, just like explicit assignment PUT.
     let dto = tokio::task::spawn_blocking(move || {
         let _skill_guard = s.0.skill_mutations.lock();
+        // Under the same lock as the insert, so two creates cannot both pass.
+        check_profile_id_free(&s, &bot.config, None)?;
         s.storage().insert_bot(&bot)?;
         s.refresh_profile(&bot);
         Ok::<_, ApiError>(bot_dto(bot, 1))
@@ -589,6 +683,10 @@ pub(crate) async fn update_bot(
     crate::file_access::guard_files_config(&s, owner, bot.config.get("files"), &mut config)?;
     if peer.is_none() && crate::owner::execution_changed(Some(&bot.config), &config) {
         s.require_owner(&headers)?;
+    }
+    check_executor_provider(&s, &config, Some(&bot.config))?;
+    if config.pointer("/bot/id") != bot.config.pointer("/bot/id") {
+        check_profile_id_free(&s, &config, Some(bot.id))?;
     }
     // The tables only an owner endpoint writes (engine, memory, browser reader) keep their
     // stored value on an edit, and an edit that carries a different one is refused.
@@ -2120,13 +2218,16 @@ pub(crate) fn cli_engine_kind(id: &str) -> Option<provider_catalog::config::CliE
     provider_catalog::config::CliEngine::from_id(id)
 }
 
-/// Write the `cli:<id>` entry of `providers.toml`. The entry is also the memory of the
-/// owner's choice: an engine with an entry (on or off) is never auto-enabled again.
+/// Write the `cli:<id>` entry of `providers.toml`. Enabling an engine never changes the
+/// global default on its own: the default that was effective before stays pinned, and only
+/// `make_default` (an explicit owner request) selects the engine. The first provider ever
+/// enabled is the default because nothing else can be.
 pub(crate) fn persist_cli_enable(
     s: &AppState,
     spec: &cli_provider::CliEngineSpec,
     engine: provider_catalog::config::CliEngine,
     enabled: bool,
+    make_default: bool,
 ) -> Result<ConfiguredProviderDto, ApiError> {
     let provider_id = format!("cli:{}", spec.id);
     let _guard = s.providers_lock();
@@ -2140,6 +2241,7 @@ pub(crate) fn persist_cli_enable(
     let mut cfg = provider_catalog::ProviderConfig::load(&path)
         .map_err(|e| ApiError::internal(format!("providers.toml: {e}")))?;
     let existing = cfg.get(&provider_id).cloned();
+    let previous_default = cfg.effective_default().map(|d| d.id.clone());
     let mut settings = provider_catalog::ProviderSettings::new(&provider_id, now_ms());
     settings.enabled = enabled;
     if let Some(old) = existing {
@@ -2151,6 +2253,14 @@ pub(crate) fn persist_cli_enable(
         command: spec.command.to_owned(),
     });
     cfg.upsert(settings);
+    if enabled && make_default {
+        cfg.set_default(&provider_id)
+            .map_err(|e| ApiError::internal(format!("providers.toml: {e}")))?;
+    } else if enabled && let Some(previous) = previous_default.filter(|id| *id != provider_id) {
+        // The re-enabled entry may be older than the current default: keep the choice.
+        cfg.set_default(&previous)
+            .map_err(|e| ApiError::internal(format!("providers.toml: {e}")))?;
+    }
     cfg.save(&path)
         .map_err(|e| ApiError::internal(format!("providers.toml: {e}")))?;
     let saved = cfg
@@ -2168,7 +2278,7 @@ pub(crate) fn persist_cli_enable(
             } else {
                 "provider.cli_disable"
             },
-            &serde_json::json!({ "id": &provider_id, "engine": spec.id }),
+            &serde_json::json!({ "id": &provider_id, "engine": spec.id, "default": is_default }),
         )
         .map_err(ApiError::internal)?;
     let list = s.cli_models().get_or_bundled(spec.id);
@@ -2240,18 +2350,21 @@ pub(crate) async fn enable_cli_provider(
             spec.id,
         )));
     };
+    let make_default = body.make_default;
     let st = s.clone();
-    let dto = tokio::task::spawn_blocking(move || persist_cli_enable(&st, spec, engine, true))
-        .await
-        .map_err(ApiError::internal)??;
+    let dto = tokio::task::spawn_blocking(move || {
+        persist_cli_enable(&st, spec, engine, true, make_default)
+    })
+    .await
+    .map_err(ApiError::internal)??;
     if s.provider_host().is_some() {
         let _ = reload_from_host(&s).await?;
     }
     Ok(Json(dto))
 }
 
-/// Switch a coding CLI provider off and remember that: it is not turned on again
-/// automatically when it is detected.
+/// Switch a coding CLI provider off. Nothing switches an engine on except the owner's own
+/// `POST /v1/providers/cli/enable`.
 #[utoipa::path(post, path = "/v1/providers/cli/disable", tag = "providers",
     security(("bearer" = [])),
     request_body = EnableCliProviderInput,
@@ -2271,9 +2384,10 @@ pub(crate) async fn disable_cli_provider(
         )));
     };
     let st = s.clone();
-    let dto = tokio::task::spawn_blocking(move || persist_cli_enable(&st, spec, engine, false))
-        .await
-        .map_err(ApiError::internal)??;
+    let dto =
+        tokio::task::spawn_blocking(move || persist_cli_enable(&st, spec, engine, false, false))
+            .await
+            .map_err(ApiError::internal)??;
     if s.provider_host().is_some() {
         let _ = reload_from_host(&s).await?;
     }

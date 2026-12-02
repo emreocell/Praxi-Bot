@@ -65,7 +65,9 @@ fn normalize(s: &AppState, input: &FileAccessDto) -> Result<Value, ApiError> {
             for raw in &input.folders {
                 let folder = builtin_tools::files::resolve_local_folder(std::path::Path::new(raw))
                     .map_err(|e| ApiError::bad_request(format!("folder {raw}: {e}")))?;
-                if builtin_tools::files::is_protected_root(&folder, &data_dir) {
+                if builtin_tools::files::is_protected_root(&folder, &data_dir)
+                    || builtin_tools::workspace_refusal(&folder, &data_dir).is_some()
+                {
                     return Err(ApiError::bad_request(format!(
                         "folder {raw} holds Praxi's own data or credentials"
                     )));

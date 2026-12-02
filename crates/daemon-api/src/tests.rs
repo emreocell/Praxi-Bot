@@ -78,6 +78,16 @@ const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789a
 /// The owner key of the test daemon; `call()` presents it like the desktop app does.
 pub(crate) const OWNER_KEY: &str = "ownerkey0123456789abcdef0123456789abcdef0123456789abcdef";
 
+/// The daemon refuses a second bot with the same `[bot] id`, so a test that creates several
+/// bots from one profile gives each its own id.
+pub(crate) fn unique(profile: &str) -> String {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let start = profile.find("id = \"").expect("profile has an id") + 6;
+    let end = start + profile[start..].find('"').expect("closing quote");
+    format!("{}-{n}{}", &profile[..end], &profile[end..])
+}
+
 const PROFILE: &str = r#"
 [bot]
 id = "tester"
@@ -266,12 +276,24 @@ async fn call_token_only(t: &T, method: Method, path: &str, body: Option<Value>)
     .await
 }
 
+/// Switch the claude CLI engine on, so a bot may name `cli:claude/...` as its executor.
+async fn enable_claude(t: &T) {
+    let r = call(
+        t,
+        Method::POST,
+        "/v1/providers/cli/enable",
+        Some(json!({"id": "claude"})),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
+}
+
 async fn make_chat(t: &T) -> (String, String) {
     let r = call(
         t,
         Method::POST,
         "/v1/bots",
-        Some(json!({ "profile_toml": PROFILE })),
+        Some(json!({ "profile_toml": crate::tests::unique(PROFILE) })),
     )
     .await;
     assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.json());
@@ -528,6 +550,29 @@ async fn browser_origin_must_be_the_desktop_app() {
 
 // -------------------------------------------------------------- bots
 
+#[test]
+fn rejects_invalid_bot_identity_and_oversized_persona() {
+    let input = |config| crate::dto::BotInput {
+        config: Some(config),
+        ..Default::default()
+    };
+    for id in ["", "Bad Id!", "a\nb"] {
+        assert!(
+            crate::routes::resolve_bot(input(
+                json!({"bot": {"id": id, "name": "A"}, "models": {"executor": "fake/echo"}})
+            ))
+            .is_err()
+        );
+    }
+    assert!(
+        crate::routes::resolve_bot(input(
+            json!({"bot": {"id": "ok", "name": "A\u{0000}"}, "models": {"executor": "fake/echo"}})
+        ))
+        .is_err()
+    );
+    assert!(crate::routes::resolve_bot(input(json!({"bot": {"id": "ok", "name": "A", "persona": "a".repeat(8001)}, "models": {"executor": "fake/echo"}}))).is_err());
+}
+
 #[tokio::test]
 async fn bots_crud() {
     let t = setup();
@@ -550,7 +595,7 @@ async fn bots_crud() {
         &t,
         Method::POST,
         "/v1/bots",
-        Some(json!({"profile_toml": PROFILE, "name": "Custom"})),
+        Some(json!({"profile_toml": crate::tests::unique(PROFILE), "name": "Custom"})),
     )
     .await;
     assert_eq!(r.status, StatusCode::CREATED);
@@ -599,13 +644,88 @@ async fn bots_crud() {
 }
 
 #[tokio::test]
+async fn bot_ids_are_unique_and_executors_name_a_real_provider() {
+    let t = setup();
+    let make = |profile: String| {
+        let t = &t;
+        async move {
+            call(
+                t,
+                Method::POST,
+                "/v1/bots",
+                Some(json!({"profile_toml": profile})),
+            )
+            .await
+        }
+    };
+    let profile = |id: &str, executor: &str| {
+        format!(
+            "[bot]
+id = \"{id}\"
+name = \"N\"
+
+[models]
+executor = \"{executor}\"
+"
+        )
+    };
+    let first = make(profile("alpha", "fake/echo")).await;
+    assert_eq!(first.status, StatusCode::CREATED, "{:?}", first.json());
+    // A second bot with the same profile id is refused and nothing is stored.
+    let dup = make(profile("alpha", "fake/echo")).await;
+    assert_eq!(dup.status, StatusCode::CONFLICT, "{:?}", dup.json());
+    let list = call(&t, Method::GET, "/v1/bots", None).await.json();
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    // A provider that does not exist is a clear 422, also with an empty model.
+    for executor in ["nonexistent/foo", "fake/", "cli:nope/x"] {
+        let r = make(profile("beta", executor)).await;
+        assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{executor}");
+        assert_eq!(r.json()["error"]["code"], "unknown_provider");
+    }
+    assert_eq!(
+        call(&t, Method::GET, "/v1/bots", None)
+            .await
+            .json()
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    // Editing: the id may not move onto another bot's, and a new executor is checked too.
+    let second = make(profile("gamma", "fake/echo")).await;
+    assert_eq!(second.status, StatusCode::CREATED);
+    let path = format!("/v1/bots/{}", second.json()["id"].as_str().unwrap());
+    let put = |config: Value| {
+        let (t, path) = (&t, path.clone());
+        async move {
+            call(
+                t,
+                Method::PUT,
+                &path,
+                Some(json!({"expected_version": 1, "config": config})),
+            )
+            .await
+        }
+    };
+    let r = put(json!({"bot": {"id": "alpha", "name": "N"}, "models": {"executor": "fake/echo"}}))
+        .await;
+    assert_eq!(r.status, StatusCode::CONFLICT);
+    let r =
+        put(json!({"bot": {"id": "gamma", "name": "N"}, "models": {"executor": "ghost/x"}})).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY);
+    let r = put(json!({"bot": {"id": "gamma", "name": "N"}, "models": {"executor": "fake/echo"}}))
+        .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
+}
+
+#[tokio::test]
 async fn deleting_a_bot_also_deletes_its_scheduled_jobs() {
     let t = setup();
     let r = call(
         &t,
         Method::POST,
         "/v1/bots",
-        Some(json!({"profile_toml": PROFILE, "name": "Sched"})),
+        Some(json!({"profile_toml": crate::tests::unique(PROFILE), "name": "Sched"})),
     )
     .await;
     assert_eq!(r.status, StatusCode::CREATED);
@@ -3643,7 +3763,7 @@ async fn bots_round_trip_runtime_computer_target_and_reject_invalid() {
         &t,
         Method::POST,
         "/v1/bots",
-        Some(json!({ "profile_toml": PROFILE })),
+        Some(json!({ "profile_toml": crate::tests::unique(PROFILE) })),
     )
     .await;
     assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.json());
@@ -3692,7 +3812,7 @@ async fn bots_round_trip_runtime_computer_target_and_reject_invalid() {
         Method::POST,
         "/v1/bots",
         Some(json!({
-            "profile_toml": format!("{PROFILE}\n[runtime]\ncomputer = \"quantum\"\n")
+            "profile_toml": format!("{}\n[runtime]\ncomputer = \"quantum\"\n", crate::tests::unique(PROFILE))
         })),
     )
     .await;
@@ -3763,7 +3883,7 @@ async fn runs_expose_computer_target_and_waiting_for_pc_pause_reason() {
         Method::POST,
         "/v1/bots",
         Some(json!({
-            "profile_toml": format!("{PROFILE}\n[runtime]\ncomputer = \"browser\"\n")
+            "profile_toml": format!("{}\n[runtime]\ncomputer = \"browser\"\n", crate::tests::unique(PROFILE))
         })),
     )
     .await;
@@ -3792,7 +3912,7 @@ async fn runs_expose_computer_target_and_waiting_for_pc_pause_reason() {
         Method::POST,
         "/v1/bots",
         Some(json!({
-            "profile_toml": format!("{PROFILE}\n[runtime]\ncomputer = \"node:workstation-1\"\n")
+            "profile_toml": format!("{}\n[runtime]\ncomputer = \"node:workstation-1\"\n", crate::tests::unique(PROFILE))
         })),
     )
     .await;
@@ -3859,7 +3979,7 @@ async fn put_bot_without_runtime_preserves_target_and_rejects_conflicting_overri
         Method::POST,
         "/v1/bots",
         Some(json!({
-            "profile_toml": format!("{PROFILE}\n[runtime]\ncomputer = \"pc\"\n")
+            "profile_toml": format!("{}\n[runtime]\ncomputer = \"pc\"\n", crate::tests::unique(PROFILE))
         })),
     )
     .await;
@@ -3879,7 +3999,7 @@ async fn put_bot_without_runtime_preserves_target_and_rejects_conflicting_overri
         Method::PUT,
         &path,
         Some(json!({
-            "profile_toml": format!("{PROFILE}\n[runtime]\ncomputer = \"host\"\n"),
+            "profile_toml": format!("{}\n[runtime]\ncomputer = \"host\"\n", crate::tests::unique(PROFILE)),
             "runtime": {"computer": "pc"},
             "expected_version": 2
         })),
@@ -3893,8 +4013,9 @@ async fn put_bot_without_runtime_preserves_target_and_rejects_conflicting_overri
 #[tokio::test]
 async fn engine_settings_change_only_through_the_owner_endpoint_with_consent() {
     let t = setup();
+    enable_claude(&t).await;
     let workspace = tempfile::tempdir().unwrap();
-    let profile = PROFILE.replace("fake/echo", "cli:claude/sonnet");
+    let profile = unique(&PROFILE.replace("fake/echo", "cli:claude/sonnet"));
     let engine = format!(
         "{profile}
 [engine]
@@ -3976,11 +4097,12 @@ mode = \"native_tools\"
 
 /// A native-tools bot of the claude CLI with `workspace` as its folder; returns the bot path.
 async fn native_cli_bot(t: &T, workspace: &std::path::Path) -> (String, Value) {
+    enable_claude(t).await;
     let created = call(
         t,
         Method::POST,
         "/v1/bots",
-        Some(json!({"profile_toml": PROFILE.replace("fake/echo", "cli:claude/sonnet")})),
+        Some(json!({"profile_toml": unique(&PROFILE.replace("fake/echo", "cli:claude/sonnet"))})),
     )
     .await;
     assert_eq!(created.status, StatusCode::CREATED);
@@ -4051,11 +4173,12 @@ async fn changing_a_native_bots_level_keeps_its_own_folder() {
 
 /// A bot of the claude CLI that has not been given an engine yet; returns the bot path.
 async fn cli_bot_without_engine(t: &T) -> String {
+    enable_claude(t).await;
     let created = call(
         t,
         Method::POST,
         "/v1/bots",
-        Some(json!({"profile_toml": PROFILE.replace("fake/echo", "cli:claude/sonnet")})),
+        Some(json!({"profile_toml": unique(&PROFILE.replace("fake/echo", "cli:claude/sonnet"))})),
     )
     .await;
     assert_eq!(created.status, StatusCode::CREATED);
@@ -4210,7 +4333,15 @@ async fn an_api_model_picked_after_a_failing_cli_model_answers_the_next_message(
     .await;
     assert_eq!(chat.status, StatusCode::CREATED);
     let chat = chat.json()["id"].as_str().unwrap().to_owned();
-    // No CLI provider is set up on this host: the message fails, as on the owner's server.
+    // The owner switches the CLI engine off again: the message fails, as on a server without it.
+    let off = call(
+        &t,
+        Method::POST,
+        "/v1/providers/cli/disable",
+        Some(json!({"id": "claude"})),
+    )
+    .await;
+    assert_eq!(off.status, StatusCode::OK);
     let failed = send_msg(&t, &chat, "hello", "queue").await;
     wait_state(&t, failed["run_id"].as_str().unwrap(), "failed").await;
     // The owner picks an API model in the model picker.
@@ -4276,7 +4407,7 @@ async fn the_no_dialog_full_access_switch_needs_a_stored_full_preset() {
     for preset in ["full"] {
         let profile = format!(
             "{}\n[permissions]\npreset = \"{preset}\"\n",
-            PROFILE.replace("fake/echo", "cli:claude/sonnet")
+            unique(&PROFILE.replace("fake/echo", "cli:claude/sonnet"))
         );
         let created = call(
             &t,
@@ -5460,7 +5591,7 @@ async fn bot_spend_limits_default_owner_only_validated_and_audited() {
         &t,
         Method::POST,
         "/v1/bots",
-        Some(json!({"profile_toml": PROFILE, "name": "Limited"})),
+        Some(json!({"profile_toml": crate::tests::unique(PROFILE), "name": "Limited"})),
     )
     .await;
     assert_eq!(r.status, StatusCode::CREATED);
@@ -5511,7 +5642,7 @@ async fn page_reader_defaults_to_auto_changes_owner_only_and_is_audited() {
         &t,
         Method::POST,
         "/v1/bots",
-        Some(json!({"profile_toml": PROFILE, "name": "Reader"})),
+        Some(json!({"profile_toml": crate::tests::unique(PROFILE), "name": "Reader"})),
     )
     .await;
     assert_eq!(r.status, StatusCode::CREATED);
@@ -5563,7 +5694,7 @@ async fn generic_profile_writes_cannot_switch_the_page_reader_off() {
         &t,
         Method::POST,
         "/v1/bots",
-        Some(json!({"profile_toml": PROFILE, "name": "Reader"})),
+        Some(json!({"profile_toml": crate::tests::unique(PROFILE), "name": "Reader"})),
     )
     .await;
     assert_eq!(r.status, StatusCode::CREATED);
@@ -5597,7 +5728,7 @@ async fn generic_profile_writes_cannot_switch_the_page_reader_off() {
         Method::PUT,
         &bot_path,
         Some(json!({
-            "profile_toml": format!("{PROFILE}\n[browser]\nreader = \"off\"\n"),
+            "profile_toml": format!("{}\n[browser]\nreader = \"off\"\n", crate::tests::unique(PROFILE)),
             "expected_version": version
         })),
     )
@@ -5610,7 +5741,7 @@ async fn generic_profile_writes_cannot_switch_the_page_reader_off() {
         &t,
         Method::POST,
         "/v1/bots",
-        Some(json!({"profile_toml": format!("{PROFILE}\n[browser]\nreader = \"off\"\n"), "name": "X"})),
+        Some(json!({"profile_toml": format!("{}\n[browser]\nreader = \"off\"\n", crate::tests::unique(PROFILE)), "name": "X"})),
     )
     .await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.json());
