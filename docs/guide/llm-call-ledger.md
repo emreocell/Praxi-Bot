@@ -25,6 +25,12 @@ are `calls`, `step_n`, `tool_rounds`, `latency_ms`, `prompt_tokens`,
 is `null` when no usage was reported, including failed/timed-out calls and K2
 embeddings. Unknown token counts do not mean zero tokens were billed.
 
+A paid web call (`purpose` `web_service`) stores its estimate as `cost_usd` with
+`paid_pending: true` on its `llm.call_started` row, and that row counts toward spend
+until a `usage` row with the same `call_id` exists. If that row was never written, the
+owner can clear the charge with `bot usage reconcile`, which appends a `usage` row with
+`cost_usd: 0`, `cost_source: reconciled` and the old `reconciled_estimate_usd`.
+
 A request that reports tokens before a later stream failure retains those
 reported numbers. A provider invocation is counted once even if it emits several
 usage snapshots; the latest snapshot wins. Retries made by the loop are separate

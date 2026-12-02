@@ -309,6 +309,17 @@ Bekleyen bir soru kartını yanıtlar.
 
 `--tool` ve `--category` birbirinin alternatifidir. Tam olarak birini ver.
 
+### `bot usage`
+
+Son kaydı hiç yazılamamış ücretli web çağrıları (Firecrawl Cloud), örneğin bir çökmeden
+sonra, harcama dönemleri bitene kadar tahminleriyle sayılmaya devam eder. İki alt komut da
+yalnızca sahip içindir.
+
+| Alt komut | Anlamı |
+| --- | --- |
+| `bot usage pending` | Bu çağrıları listeler: çağrı kimliği, servis, tahmin, çalışma |
+| `bot usage reconcile <CALL_ID> --yes` | Servisin kayıtlarında ücretlendirilmediğini gördükten sonra birini temizler. `cost_usd: 0` ve `cost_source: reconciled` içeren bir `usage` satırı ekler; özgün satırlar kalır. Kapanmış bir çağrı, bilinmeyen bir kimlik ya da hâlâ süren bir çalışmanın çağrısı reddedilir |
+
 ### `bot schedules`
 
 | Alt komut | Anlamı |

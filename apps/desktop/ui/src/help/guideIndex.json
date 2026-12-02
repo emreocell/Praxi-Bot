@@ -224,6 +224,7 @@
       "bot approve",
       "bot answer",
       "bot grants",
+      "bot usage",
       "bot schedules",
       "bot email",
       "bot ha",

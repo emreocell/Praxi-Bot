@@ -23,6 +23,12 @@ aynı opak `call_id` değerini tamamlar. Sayısal alanları `calls`, `step_n`, `
 zaman aşımına uğramış çağrılar ve K2 gömmeleri dahil hiçbir kullanım bildirilmediğinde `tokens` nesnesi
 `null` olur. Bilinmeyen token sayıları, sıfır token faturalandırıldığı anlamına gelmez.
 
+Ücretli bir web çağrısı (`purpose` `web_service`) tahminini `llm.call_started` satırında
+`paid_pending: true` ile `cost_usd` olarak saklar; bu satır, aynı `call_id` ile bir `usage`
+satırı oluşana kadar harcamaya sayılır. O satır hiç yazılamadıysa sahip, harcamayı
+`bot usage reconcile` ile temizleyebilir: bu, `cost_usd: 0`, `cost_source: reconciled` ve eski
+`reconciled_estimate_usd` içeren bir `usage` satırı ekler.
+
 Token bildiren ama sonra akışı başarısız olan bir istek, bildirilen sayıları korur. Bir sağlayıcı
 çağrısı, birkaç kullanım anlık görüntüsü yayınlasa bile bir kez sayılır ve en son anlık görüntü
 geçerlidir. Döngünün yaptığı yeniden denemeler ayrı çağrılardır. Değişmemiş bir sağlayıcı

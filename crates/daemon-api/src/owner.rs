@@ -197,6 +197,11 @@ pub const OWNER_ROUTES: &[(&str, &str)] = &[
     ("PUT", "/v1/bots/{}/workspace/limits"),
     // bulk usage CSV export: bot names, models and spend history belong to the owner
     ("GET", "/v1/usage/export"),
+    // a paid call the owner verified was not billed: clearing its pending charge lifts what
+    // counts toward the limits, so a bot or token holder must not do it (or list them)
+    ("GET", "/v1/usage/pending-paid"),
+    ("HEAD", "/v1/usage/pending-paid"),
+    ("POST", "/v1/usage/pending-paid/{}/reconcile"),
     ("POST", "/v1/trusted-folders"),
     ("DELETE", "/v1/trusted-folders"),
     ("PUT", "/v1/bots/{}/files"),

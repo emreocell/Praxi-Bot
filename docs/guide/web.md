@@ -132,6 +132,9 @@ charges the bot that asked, like its model calls. After the call it books the
 the estimate is used. The raw reported credits are retained in the ledger. The cap limits recorded spend, not Firecrawl's actual
 invoice; review the invoice if the reported amount exceeds the reservation. If
 settlement cannot be saved, the estimate stays as a pending charge across restarts.
+To clear one after checking Firecrawl's records show it was not billed, run
+`bot usage pending` and then `bot usage reconcile <CALL_ID> --yes` (owner only). This
+adds a zero-cost ledger row for that call; nothing is edited or deleted.
 A call Firecrawl refused (an error status, or a page it could not read) is not
 billed. The calls appear on the Usage page as `firecrawl/search` and
 `firecrawl/scrape`. Firecrawl Cloud is only used while a bot runs, so the

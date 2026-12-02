@@ -145,7 +145,10 @@ sayar ve ayrılan tahmini aşmaz. Kredi bildirilmezse tahmin kullanılır. Bildi
 ham kredi miktarı kayıtta tutulur.
 Bu üst sınır Firecrawl faturasını değil, kaydedilen harcamayı sınırlar; bildirilen
 miktar ayrılan tutarı aşarsa faturayı kontrol et. Son kayıt kaydedilemezse tahmin,
-yeniden başlatmadan sonra da bekleyen harcama olarak kalır. Firecrawl'ın reddettiği
+yeniden başlatmadan sonra da bekleyen harcama olarak kalır. Firecrawl kayıtlarında
+ücretlendirilmediğini gördüğün böyle bir harcamayı temizlemek için `bot usage pending`
+ve ardından `bot usage reconcile <CALL_ID> --yes` çalıştır (yalnızca sahip). Bu, o çağrı
+için sıfır tutarlı bir kayıt satırı ekler; hiçbir şey düzenlenmez ya da silinmez. Firecrawl'ın reddettiği
 çağrı (hata kodu ya da okunamayan sayfa) ücretlendirilmez. Çağrılar Kullanım
 sayfasında `firecrawl/search` ve `firecrawl/scrape` olarak görünür. Firecrawl
 Bulut yalnızca bir bot çalışırken kullanılır; bu yüzden **Bu sağlayıcıyı dene**

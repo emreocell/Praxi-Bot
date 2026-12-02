@@ -48,6 +48,7 @@ mod serve;
 mod server_target;
 mod skills_cmd;
 mod update;
+mod usage_cmd;
 mod view_targets;
 mod voice_gemini;
 mod voice_host;
@@ -299,6 +300,11 @@ enum Command {
         call_id: String,
         /// Answer text to send back to the bot.
         text: String,
+    },
+    /// List or clear paid web calls still counted at their estimate (owner only).
+    Usage {
+        #[command(subcommand)]
+        action: usage_cmd::UsageCmd,
     },
     /// List or revoke a bot's persisted "always allow" grants.
     Grants {
@@ -1025,6 +1031,7 @@ fn run() -> Result<()> {
         | Command::Proxy
         | Command::Chat { .. }
         | Command::Chats { .. }
+        | Command::Usage { .. }
         | Command::Bots { .. }
         | Command::Profile { .. }
         | Command::Import { .. }
@@ -1175,6 +1182,7 @@ fn run() -> Result<()> {
         | Command::Proxy
         | Command::Chat { .. }
         | Command::Chats { .. }
+        | Command::Usage { .. }
         | Command::Bots { .. }
         | Command::Profile { .. }
         | Command::Import { .. }
@@ -1766,6 +1774,7 @@ fn run_client(cli: &Cli, command: &Command, data_dir: &std::path::Path) -> Resul
             }
             Command::Approvals => remote::approvals_list(&c, json, &mut out).await,
             Command::Chats { action } => chats_cmd::run(&c, action, json, &mut out).await,
+            Command::Usage { action } => usage_cmd::run(&c, action, json, &mut out).await,
             Command::Answer { call_id, text } => {
                 remote::answer(&c, call_id, text, json, &mut out).await
             }
@@ -2545,6 +2554,27 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn parses_usage_commands() {
+        assert!(matches!(
+            Cli::try_parse_from(["bot", "usage", "pending"])
+                .unwrap()
+                .command,
+            Some(Command::Usage {
+                action: usage_cmd::UsageCmd::Pending
+            })
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["bot", "usage", "reconcile", "c1", "--yes"])
+                .unwrap()
+                .command,
+            Some(Command::Usage {
+                action: usage_cmd::UsageCmd::Reconcile { ref call_id, yes: true }
+            }) if call_id == "c1"
+        ));
+        assert!(Cli::try_parse_from(["bot", "usage", "reconcile"]).is_err());
     }
 
     #[test]

@@ -1228,6 +1228,18 @@ mod tests {
             (PeerRole::Desktop, Method::PUT, "/v1/spend-limit", true),
             (PeerRole::Desktop, Method::GET, "/v1/chats/search", true),
             (PeerRole::Desktop, Method::GET, "/v1/usage/export", true),
+            (
+                PeerRole::Desktop,
+                Method::GET,
+                "/v1/usage/pending-paid",
+                true,
+            ),
+            (
+                PeerRole::Phone,
+                Method::POST,
+                "/v1/usage/pending-paid/x/reconcile",
+                true,
+            ),
             (PeerRole::Desktop, Method::PUT, "/v1/bots/x/files", true),
             (
                 PeerRole::Desktop,

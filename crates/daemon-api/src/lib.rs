@@ -116,6 +116,7 @@ pub mod terminal;
 mod trigger_sources;
 mod triggers;
 pub mod usage;
+mod usage_reconcile;
 pub mod voice;
 pub mod voice_live;
 mod voice_routes;
@@ -1956,6 +1957,14 @@ fn api_routes() -> Router<AppState> {
         )
         .route("/v1/usage", get(usage::usage))
         .route("/v1/usage/export", get(usage::export_csv))
+        .route(
+            "/v1/usage/pending-paid",
+            get(usage_reconcile::list_pending_paid),
+        )
+        .route(
+            "/v1/usage/pending-paid/{call_id}/reconcile",
+            post(usage_reconcile::reconcile_pending_paid),
+        )
         .route(
             "/v1/control/state",
             get(r::get_control_state).put(r::put_control_state),

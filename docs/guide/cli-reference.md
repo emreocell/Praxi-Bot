@@ -315,6 +315,17 @@ Answer a pending question card.
 
 `--tool` and `--category` are alternatives; give exactly one.
 
+### `bot usage`
+
+Paid web calls (Firecrawl Cloud) whose settlement was never recorded, for example after
+a crash, keep counting at their estimate until their spending window ends. Both
+subcommands are owner-only.
+
+| Subcommand | Meaning |
+| --- | --- |
+| `bot usage pending` | List those calls: call id, service, estimate, run |
+| `bot usage reconcile <CALL_ID> --yes` | Clear one after checking the service's records show it was not billed. Adds a `usage` row with `cost_usd: 0` and `cost_source: reconciled`; the original rows stay. A settled call, an unknown id or a call of a run that is still active is refused |
+
 ### `bot schedules`
 
 | Subcommand | Meaning |

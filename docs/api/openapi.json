@@ -20678,6 +20678,112 @@
         ]
       }
     },
+    "/v1/usage/pending-paid": {
+      "get": {
+        "tags": [
+          "usage"
+        ],
+        "summary": "Paid calls whose settlement was never recorded, oldest first (owner only).\nCalls of a run that is still running or waiting for approval are left out.",
+        "operationId": "list_pending_paid",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PendingPaidChargeDto"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
+    "/v1/usage/pending-paid/{call_id}/reconcile": {
+      "post": {
+        "tags": [
+          "usage"
+        ],
+        "summary": "Clear one pending paid charge the owner verified was not billed (owner only):\nappends a `usage` row with `cost_usd: 0` and `cost_source: \"reconciled\"` for\nthe same run and `call_id`. Refused for an unknown or settled call.",
+        "operationId": "reconcile_pending_paid",
+        "parameters": [
+          {
+            "name": "call_id",
+            "in": "path",
+            "description": "Ledger id of the pending paid call",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingPaidChargeDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/v1/view/availability": {
       "get": {
         "tags": [
@@ -37971,6 +38077,48 @@
             "type": "integer",
             "format": "int32",
             "minimum": 0
+          }
+        }
+      },
+      "PendingPaidChargeDto": {
+        "type": "object",
+        "description": "A paid call still counted at its estimate.",
+        "required": [
+          "call_id",
+          "run_id",
+          "model",
+          "estimate_usd",
+          "started_at_ms"
+        ],
+        "properties": {
+          "bot_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Bot of that run, when the run still exists."
+          },
+          "call_id": {
+            "type": "string",
+            "description": "The call's ledger id (`call_id`)."
+          },
+          "estimate_usd": {
+            "type": "number",
+            "format": "double",
+            "description": "The estimate that still counts (USD)."
+          },
+          "model": {
+            "type": "string",
+            "description": "`service/operation`, e.g. `firecrawl/search`."
+          },
+          "run_id": {
+            "type": "string",
+            "description": "Run that made the call."
+          },
+          "started_at_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the call started (Unix ms)."
           }
         }
       },

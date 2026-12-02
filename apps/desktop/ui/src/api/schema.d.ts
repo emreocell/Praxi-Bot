@@ -5516,6 +5516,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/usage/pending-paid": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Paid calls whose settlement was never recorded, oldest first (owner only).
+         *     Calls of a run that is still running or waiting for approval are left out.
+         */
+        get: operations["list_pending_paid"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/usage/pending-paid/{call_id}/reconcile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Clear one pending paid charge the owner verified was not billed (owner only):
+         *     appends a `usage` row with `cost_usd: 0` and `cost_source: "reconciled"` for
+         *     the same run and `call_id`. Refused for an unknown or settled call.
+         */
+        post: operations["reconcile_pending_paid"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/view/availability": {
         parameters: {
             query?: never;
@@ -12081,6 +12122,27 @@ export interface components {
             relay: boolean;
             /** Format: int32 */
             rtt_ms: number;
+        };
+        /** @description A paid call still counted at its estimate. */
+        PendingPaidChargeDto: {
+            /** @description Bot of that run, when the run still exists. */
+            bot_id?: string | null;
+            /** @description The call's ledger id (`call_id`). */
+            call_id: string;
+            /**
+             * Format: double
+             * @description The estimate that still counts (USD).
+             */
+            estimate_usd: number;
+            /** @description `service/operation`, e.g. `firecrawl/search`. */
+            model: string;
+            /** @description Run that made the call. */
+            run_id: string;
+            /**
+             * Format: int64
+             * @description When the call started (Unix ms).
+             */
+            started_at_ms: number;
         };
         /**
          * @description Limits of one period. `null` = not set. Soft limits notify at 80% and 100%;
@@ -28125,6 +28187,79 @@ export interface operations {
                 };
             };
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_pending_paid: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PendingPaidChargeDto"][];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    reconcile_pending_paid: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Ledger id of the pending paid call */
+                call_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PendingPaidChargeDto"];
+                };
+            };
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
