@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use cli_provider::{
     ApprovalLevel, Driver, PathEnv, acp_data,
     adapter::EngineAdapter,
-    runtime::{CliError, NativePermission, ToolReply, Turn, TurnHost},
+    runtime::{CliError, NativePermission, NativeVerdict, ToolReply, Turn, TurnHost},
 };
 use parking_lot::Mutex;
 use serde_json::Value;
@@ -30,9 +30,12 @@ impl TurnHost for Host {
     async fn approve(&self, _: &str, _: Value) -> bool {
         panic!("no Praxi tool approval in this test")
     }
-    async fn permission(&self, request: NativePermission) -> bool {
+    async fn permission(&self, request: NativePermission) -> NativeVerdict {
         self.permissions.lock().push(request);
-        self.allow
+        NativeVerdict {
+            allow: self.allow,
+            reason: None,
+        }
     }
 }
 
@@ -90,6 +93,7 @@ async fn run(
             },
             workspace.path().to_owned(),
             level,
+            false,
             host.clone(),
             CancellationToken::new(),
         ),
@@ -203,10 +207,13 @@ async fn full_only_engines_start_nothing_below_full_and_use_their_documented_lau
             );
             assert!(!bin.path().join("argv").exists(), "{id} {level:?}: started");
         }
-        let (bin, host, result) = run(driver, ApprovalLevel::Full, None, "", false).await;
+        // Full: the forwarded request still reaches Praxi (marked as waived by the engine level,
+        // so only the bot's deny and the floors can refuse it), and Praxi's answer is used.
+        let (bin, host, result) = run(driver, ApprovalLevel::Full, None, "", true).await;
         result.unwrap();
         assert_eq!(log(&bin, "argv"), argv, "{id}");
-        assert!(host.permissions.lock().is_empty(), "{id}");
+        assert_eq!(host.permissions.lock().len(), 1, "{id}");
+        assert!(host.permissions.lock()[0].full_access, "{id}");
         assert!(log(&bin, "permission_answer").contains("\"optionId\":\"yes\""));
     }
 }
@@ -249,12 +256,19 @@ async fn a_level_praxi_cannot_enforce_is_refused_before_anything_starts() {
             "{level:?}: a process was started"
         );
     }
-    let (bin, host, result) = run(auggie, ApprovalLevel::Full, None, "", false).await;
-    result.unwrap();
-    assert_eq!(log(&bin, "argv"), "--acp");
-    // Full approves the forwarded permission request itself: no card.
-    assert!(host.permissions.lock().is_empty());
-    assert!(log(&bin, "permission_answer").contains("\"optionId\":\"yes\""));
+    // Full: the forwarded request is Praxi's to answer; a refusal (the bot's deny, a floor the
+    // owner turned down) is passed on as the reject option.
+    for allow in [true, false] {
+        let (bin, host, result) = run(auggie, ApprovalLevel::Full, None, "", allow).await;
+        result.unwrap();
+        assert_eq!(log(&bin, "argv"), "--acp");
+        assert!(host.permissions.lock()[0].full_access);
+        let picked = if allow { "yes" } else { "no" };
+        assert!(
+            log(&bin, "permission_answer").contains(&format!("\"optionId\":\"{picked}\"")),
+            "{allow}"
+        );
+    }
 }
 
 #[tokio::test]

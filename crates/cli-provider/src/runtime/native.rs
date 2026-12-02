@@ -8,7 +8,10 @@
 #[allow(clippy::wildcard_imports)]
 // A child module of `runtime`: it shares the bridge and frame helpers.
 use super::*;
-use crate::levels::{ApprovalLevel, Driver, LevelPlan, Transport, acp_args, level_plan};
+use crate::levels::{
+    ApprovalLevel, CLAUDE_CHANGE_TOOLS, Driver, LevelPlan, Transport, acp_args, level_plan,
+    read_only_plan,
+};
 use std::path::PathBuf;
 
 /// One native-tools turn.
@@ -16,6 +19,9 @@ pub struct NativeTurn {
     pub turn: Turn,
     pub driver: Driver,
     pub level: ApprovalLevel,
+    /// The bot's own policy denies file changes or commands: the CLI is launched so it cannot
+    /// change anything itself ([`read_only_plan`]), whatever `level` says, or not at all.
+    pub read_only: bool,
     /// Existing folder chosen by the owner; the CLI's working directory.
     pub workspace: PathBuf,
 }
@@ -23,6 +29,17 @@ pub struct NativeTurn {
 /// Size limits for a CLI that is not trusted (same scale as the provider limits).
 const MAX_LINE: usize = 1024 * 1024;
 const MAX_TOTAL: usize = 32 * 1024 * 1024;
+
+/// What the model is told when a request of the CLI's own tool is refused.
+pub(super) fn deny_message(reason: Option<&str>) -> String {
+    match reason.map(str::trim).filter(|r| !r.is_empty()) {
+        Some(reason) => format!(
+            "The owner did not allow this action. Reason: {}",
+            reason.chars().take(500).collect::<String>()
+        ),
+        None => "The owner did not allow this action.".into(),
+    }
+}
 
 /// One-line description of a permission request for the approval card.
 pub(super) fn describe(tool: &str, input: &Value) -> String {
@@ -48,7 +65,16 @@ pub async fn run_native_turn(
 ) -> Result<TurnUsage, CliError> {
     use crate::adapter::EngineAdapter;
     nt.driver
-        .run_turn(command, env, nt.turn, nt.workspace, nt.level, host, cancel)
+        .run_turn(
+            command,
+            env,
+            nt.turn,
+            nt.workspace,
+            nt.level,
+            nt.read_only,
+            host,
+            cancel,
+        )
         .await
 }
 
@@ -127,11 +153,21 @@ fn claude_native_args(
         "--allowedTools".into(),
         "mcp__praxi".into(),
     ]);
-    if plan.applied != ApprovalLevel::Full {
-        // Prompts for the CLI's own tools come to Praxi as approval cards.
+    // Every prompt for the CLI's own tools comes to Praxi, at every level: a card, or at Full an
+    // audited allow that still stops at the never-list and money.
+    args.extend([
+        "--permission-prompt-tool".into(),
+        "mcp__praxi__approve".into(),
+    ]);
+    if plan.read_only {
+        // A deny rule wins over the user's own allow rules: no shell, no edits, no subagents.
+        args.extend(["--disallowedTools".into(), CLAUDE_CHANGE_TOOLS.join(",")]);
+    } else if plan.applied == ApprovalLevel::Full {
+        // An ask rule wins over an allow rule in any settings file (the user's, or one the bot
+        // wrote into the workspace), so no change tool runs without the prompt to Praxi.
         args.extend([
-            "--permission-prompt-tool".into(),
-            "mcp__praxi__approve".into(),
+            "--settings".into(),
+            json!({"permissions": {"ask": CLAUDE_CHANGE_TOOLS}}).to_string(),
         ]);
     }
     if let Some(model) = &turn.model {
@@ -151,8 +187,10 @@ fn codex_native_args(turn: &Turn) -> Vec<String> {
     args
 }
 
-fn exposes_approve(driver: Driver, plan: &LevelPlan) -> bool {
-    driver == Driver::Claude && plan.applied != ApprovalLevel::Full
+/// Claude Code's `--permission-prompt-tool` (`approve`), at every level, Full included: at Full
+/// Praxi allows each request itself, except the never-list and money.
+fn exposes_approve(driver: Driver) -> bool {
+    driver == Driver::Claude
 }
 
 #[allow(clippy::too_many_lines)] // Mirrors `session`: one linear, security-critical launch.
@@ -194,13 +232,19 @@ async fn session(
     let (resolved, executable_lock) = crate::detect::lock_executable(resolved)?;
     #[cfg(windows)]
     let job = crate::detect::SharedJob::new();
-    let plan = level_plan(driver, nt.level);
+    let plan = if nt.read_only {
+        // A CLI with no read-only mode Praxi has checked never runs a read-only bot.
+        read_only_plan(driver).ok_or(CliError::NativeToolsOpen)?
+    } else {
+        level_plan(driver, nt.level)
+    };
     let bridge = Bridge {
         capability: format!("Bearer {}{}", uuid::Uuid::new_v4(), uuid::Uuid::new_v4()),
         tools: Arc::new(nt.turn.tools.clone()),
         host: host.clone(),
         stop: stop.clone(),
-        expose_approve: exposes_approve(driver, &plan),
+        expose_approve: exposes_approve(driver),
+        full_access: plan.applied == ApprovalLevel::Full && !plan.read_only,
         #[cfg(not(windows))]
         child_pid: Arc::new(AtomicU32::new(0)),
         #[cfg(windows)]
@@ -226,7 +270,15 @@ async fn session(
             .await
             .ok_or(CliError::NativeToolsOpen)?;
         claude_mode_arg = claude_mode(&plan, &help)?;
-        if plan.applied != ApprovalLevel::Full && !help.contains("--permission-prompt-tool") {
+        if plan.read_only && !help.contains("--disallowedTools") {
+            // Without a deny list nothing keeps this Claude from changing files itself.
+            return Err(CliError::ReadOnlyUnsupported);
+        }
+        if !help.contains("--permission-prompt-tool")
+            || (plan.applied == ApprovalLevel::Full
+                && !plan.read_only
+                && !help.contains("--settings"))
+        {
             return Err(CliError::NativeToolsOpen);
         }
     }
@@ -398,10 +450,17 @@ impl Frames {
 }
 
 impl Run<'_> {
-    /// A request the CLI forwarded for one of its own tools. Full access
-    /// answers without a card; every other level asks the owner.
-    async fn allowed(&self, request: NativePermission) -> bool {
-        self.plan.applied == ApprovalLevel::Full || self.host.permission(request).await
+    /// A request the CLI forwarded for one of its own tools. Every request reaches the host,
+    /// at every level: Full access waives the card there, never the bot's own deny or a floor.
+    async fn allowed(&self, tool: &str, summary: String, input: Value) -> NativeVerdict {
+        self.host
+            .permission(NativePermission {
+                tool: tool.into(),
+                summary,
+                input,
+                full_access: self.plan.applied == ApprovalLevel::Full && !self.plan.read_only,
+            })
+            .await
     }
 
     async fn protocol(
@@ -602,14 +661,12 @@ impl Run<'_> {
                     } else {
                         "shell"
                     };
+                    // Codex's decision has no field for a reason: a refusal reads as "declined".
                     let allow = match codex_card(tool, legacy, p, &file_changes) {
                         Some(input) => {
-                            self.allowed(NativePermission {
-                                tool: tool.into(),
-                                summary: describe(tool, &input),
-                                input,
-                            })
-                            .await
+                            self.allowed(tool, describe(tool, &input), input)
+                                .await
+                                .allow
                         }
                         None => false,
                     };
@@ -707,13 +764,11 @@ impl Run<'_> {
                         } else {
                             tc["rawInput"].clone()
                         };
+                        // An ACP outcome is an option id: a refusal carries no reason.
                         let allow = self
-                            .allowed(NativePermission {
-                                tool: kind.into(),
-                                summary: describe(title, &input),
-                                input,
-                            })
-                            .await;
+                            .allowed(kind, describe(title, &input), input)
+                            .await
+                            .allow;
                         let outcome = acp_outcome(
                             &v["params"]["options"],
                             allow,
@@ -799,8 +854,9 @@ impl Run<'_> {
                         Driver::Agy | Driver::Kimi | Driver::Qoder => {
                             agy_setup(id, self.plan.acp_mode, model)
                         }
-                        // Only the mode: a Vibe model other than `default` is refused at launch.
-                        Driver::Vibe => agy_setup(id, self.plan.acp_mode, None),
+                        // Only the mode. Cursor takes its model as a flag and has a mode only in a
+                        // read-only launch; a Vibe model other than `default` is refused at launch.
+                        Driver::Cursor | Driver::Vibe => agy_setup(id, self.plan.acp_mode, None),
                         Driver::Kiro => kiro_setup(id, model),
                         // A data-driven engine: the mode, then the model the way its entry says.
                         Driver::Data(data) => match data.engine().model {
@@ -1083,18 +1139,50 @@ mod tests {
 
     #[test]
     fn approve_is_only_exposed_for_claude_permission_prompts() {
-        for (driver, level, expected) in [
-            (Driver::Claude, ApprovalLevel::Ask, true),
-            (Driver::Claude, ApprovalLevel::AcceptEdits, true),
-            (Driver::Claude, ApprovalLevel::Full, false),
-            (Driver::Agy, ApprovalLevel::Ask, false),
-            (Driver::Agy, ApprovalLevel::Full, false),
-            (Driver::Cursor, ApprovalLevel::Ask, false),
-            (Driver::Codex, ApprovalLevel::Ask, false),
-        ] {
+        for driver in Driver::all() {
             assert_eq!(
-                exposes_approve(driver, &level_plan(driver, level)),
-                expected
+                exposes_approve(driver),
+                driver == Driver::Claude,
+                "{driver:?}"
+            );
+        }
+    }
+
+    /// Every Claude Code launch names Praxi's prompt tool. Full is never `bypassPermissions` (no
+    /// prompt would reach Praxi) and forces every change tool to ask; a read-only launch denies
+    /// them outright.
+    #[test]
+    fn claude_launch_always_sends_its_changes_to_praxi() {
+        let turn = Turn {
+            prompt: String::new(),
+            system: String::new(),
+            model: None,
+            tools: vec![],
+        };
+        let config = std::path::Path::new("mcp.json");
+        let ask = json!({"permissions": {"ask": CLAUDE_CHANGE_TOOLS}}).to_string();
+        let deny = CLAUDE_CHANGE_TOOLS.join(",");
+        let mut plans: Vec<_> = ApprovalLevel::ALL
+            .into_iter()
+            .map(|level| level_plan(Driver::Claude, level))
+            .collect();
+        plans.push(read_only_plan(Driver::Claude).unwrap());
+        for plan in plans {
+            let mode = plan.claude_mode.unwrap();
+            assert_ne!(mode, "bypassPermissions", "{:?}", plan.requested);
+            let args = claude_native_args(&turn, &plan, mode, config);
+            let at = |flag: &str| {
+                args.iter()
+                    .position(|a| a == flag)
+                    .map(|i| args[i + 1].as_str())
+            };
+            assert_eq!(at("--permission-prompt-tool"), Some("mcp__praxi__approve"));
+            let full = plan.applied == ApprovalLevel::Full && !plan.read_only;
+            assert_eq!(at("--settings"), full.then_some(ask.as_str()), "{plan:?}");
+            assert_eq!(
+                at("--disallowedTools"),
+                plan.read_only.then_some(deny.as_str()),
+                "{plan:?}"
             );
         }
     }

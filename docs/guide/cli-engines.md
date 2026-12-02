@@ -28,7 +28,7 @@ An unrelated `agent` on PATH cannot hide Cursor's vendor-directory alias.
 | Junie | `junie` | None: no status command is documented (sign-in is a JetBrains account in the CLI, or `JUNIE_API_KEY`; settings are in `~/.junie`, which Praxi's file tools never open) | None known to Praxi: install it yourself from JetBrains' page (Praxi shows no command) | Runs with its own tools (`junie --acp true`, experimental, data entry `providers/cli/junie.toml`); only at Full access, see below. Runs the CLI's own model |
 | OpenHands | `openhands` | None: no status command is documented (settings and the model key are in `~/.openhands`, which Praxi's file tools never open) | None known to Praxi: install it yourself (`uv tool install openhands` in the vendor's README, not an npm package) | Runs with its own tools (`openhands acp`, experimental, data entry `providers/cli/openhands.toml`); the project says it is no longer actively maintained. Runs the CLI's own model |
 | OpenCode | `opencode` | Credential-file metadata only; contents never opened | `npm install -g opencode-ai` (verified local reference) | Detect/install only: inspected CLI has no switch to disable native tools |
-| Cursor | `cursor-agent`; `agent` only inside a `cursor-agent` directory | `status --format json`, then `status` | Windows: `irm 'https://cursor.com/install?win32=true' \| iex`; Unix: `curl https://cursor.com/install -fsS \| bash` (verified local reference) | Detection only; minimum unverified |
+| Cursor | `cursor-agent`; `agent` only inside a `cursor-agent` directory | `status --format json`, then `status` | Windows: `irm 'https://cursor.com/install?win32=true' \| iex`; Unix: `curl https://cursor.com/install -fsS \| bash` (verified local reference) | Its own tools only for a read-only bot (Cursor's `ask` mode); no level for a bot that may change files, see below. Minimum unverified |
 | ChatGPT plan | Same Codex executable | Unknown; no Praxi PKCE flow | Use the Codex row | Detection only |
 
 "Verified" means the command appears in a local reference. No installer or
@@ -186,16 +186,16 @@ the Full level without a dialog. Your pick of the engine is the consent: it goes
 the owner-only engine setting and the audit log records it like any other change. A turn,
 the model or another caller never switches it on; a bot left on such a CLI without it is
 refused with a plain message, and the app applies your pick again at the next message you
-send from it. The CLI's own tools do not go through Praxi's money card; Praxi's tools
-(browser, apps, memory) still do. If the CLI is not installed, signed out or out of date
+send from it. A CLI's own tool reaches Praxi's money card only when the CLI forwards it (see
+"What Praxi does not see" below); Praxi's tools (browser, apps, memory) always do. If the CLI is not installed, signed out or out of date
 on that computer, the composer says so before sending and offers Install (Settings, AI)
 or another model, and nothing is switched on for an engine that cannot start.
 
 | CLI | Ask | Accept edits | Auto | Full access |
 | --- | --- | --- | --- | --- |
-| Claude Code | `--permission-mode default` (`manual` on newer builds) | `acceptEdits` | `auto` | `bypassPermissions` |
-| Codex | `on-request` + `workspace-write` | runs as Ask | + `auto_review` reviewer | `never` + `danger-full-access` |
-| Cursor (`acp`) | default | runs as Ask | `--auto-review` | `--force` |
+| Claude Code | `--permission-mode default` (`manual` on newer builds) | `acceptEdits` | `auto` | `default`/`manual` with every change tool set to ask; Praxi allows each request without a card, except the never-list and money (never `bypassPermissions`) |
+| Codex | `on-request` + `read-only` sandbox (every change asks) | runs as Ask | `workspace-write` + `auto_review` reviewer | `never` + `danger-full-access` |
+| Cursor (`acp`) | not offered: Cursor applies file edits without asking | not offered | not offered (`--auto-review` still applies edits without asking) | not offered (`--force` forwards nothing) |
 | OpenCode (`acp`) | every request asks | runs as Ask | runs as Ask | requests approved automatically |
 | Gemini CLI (`--acp`, experimental) | default | `--approval-mode auto_edit` | runs as Ask | `--yolo` |
 | Antigravity (`agy acp`, experimental) | `default` mode | `accept-edits` mode | `auto` mode; Full: `--dangerously-skip-permissions` |
@@ -212,6 +212,49 @@ or another model, and nothing is switched on for an engine that cannot start.
 | Grok Build (`agent stdio`, experimental) | not offered | not offered | not offered | requests approved automatically |
 | Junie (`--acp true`, experimental) | not offered | not offered | not offered | requests approved automatically |
 | OpenHands (`acp`, experimental) | session mode `always-ask` | runs as Ask | runs as Ask | `--always-approve` |
+
+Every request a CLI forwards for its own tools is judged against the bot's permission
+settings, like Praxi's own tools: what the bot's settings deny is refused without a card (at
+every level, Full access included), a payment or a command on the never-list always gets a
+card, and the rest gets a card unless the bot or its engine is on Full access. An approved card
+is recorded in the audit log (`approval.approved`). When you refuse a card with a reason, Claude
+Code is told the reason; Codex and the ACP CLIs only hear "declined", because their protocols
+have no place for it.
+
+A bot whose permission settings deny file changes or commands (the Read-only preset, or a
+`deny` you set for files or shell) runs a CLI's own tools only in a launch where the CLI cannot
+change anything itself, whatever the engine level says: Claude Code with `Bash` and its
+file-editing tools in `--disallowedTools`, Codex in a `read-only` sandbox, Cursor in its own
+`ask` mode. Every other CLI is refused for such a bot, with a message that says so; switch the
+bot to Praxi's own tools instead. A Claude Code without `--disallowedTools` is not started for
+such a bot (`native_read_only_unsupported`); update it. The model is told the engine's work
+folder (not the bot's default folder), and the CLI runs there.
+
+Claude Code's list of tools that can change something (its shell tools `Bash`, `PowerShell` and
+`Monitor`, the file-editing tools, subagents `Agent`/`Task`, `Workflow`, `Skill`, scheduled and
+remote runs, messages to other sessions, worktrees, design sync, and publishing a plugin or a
+guide) is kept in one place in the code (`CLAUDE_CHANGE_TOOLS`) and checked against each Claude
+Code release (last: 2.1.332). A read-only launch denies all of them; a Full launch makes all of
+them ask.
+
+**What Praxi does not see.** Praxi judges the requests a CLI forwards. When a CLI's own mode lets
+an action run without asking (Accept edits, Auto with the CLI's own reviewer, and Full on the
+CLIs whose Full mode never asks, such as Codex `never`, Gemini `--yolo` or Qwen `yolo`), that
+action reaches no card, no never-list check and no money check: that is what you agree to when
+you pick that level. Two engines are held tighter:
+
+- **Claude Code at Full** does not run in `bypassPermissions` (it would ask Praxi nothing). It
+  runs in its asking mode with every tool of the list above set to ask, which wins over an allow
+  rule in any settings file, so each of its own commands, edits and subagents reaches Praxi. Praxi
+  allows it without a card and records it in the audit log (`engine.full.native`), unless it is
+  on the never-list or spends money: those get a card, and what the bot's settings deny is
+  refused, as at every level.
+- **Cursor** is not offered at any level to a bot that may change files. In its `agent` mode it
+  writes files anywhere on the computer without asking, at every level: `--auto-review` only
+  changes how commands are handled, and `--force` forwards nothing (checked with `cursor-agent`
+  2026.11.22 over ACP). A file written that way can hold a command that a later approved command
+  runs, or change a file the never-list protects, so the never-list could not be kept. A
+  read-only bot still runs Cursor, in its own `ask` mode.
 
 A level a CLI has no mode for runs as Ask, never as something wider. When an ACP CLI
 lists its modes in `session/new` and the level's mode is not among them, the turn is

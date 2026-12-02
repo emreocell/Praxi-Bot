@@ -273,6 +273,7 @@ pub struct CodexPolicy {
 
 /// What a bot's level means for one driver.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)] // Independent facts of one table row, each read on its own.
 pub struct LevelPlan {
     pub requested: ApprovalLevel,
     /// The level actually applied: never wider than requested. A level the CLI
@@ -292,6 +293,9 @@ pub struct LevelPlan {
     pub acp_mode: Option<&'static str>,
     /// `false` when Praxi cannot make the CLI honour `applied` (the turn is refused).
     pub enforced: bool,
+    /// A read-only launch ([`read_only_plan`]): the CLI itself cannot change a file or run a
+    /// command, and every request it still forwards is judged by the bot's own policy.
+    pub read_only: bool,
 }
 
 const fn plan(requested: ApprovalLevel, applied: ApprovalLevel, native: &'static str) -> LevelPlan {
@@ -306,6 +310,7 @@ const fn plan(requested: ApprovalLevel, applied: ApprovalLevel, native: &'static
         acp_allow_all: false,
         acp_mode: None,
         enforced: true,
+        read_only: false,
     }
 }
 
@@ -317,30 +322,33 @@ pub fn level_plan(driver: Driver, level: ApprovalLevel) -> LevelPlan {
     use ApprovalLevel::{AcceptEdits, Ask, Auto, Full};
     match driver {
         Driver::Data(data) => data.engine().level_plan(level),
+        // Full is not `bypassPermissions`: that mode never calls the permission prompt tool, so
+        // Claude's own shell and edits would reach no floor (the never-list, money). Full runs in
+        // the default mode with every change tool forced to ask ([`CLAUDE_CHANGE_TOOLS`]), and
+        // Praxi allows each request without a card unless a floor or the bot's deny applies.
         Driver::Claude => {
             let (mode, native) = match level {
                 Ask => ("default", "--permission-mode default"),
                 AcceptEdits => ("acceptEdits", "--permission-mode acceptEdits"),
                 Auto => ("auto", "--permission-mode auto"),
-                Full => ("bypassPermissions", "--permission-mode bypassPermissions"),
+                Full => (
+                    "default",
+                    "--permission-mode default; Praxi allows each request, except the never-list and money",
+                ),
             };
             LevelPlan {
                 claude_mode: Some(mode),
                 ..plan(level, level, native)
             }
         }
+        // In a `workspace-write` sandbox Codex applies patches and runs commands that write inside
+        // the workspace without asking, which is wider than Ask. A `read-only` sandbox with
+        // on-request approvals makes every change (a patch, a write, network) an approval
+        // request, so Ask is held there. Codex has no mode for edits alone: Accept edits runs as
+        // Ask.
         Driver::Codex => {
             let (applied, native, codex) = match level {
-                Ask | AcceptEdits => (
-                    Ask,
-                    "on-request approvals, workspace-write sandbox",
-                    CodexPolicy {
-                        approval_policy: "on-request",
-                        reviewer: "user",
-                        sandbox: "workspace-write",
-                        sandbox_policy: "workspaceWrite",
-                    },
-                ),
+                Ask | AcceptEdits => (Ask, "on-request approvals, read-only sandbox", CODEX_ASK),
                 Auto => (
                     Auto,
                     "workspace-write sandbox, auto_review reviewer",
@@ -367,16 +375,24 @@ pub fn level_plan(driver: Driver, level: ApprovalLevel) -> LevelPlan {
                 ..plan(level, applied, native)
             }
         }
-        Driver::Cursor => match level {
-            Ask | AcceptEdits => plan(level, Ask, "default"),
-            Auto => LevelPlan {
-                flags: &["--auto-review"],
-                ..plan(level, Auto, "--auto-review")
-            },
-            Full => LevelPlan {
-                flags: &["--force"],
-                ..plan(level, Full, "--force")
-            },
+        // Cursor's default `agent` mode (2026.11.22, ACP) applies file edits anywhere on the
+        // computer, inside the workspace or not, without a `session/request_permission`; only
+        // commands are forwarded, and neither `--sandbox enabled` nor a client that offers ACP
+        // `fs/write_text_file` changes that. `--auto-review` (Auto) keeps the silent edits and runs
+        // the commands on Cursor's own allowlist without asking; `--force` (Full) forwards nothing
+        // at all (all checked with a live `cursor-agent acp`, 2026-11-30). A silent edit can write
+        // a script or a git hook that a later command runs, so the never-list, which Praxi applies
+        // to the text of every request it sees, could be bypassed at every level. No level is
+        // offered to a bot that may change files; a read-only bot runs in Cursor's `ask` mode
+        // ([`read_only_plan`]).
+        Driver::Cursor => LevelPlan {
+            offered: false,
+            enforced: false,
+            ..plan(
+                level,
+                Ask,
+                "not enforceable: Cursor applies file edits without asking Praxi",
+            )
         },
         Driver::OpenCode => match level {
             // OpenCode's default policy allows edits and shell without asking, and neither
@@ -590,6 +606,101 @@ pub fn level_plan(driver: Driver, level: ApprovalLevel) -> LevelPlan {
     }
 }
 
+/// Codex at Ask: every change is an approval request (see [`level_plan`]).
+const CODEX_ASK: CodexPolicy = CodexPolicy {
+    approval_policy: "on-request",
+    reviewer: "user",
+    sandbox: "read-only",
+    sandbox_policy: "readOnly",
+};
+
+/// The launch of a bot whose own policy denies file changes or commands (the read-only preset,
+/// or a `deny` the owner set for files or shell): the CLI's own mode keeps it from changing
+/// anything, and each request it still forwards is judged (and refused) by that policy. The
+/// engine's approval level does not widen it. `None` for a CLI with no such mode checked by Praxi:
+/// that bot cannot run the CLI's own tools at all.
+///
+/// * Claude Code: the default permission mode, with every tool of [`CLAUDE_CHANGE_TOOLS`] (shell,
+///   file edits, subagents, ...) in `--disallowedTools` (a deny rule wins over the user's own
+///   allow rules), so the only way to a change is a prompt to Praxi. A Claude Code without
+///   `--disallowedTools` is not started.
+/// * Codex: a `read-only` sandbox with on-request approvals; a patch or a write is an approval
+///   request (the sandbox Codex applied is checked when the thread starts).
+/// * Cursor: its ACP `ask` mode ("no edits or command execution"), set with `session/set_mode`
+///   and checked against the modes the session lists. Checked with Cursor 2026.11.22: a file edit
+///   and a shell write asked for in that mode do not happen.
+#[must_use]
+pub fn read_only_plan(driver: Driver) -> Option<LevelPlan> {
+    use ApprovalLevel::Ask;
+    let read_only = |native| LevelPlan {
+        read_only: true,
+        offered: false,
+        ..plan(Ask, Ask, native)
+    };
+    match driver {
+        Driver::Claude => Some(LevelPlan {
+            claude_mode: Some("default"),
+            ..read_only("read-only: shell, file edits and subagents in --disallowedTools")
+        }),
+        Driver::Codex => Some(LevelPlan {
+            codex: Some(CODEX_ASK),
+            ..read_only("read-only: read-only sandbox, on-request approvals")
+        }),
+        Driver::Cursor => Some(LevelPlan {
+            acp_mode: Some("ask"),
+            ..read_only("read-only: mode ask")
+        }),
+        _ => None,
+    }
+}
+
+/// Claude Code's built-in tools that can change files, run code or start other agents. A read-only
+/// launch disallows them (`--disallowedTools`); a Full launch makes each one ask
+/// (`permissions.ask` in `--settings`), so it reaches Praxi's permission prompt even where a
+/// settings file allows it (an ask rule wins over an allow rule).
+///
+/// RE-CHECK ON EVERY CLAUDE CODE RELEASE: compare with the `tools` list of the `system`/`init`
+/// event (run `claude -p` with `--output-format stream-json --verbose`) and the tool names in the
+/// release notes. Last checked against 2.1.332 (2026-11-30), whose init list was:
+///
+/// ```text
+/// Bash CronCreate CronDelete CronList DesignSync Edit EnterWorktree ExitWorktree ListAgents
+/// McpTaskCheck Monitor NotebookEdit PublishPlugin PushNotification Read RemoteTrigger
+/// ReportFindings ScheduleWakeup SendMessage ShareOnboardingGuide Skill Task TaskStop ToolSearch
+/// WebSearch Workflow Write
+/// ```
+///
+/// The ones left out read, search, list or notify. Names a build does not know are ignored by
+/// Claude, so retired names (`MultiEdit`), other platforms' tools (`PowerShell`) and aliases
+/// (`Agent` for `Task`) stay.
+pub const CLAUDE_CHANGE_TOOLS: &[&str] = &[
+    // Shells and commands.
+    "Bash",
+    "PowerShell",
+    "Monitor",
+    // File edits.
+    "Edit",
+    "Write",
+    "MultiEdit",
+    "NotebookEdit",
+    // Other agents and code they run: subagents, workflows, skills, remote and scheduled runs,
+    // messages to other sessions.
+    "Agent",
+    "Task",
+    "Workflow",
+    "Skill",
+    "RemoteTrigger",
+    "CronCreate",
+    "SendMessage",
+    // Git worktrees (create and remove folders) and design files synced to disk.
+    "EnterWorktree",
+    "ExitWorktree",
+    "DesignSync",
+    // Publish or upload something of this computer's (a plugin, a guide file).
+    "PublishPlugin",
+    "ShareOnboardingGuide",
+];
+
 /// Launch arguments of the ACP drivers (everything after the executable).
 /// `None` for drivers that do not speak ACP. The prompt never appears here.
 #[must_use]
@@ -719,14 +830,21 @@ mod tests {
                 Driver::Claude,
                 Full,
                 Full,
-                "--permission-mode bypassPermissions",
+                "--permission-mode default; Praxi allows each request, except the never-list and money",
+                &[],
+            ),
+            (
+                Driver::Codex,
+                Ask,
+                Ask,
+                "on-request approvals, read-only sandbox",
                 &[],
             ),
             (
                 Driver::Codex,
                 AcceptEdits,
                 Ask,
-                "on-request approvals, workspace-write sandbox",
+                "on-request approvals, read-only sandbox",
                 &[],
             ),
             (
@@ -743,16 +861,34 @@ mod tests {
                 "approvals never, danger-full-access sandbox",
                 &[],
             ),
-            (Driver::Cursor, Ask, Ask, "default", &["acp"]),
-            (Driver::Cursor, AcceptEdits, Ask, "default", &["acp"]),
+            (
+                Driver::Cursor,
+                Ask,
+                Ask,
+                "not enforceable: Cursor applies file edits without asking Praxi",
+                &["acp"],
+            ),
+            (
+                Driver::Cursor,
+                AcceptEdits,
+                Ask,
+                "not enforceable: Cursor applies file edits without asking Praxi",
+                &["acp"],
+            ),
             (
                 Driver::Cursor,
                 Auto,
-                Auto,
-                "--auto-review",
-                &["--auto-review", "acp"],
+                Ask,
+                "not enforceable: Cursor applies file edits without asking Praxi",
+                &["acp"],
             ),
-            (Driver::Cursor, Full, Full, "--force", &["--force", "acp"]),
+            (
+                Driver::Cursor,
+                Full,
+                Ask,
+                "not enforceable: Cursor applies file edits without asking Praxi",
+                &["acp"],
+            ),
             (
                 Driver::OpenCode,
                 Auto,
@@ -1086,5 +1222,66 @@ mod tests {
                 "auto"
             ]
         );
+    }
+
+    /// Cursor applies edits without asking at every level: never offered, never started, and no
+    /// permissive flag (`--auto-review`, `--force`) is ever planned. A read-only launch exists
+    /// only for the CLIs whose read-only mode was checked, and it is never wider than Ask, never
+    /// auto-allows and never carries a launch flag that widens it.
+    #[test]
+    fn cursor_is_refused_at_every_level_and_read_only_plans_stay_closed() {
+        use ApprovalLevel::{Ask, Full};
+        for level in ApprovalLevel::ALL {
+            let plan = level_plan(Driver::Cursor, level);
+            assert!(!plan.offered && !plan.enforced, "{level:?}");
+            assert!(plan.flags.is_empty() && !plan.acp_allow_all, "{level:?}");
+        }
+        // Claude at Full keeps a mode that asks, so every change reaches the prompt tool.
+        assert_eq!(
+            level_plan(Driver::Claude, Full).claude_mode,
+            Some("default")
+        );
+        for tool in [
+            "Bash",
+            "Edit",
+            "Write",
+            "NotebookEdit",
+            "Agent",
+            "Task",
+            "PowerShell",
+        ] {
+            assert!(CLAUDE_CHANGE_TOOLS.contains(&tool), "{tool}");
+        }
+        let codex = level_plan(Driver::Codex, Ask).codex.unwrap();
+        assert_eq!(
+            (codex.sandbox, codex.sandbox_policy, codex.approval_policy),
+            ("read-only", "readOnly", "on-request")
+        );
+        for driver in Driver::all() {
+            let Some(plan) = read_only_plan(driver) else {
+                assert!(
+                    !matches!(driver, Driver::Claude | Driver::Codex | Driver::Cursor),
+                    "{}",
+                    driver.id()
+                );
+                continue;
+            };
+            assert!(plan.read_only && plan.enforced, "{}", driver.id());
+            assert_eq!(plan.applied, Ask, "{}", driver.id());
+            assert!(
+                !plan.acp_allow_all && plan.flags.is_empty(),
+                "{}",
+                driver.id()
+            );
+            match driver {
+                Driver::Claude => assert_eq!(plan.claude_mode, Some("default")),
+                Driver::Codex => assert_eq!(plan.codex.unwrap().sandbox, "read-only"),
+                Driver::Cursor => {
+                    assert_eq!(plan.acp_mode, Some("ask"));
+                    assert_eq!(acp_args(driver, &plan, None).unwrap(), ["acp"]);
+                }
+                _ => unreachable!(),
+            }
+        }
     }
 }
