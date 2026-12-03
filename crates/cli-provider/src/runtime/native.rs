@@ -203,6 +203,8 @@ async fn session(
         expose_approve: exposes_approve(driver, &plan),
         #[cfg(not(windows))]
         child_pid: Arc::new(AtomicU32::new(0)),
+        #[cfg(not(windows))]
+        hidden_peer_ok: false,
         #[cfg(windows)]
         job: job.clone(),
         listen: Arc::new(OnceLock::new()),
@@ -421,6 +423,40 @@ impl Run<'_> {
         }
     }
 
+    /// A call of one of this turn's Praxi tools, from the structured input an ACP agent
+    /// reports for an MCP call (Cursor: `{"providerIdentifier":"praxi","toolName":..,"args":..}`).
+    /// Only that structure counts: a title or a command line is text the model can choose.
+    fn praxi_call(&self, raw: &Value) -> Option<(String, Value)> {
+        if raw["providerIdentifier"] != "praxi" {
+            return None;
+        }
+        let name = self.bridge.resolve(raw["toolName"].as_str()?)?;
+        let args = match &raw["args"] {
+            Value::Null => json!({}),
+            args => args.clone(),
+        };
+        Some((name.to_owned(), args))
+    }
+
+    /// The Praxi tool call a `session/request_permission` is about, if it is one: its own
+    /// structured input, or the one announced earlier under the same tool call id. A request
+    /// the agent marks as one of its own kinds (`execute`, `edit`, ...) never is.
+    fn praxi_permission(
+        &self,
+        tc: &Value,
+        announced: &std::collections::HashMap<String, (String, Value)>,
+    ) -> Option<(String, Value)> {
+        if !matches!(tc["kind"].as_str(), None | Some("other")) {
+            return None;
+        }
+        self.praxi_call(&tc["rawInput"]).or_else(|| {
+            tc["toolCallId"]
+                .as_str()
+                .and_then(|id| announced.get(id))
+                .cloned()
+        })
+    }
+
     fn prompt_text(&self) -> String {
         format!("{}\n\n{}", self.nt.turn.system, self.nt.turn.prompt)
     }
@@ -631,11 +667,37 @@ impl Run<'_> {
                     }
                 }
                 "mcpServer/elicitation/request" => {
-                    send(
-                        stdin,
-                        json!({"jsonrpc":"2.0","id":id,"result":{"action":"decline"}}),
-                    )
-                    .await?;
+                    let allow = match codex_mcp_approval(p) {
+                        // Praxi's own tool: Praxi's permission engine decides, as above.
+                        Some(("praxi", tool, args)) => match self.bridge.resolve(tool) {
+                            Some(name) => self.host.approve(name, args).await,
+                            None => false,
+                        },
+                        // An MCP server of the user's own Codex settings: a card for the CLI's action.
+                        Some((server, tool, args)) => {
+                            let request = json!({"server":server,"tool":tool,"arguments":args});
+                            match codex_card("mcp", false, &request, &file_changes) {
+                                Some(input) => {
+                                    self.allowed(NativePermission {
+                                        tool: "mcp".into(),
+                                        summary: describe("mcp", &input),
+                                        input,
+                                    })
+                                    .await
+                                }
+                                None => false,
+                            }
+                        }
+                        // A server's own form: Praxi has nobody to fill it in.
+                        None => false,
+                    };
+                    // Accepted once: never a remembered (`persist`) grant.
+                    let result = if allow {
+                        json!({"action":"accept","content":{}})
+                    } else {
+                        json!({"action":"decline"})
+                    };
+                    send(stdin, json!({"jsonrpc":"2.0","id":id,"result":result})).await?;
                 }
                 m if !id.is_null() => {
                     let _ = m;
@@ -664,6 +726,8 @@ impl Run<'_> {
         .await?;
         let mut session: Option<String> = None;
         let mut setup: Vec<i64> = Vec::new();
+        // Calls of Praxi's own tools the agent announced, by tool call id.
+        let mut praxi_calls = std::collections::HashMap::<String, (String, Value)>::new();
         loop {
             let v = frames.next().await?;
             if let Some(method) = v["method"].as_str() {
@@ -671,6 +735,15 @@ impl Run<'_> {
                 match method {
                     "session/update" => {
                         let u = &v["params"]["update"];
+                        if matches!(
+                            u["sessionUpdate"].as_str(),
+                            Some("tool_call" | "tool_call_update")
+                        ) && let Some(call_id) = u["toolCallId"].as_str()
+                            && let Some(call) = self.praxi_call(&u["rawInput"])
+                            && (praxi_calls.len() < 256 || praxi_calls.contains_key(call_id))
+                        {
+                            praxi_calls.insert(call_id.to_owned(), call);
+                        }
                         if u["sessionUpdate"] == "agent_message_chunk"
                             && u["content"]["type"] == "text"
                             && let Some(t) = u["content"]["text"].as_str()
@@ -700,6 +773,18 @@ impl Run<'_> {
                             continue;
                         }
                         let tc = &v["params"]["toolCall"];
+                        // Praxi's own tool: Praxi's permission engine decides (as for Codex),
+                        // and the call itself is checked again when it reaches the bridge.
+                        if let Some((name, args)) = self.praxi_permission(tc, &praxi_calls) {
+                            let allow = self.host.approve(&name, args).await;
+                            let outcome = acp_outcome(&v["params"]["options"], allow, false);
+                            send(
+                                stdin,
+                                json!({"jsonrpc":"2.0","id":id,"result":{"outcome":outcome}}),
+                            )
+                            .await?;
+                            continue;
+                        }
                         let title = tc["title"].as_str().unwrap_or("tool");
                         let kind = tc["kind"].as_str().unwrap_or(title);
                         let input = if tc["rawInput"].is_null() {
@@ -1034,6 +1119,22 @@ fn acp_outcome(options: &Value, allow: bool, full: bool) -> Value {
 
 /// What a Codex approval request grants, as the card must show it. `None` when the
 /// action cannot be reconstructed exactly (the request is then declined, never asked).
+/// The MCP tool call a Codex elicitation asks about, as (server, tool, arguments). Codex 0.17x
+/// asks before an MCP call with `mcpServer/elicitation/request` marked
+/// `_meta.codex_approval_kind = "mcp_tool_call"` (older versions sent
+/// `item/mcpToolCall/requestApproval`). Any other elicitation is a server's own form: `None`.
+fn codex_mcp_approval(p: &Value) -> Option<(&str, &str, Value)> {
+    let meta = &p["_meta"];
+    if meta["codex_approval_kind"] != "mcp_tool_call" {
+        return None;
+    }
+    let args = match &meta["tool_params"] {
+        Value::Null => json!({}),
+        args => args.clone(),
+    };
+    Some((p["serverName"].as_str()?, meta["tool_name"].as_str()?, args))
+}
+
 fn codex_card(
     tool: &str,
     legacy: bool,
@@ -1271,6 +1372,30 @@ mod tests {
             {"optionId":"reject","kind":"reject_once"},{"optionId":"always-reject","kind":"reject_always"}]);
         assert_eq!(acp_outcome(&kiro, true, true)["optionId"], "accept");
         assert_eq!(acp_outcome(&kiro, false, true)["optionId"], "reject");
+    }
+
+    /// The question codex-cli 0.172.0 asks before an MCP tool call, and a server's own form.
+    #[test]
+    fn codex_mcp_approvals_are_told_from_forms() {
+        let ask = json!({"threadId":"t","turnId":"u","serverName":"praxi","mode":"form",
+            "_meta":{"codex_approval_kind":"mcp_tool_call","persist":["session","always"],
+                "tool_name":"memory_save","tool_params":{"content":"quince"}},
+            "message":"Allow the praxi MCP server to run tool \"memory_save\"?",
+            "requestedSchema":{"type":"object","properties":{}}});
+        assert_eq!(
+            codex_mcp_approval(&ask),
+            Some(("praxi", "memory_save", json!({"content":"quince"})))
+        );
+        let mut no_args = ask.clone();
+        no_args["_meta"]["tool_params"] = Value::Null;
+        assert_eq!(codex_mcp_approval(&no_args).unwrap().2, json!({}));
+        // Without the approval marker it is a form, whatever it names.
+        let mut form = ask.clone();
+        form["_meta"]["codex_approval_kind"] = Value::Null;
+        assert_eq!(codex_mcp_approval(&form), None);
+        let mut nameless = ask;
+        nameless["_meta"]["tool_name"] = Value::Null;
+        assert_eq!(codex_mcp_approval(&nameless), None);
     }
 
     #[test]

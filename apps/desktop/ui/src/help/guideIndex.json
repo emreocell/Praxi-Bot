@@ -194,6 +194,7 @@
       "Security boundary",
       "Local evidence and attribution",
       "Running a CLI with its own tools (engine mode)",
+      "Praxi's own tools in a native-tools session",
       "Engines defined by a data file"
     ],
     "summary": "re-runs bounded version and authentication probes. Detection also warms at"
