@@ -60,8 +60,13 @@ read yet: the bot answers that it only understands text.
   the on/off switch is `<data dir>/channels.toml`.
 - Everything the bot sends to Telegram is passed through the secret redactor.
 - The daemon pushes mission and background-run digests to every paired chat from
-  `GET /v1/owner-notices/stream` (owner key required); the push settings and quiet
-  hours are `GET`/`PUT /v1/owner-notices/settings`.
+  `GET /v1/owner-notices/stream` (owner key required). The daemon keeps, per bridge,
+  the newest notice the bridge *acknowledged* (`POST /v1/owner-notices/ack`, sent
+  after the notice was shown): writing an event to the connection is not delivery,
+  so a notice that was shown but not acknowledged can arrive twice after a
+  restart, and none is skipped. A bridge that never acknowledged one gets the
+  retained notices of the last 12 hours when it first connects. The push settings
+  and quiet hours are `GET`/`PUT /v1/owner-notices/settings`.
 - The daemon API exposes `GET /v1/channels` and
   `POST /v1/channels/telegram/pair-code` (bearer token required); see
   `docs/api/openapi.json`.

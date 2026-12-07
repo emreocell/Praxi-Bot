@@ -1,0 +1,23 @@
+[package]
+name = "liveness"
+description = "Keeps the daemon's background loops alive: restart on panic with backoff, a degraded state, and the systemd watchdog heartbeat."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+futures.workspace = true
+parking_lot.workspace = true
+support-logs = { path = "../support-logs", version = "0.1.0" }
+tokio.workspace = true
+tokio-util.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

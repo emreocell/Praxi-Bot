@@ -1164,6 +1164,8 @@ impl daemon_api::DoctorHost for ServeDoctorHost {
 fn step(name: &str) {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     let start = START.get_or_init(std::time::Instant::now);
+    // A finished step is progress: it keeps systemd from timing a slow start out.
+    liveness::notify::note_progress();
     support_logs::tracing::info!(target: "praxi_support", phase = name, elapsed_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX));
 }
 
@@ -1194,6 +1196,13 @@ pub fn serve(
     } = opts;
     let safe_mode = *safe_mode;
     let (requested_port, json, grace) = (*port, *json, *grace);
+    // Before anything slow (the schema migrations of a big database run in `Storage::open`):
+    // systemd gets more time for as long as the start advances, and stops waiting when it does
+    // not. Does nothing outside systemd.
+    liveness::notify::extend_startup(
+        liveness::notify::StartupExtension::default(),
+        storage::migrate::progress,
+    );
     let socket = process_guard::lifecycle::bind(requested_port)?;
     socket.set_nonblocking(true)?;
     let port = socket.local_addr()?.port();
