@@ -81,6 +81,7 @@ export const DAEMON_ERROR_CODES = [
   "memory_owner_only",
   "message_not_editable",
   "message_not_last",
+  "method_not_allowed",
   "modified_since",
   "not_found",
   "not_installed",

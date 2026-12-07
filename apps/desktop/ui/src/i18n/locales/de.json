@@ -3604,6 +3604,10 @@
         "hint": "Der Chat ist weitergegangen. Lade ihn neu und bearbeite oder erzeuge dann die neueste Nachricht neu.",
         "title": "Das ist nicht mehr die letzte Nachricht"
       },
+      "method_not_allowed": {
+        "hint": "Nutze die Steuerung auf diesem Bildschirm oder lade die App neu und versuche es erneut.",
+        "title": "Diese Aktion wird hier nicht unterstützt"
+      },
       "modified_since": {
         "hint": "Beim Wiederherstellen würden deine neueren Änderungen überschrieben. Prüfe sie zuerst.",
         "title": "Einige Dateien haben sich geändert, nachdem der Bot sie angefasst hat"
