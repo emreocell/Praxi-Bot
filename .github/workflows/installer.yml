@@ -148,7 +148,7 @@ jobs:
       # (npm packages the UI needs at runtime, from pnpm-lock.yaml). Generated before the long
       # build so a broken SBOM fails fast. Published with the release; see docs/guide/verify-download.md.
       - name: Install cargo-cyclonedx
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-cyclonedx@0.5.10
 
