@@ -34,7 +34,8 @@ pub trait EngineAdapter: Send + Sync {
         detector.fetch_models(self.spec().id).await
     }
 
-    /// Run a session and stream through `host`. Cancelling or dropping the
+    /// Run a session and stream through `host`. `read_only` launches the CLI so it cannot change
+    /// anything itself ([`crate::levels::read_only_plan`]); a CLI without such a mode is refused. Cancelling or dropping the
     /// future (including an external timeout) must terminate the process tree.
     ///
     /// # Errors
@@ -47,6 +48,7 @@ pub trait EngineAdapter: Send + Sync {
         turn: Turn,
         workspace: PathBuf,
         level: ApprovalLevel,
+        read_only: bool,
         host: Arc<dyn TurnHost>,
         cancel: CancellationToken,
     ) -> Result<TurnUsage, CliError>;
@@ -70,6 +72,7 @@ impl EngineAdapter for Driver {
         turn: Turn,
         workspace: PathBuf,
         level: ApprovalLevel,
+        read_only: bool,
         host: Arc<dyn TurnHost>,
         cancel: CancellationToken,
     ) -> Result<TurnUsage, CliError> {
@@ -80,6 +83,7 @@ impl EngineAdapter for Driver {
                 turn,
                 driver: *self,
                 level,
+                read_only,
                 workspace,
             },
             host,

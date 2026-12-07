@@ -4,7 +4,8 @@ use async_trait::async_trait;
 use cli_provider::{
     ApprovalLevel, Driver, PathEnv,
     runtime::{
-        NativePermission, NativeTurn, ToolReply, Turn, TurnHost, run_native_turn, tool_name,
+        NativePermission, NativeTurn, NativeVerdict, ToolReply, Turn, TurnHost, run_native_turn,
+        tool_name,
     },
 };
 use serde_json::{Value, json};
@@ -40,8 +41,11 @@ impl TurnHost for Host {
     async fn approve(&self, _: &str, _: Value) -> bool {
         false
     }
-    async fn permission(&self, request: NativePermission) -> bool {
-        is_echo_tool(&request.tool)
+    async fn permission(&self, request: NativePermission) -> NativeVerdict {
+        NativeVerdict {
+            allow: is_echo_tool(&request.tool),
+            reason: None,
+        }
     }
 }
 
@@ -66,6 +70,7 @@ async fn real_agy_http_bridge() {
     let turn = NativeTurn {
         driver: Driver::Agy,
         level: ApprovalLevel::Ask,
+        read_only: false,
         workspace: workspace.path().to_owned(),
         turn: Turn {
             system: String::new(),

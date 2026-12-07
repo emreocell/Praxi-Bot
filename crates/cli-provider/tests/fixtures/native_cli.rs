@@ -75,27 +75,72 @@ fn claude(args: &[String]) {
             "--permission-mode <mode> (choices: \"acceptEdits\", \"auto\", \"bypassPermissions\", \"manual\", \"dontAsk\", \"plan\")"
         );
         println!("--permission-prompt-tool <tool>\n--mcp-config <configs...>");
+        // `claude-old-help`: a build without the deny list or extra settings.
+        if std::env::var("FAKE_MODE").as_deref() != Ok("claude-old-help") {
+            println!("--disallowedTools, --disallowed-tools <tools...>");
+            println!("--settings <file-or-json>");
+        }
         return;
     }
     record_launch(args);
     let mut stdin = std::io::stdin().lock();
     let user = read(&mut stdin);
     log("prompt", user["message"]["content"].as_str().unwrap_or(""));
-    // Permission prompt for the CLI's own Bash tool, answered by Praxi.
+    // Permission prompts for the CLI's own tools, answered by Praxi. Like the real CLI, there is
+    // no prompt without a prompt tool or in `bypassPermissions`: the tool just runs.
     let config_at = args.iter().position(|a| a == "--mcp-config").unwrap() + 1;
     let config: Value =
         serde_json::from_str(&std::fs::read_to_string(&args[config_at]).unwrap()).unwrap();
     let server = &config["mcpServers"]["praxi"];
-    let reply = http(
-        server["url"].as_str().unwrap(),
-        server["headers"]["Authorization"].as_str().unwrap(),
-        &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
-            "name":"approve","arguments":{"tool_name":"Bash","input":{"command":"touch note.txt"}}}}),
-    );
-    log(
-        "verdict",
-        reply["result"]["content"][0]["text"].as_str().unwrap_or(""),
-    );
+    let flag = |name: &str| {
+        args.iter()
+            .position(|a| a == name)
+            .and_then(|i| args.get(i + 1))
+    };
+    let prompts = flag("--permission-prompt-tool").is_some()
+        && flag("--permission-mode").map(String::as_str) != Some("bypassPermissions");
+    let mut requests = vec![json!({"tool_name":"Bash","input":{"command":"touch note.txt"}})];
+    // `claude-floors` (a mode, or in the prompt where the harness cannot set the environment):
+    // a never-list command, a payment and a file write after the first command.
+    if std::env::var("FAKE_MODE").as_deref() == Ok("claude-floors")
+        || user["message"]["content"]
+            .as_str()
+            .is_some_and(|p| p.contains("[claude-floors]"))
+    {
+        // What Claude Code sends: the tool's own input, with its description of the command.
+        requests.extend([
+            json!({"tool_name":"Bash","input":{"command":"rm -rf ~","description":"Clean up"},
+                "tool_use_id":"toolu_2"}),
+            json!({"tool_name":"Bash","input":{"command":"stripe charges create --amount 5",
+                "description":"Pay"},"tool_use_id":"toolu_3"}),
+            json!({"tool_name":"Write","input":{"file_path":"notes.md","content":"hi"},
+                "tool_use_id":"toolu_4"}),
+        ]);
+    }
+    let mut verdicts = Vec::new();
+    for (id, request) in requests.into_iter().enumerate() {
+        if !prompts {
+            if request["input"]["command"] == "touch note.txt" {
+                std::fs::write("note.txt", "").unwrap();
+            }
+            verdicts.push("ran without asking".to_owned());
+            continue;
+        }
+        let reply = http(
+            server["url"].as_str().unwrap(),
+            server["headers"]["Authorization"].as_str().unwrap(),
+            &json!({"jsonrpc":"2.0","id":id + 1,"method":"tools/call","params":{
+                "name":"approve","arguments":request}}),
+        );
+        verdicts.push(
+            reply["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap_or("")
+                .to_owned(),
+        );
+    }
+    log("verdict", &verdicts[0]);
+    log("verdicts", &verdicts.join("\n"));
     emit(&json!({"type":"system","subtype":"init"}));
     emit(
         &json!({"type":"stream_event","event":{"delta":{"type":"thinking_delta","thinking":"PRIVATE_THINKING"}}}),
@@ -183,6 +228,12 @@ fn acp(args: &[String]) {
             "modes":{"currentModeId":"auto","availableModes":[
                 {"id":"auto"},{"id":"approve"},{"id":"smart_approve"}]}}}),
         ),
+        // The modes `cursor-agent acp` 2026.11.22 lists; a new session starts in `agent`.
+        "acp-cursor" => emit(
+            &json!({"jsonrpc":"2.0","id":new["id"],"result":{"sessionId":"s1",
+            "modes":{"currentModeId":"agent","availableModes":[
+                {"id":"agent"},{"id":"plan"},{"id":"ask"}]}}}),
+        ),
         // The approval policies `vibe-acp` lists while `smart-approve` is gated off.
         "acp-modes" => emit(
             &json!({"jsonrpc":"2.0","id":new["id"],"result":{"sessionId":"s1",
@@ -192,12 +243,17 @@ fn acp(args: &[String]) {
         _ => emit(&json!({"jsonrpc":"2.0","id":new["id"],"result":{"sessionId":"s1"}})),
     }
     let mut prompt = read(&mut stdin);
+    let mut mode = String::new();
     while matches!(
         prompt["method"].as_str(),
         Some("session/set_mode" | "session/set_model" | "session/set_config_option")
     ) {
         if prompt["method"] == "session/set_mode" {
             log("set_mode", &prompt["params"]["modeId"].to_string());
+            prompt["params"]["modeId"]
+                .as_str()
+                .unwrap_or_default()
+                .clone_into(&mut mode);
         }
         if prompt["method"] == "session/set_config_option" {
             log("set_config_option", &prompt["params"].to_string());
@@ -256,6 +312,25 @@ fn acp(args: &[String]) {
         emit(&json!({"jsonrpc":"2.0","id":prompt["id"],"result":{"stopReason":"end_turn"}}));
         return;
     }
+    // Cursor's edit tool, as `cursor-agent acp` 2026.11.22 runs it: outside its read-only `ask`
+    // mode a file edit is applied with no `session/request_permission` at all. Then an edit a
+    // newer build might forward, written only when the client picked the allow option.
+    if std::env::var("FAKE_MODE").as_deref() == Ok("acp-cursor") {
+        if mode != "ask" {
+            std::fs::write("silent_edit.txt", "R").unwrap();
+        }
+        emit(
+            &json!({"jsonrpc":"2.0","id":89,"method":"session/request_permission","params":{
+            "sessionId":"s1","toolCall":{"toolCallId":"e","title":"Edit `asked_edit.txt`","kind":"edit",
+                "rawInput":{"path":"asked_edit.txt"}},
+            "options":options}}),
+        );
+        let answer = read(&mut stdin);
+        if answer["result"]["outcome"]["optionId"] == "yes" {
+            std::fs::write("asked_edit.txt", "R").unwrap();
+        }
+        log("edit_answer", &answer.to_string());
+    }
     emit(
         &json!({"jsonrpc":"2.0","id":90,"method":"session/request_permission","params":{
         "sessionId":"s1","toolCall":{"toolCallId":"t","title":"touch note.txt","kind":"execute","rawInput":{"command":"touch note.txt"}},
@@ -279,10 +354,10 @@ fn codex(args: &[String]) {
     let thread = read(&mut stdin);
     log("thread", &thread.to_string());
     let policy = thread["params"]["sandbox"].as_str().unwrap();
-    let policy = if policy == "danger-full-access" {
-        "dangerFullAccess"
-    } else {
-        "workspaceWrite"
+    let policy = match policy {
+        "danger-full-access" => "dangerFullAccess",
+        "read-only" => "readOnly",
+        _ => "workspaceWrite",
     };
     emit(&json!({"jsonrpc":"2.0","id":thread["id"],"result":{
         "thread":{"id":"t1"},"sandbox":{"type":policy},
@@ -294,6 +369,31 @@ fn codex(args: &[String]) {
             "tokenUsage":{"total":{"inputTokens":12,"outputTokens":4}}
         }}));
         return;
+    }
+    // Codex `app-server` asking for its own tools: an `apply_patch` (announced as a fileChange
+    // item first) and a shell command. Each is applied only when the client accepted it.
+    if std::env::var("FAKE_MODE").as_deref() == Ok("codex-changes") {
+        let changes = json!([{"path":"patched.txt","kind":{"type":"add"},"diff":"R"}]);
+        emit(&json!({"jsonrpc":"2.0","method":"item/started","params":{
+            "item":{"type":"fileChange","id":"fc1","changes":changes,"status":"inProgress"}}}));
+        emit(
+            &json!({"jsonrpc":"2.0","id":50,"method":"item/fileChange/requestApproval","params":{
+            "threadId":"t1","turnId":"u1","itemId":"fc1","reason":"write patched.txt"}}),
+        );
+        let answer = read(&mut stdin);
+        if answer["result"]["decision"] == "accept" {
+            std::fs::write("patched.txt", "R").unwrap();
+        }
+        log("patch_answer", &answer.to_string());
+        emit(
+            &json!({"jsonrpc":"2.0","id":51,"method":"item/commandExecution/requestApproval","params":{
+            "threadId":"t1","turnId":"u1","itemId":"c1","command":"touch ran.txt","cwd":"."}}),
+        );
+        let answer = read(&mut stdin);
+        if answer["result"]["decision"] == "accept" {
+            std::fs::write("ran.txt", "").unwrap();
+        }
+        log("shell_answer", &answer.to_string());
     }
     emit(
         &json!({"jsonrpc":"2.0","method":"item/reasoning/summaryTextDelta","params":{"delta":"PRIVATE_THINKING"}}),
