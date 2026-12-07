@@ -103,7 +103,7 @@ async fn memory_settings_are_owner_only_validated_and_survive_profile_edits() {
         Method::PUT,
         &format!("/v1/bots/{bot}"),
         Some(json!({
-            "profile_toml": format!("{PROFILE}\n[memory]\nmode = \"on\"\n"),
+            "profile_toml": format!("{}\n[memory]\nmode = \"on\"\n", crate::tests::unique(PROFILE)),
             "expected_version": version
         })),
     )

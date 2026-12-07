@@ -818,7 +818,7 @@ async fn make_bot(t: &T, profile: &str) -> String {
         t,
         Method::POST,
         "/v1/bots",
-        Some(json!({ "profile_toml": profile })),
+        Some(json!({ "profile_toml": crate::tests::unique(profile) })),
     )
     .await;
     assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.json());

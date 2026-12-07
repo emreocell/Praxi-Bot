@@ -763,7 +763,7 @@ async fn knowledge_bot_deletion_removes_only_its_index_and_preserves_referenced_
         &t,
         Method::POST,
         "/v1/bots",
-        Some(json!({"profile_toml":PROFILE})),
+        Some(json!({"profile_toml":crate::tests::unique(PROFILE)})),
     )
     .await;
     let bot = created.json()["id"].as_str().unwrap().to_owned();

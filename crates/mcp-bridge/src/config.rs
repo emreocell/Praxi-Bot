@@ -338,6 +338,7 @@ impl McpServerConfig {
         // `mcp/<id>/header/<name>`) must fit the secret store's 128 (review
         // finding 8).
         if self.id.is_empty()
+            || matches!(self.id.as_str(), "." | "..")
             || self.id.len() > MAX_SERVER_ID
             || !self
                 .id
@@ -704,6 +705,9 @@ mod tests {
                 .is_err()
         );
         assert!(McpServerConfig::stdio("", "x", NO_ARGS).validate().is_err());
+        for id in [".", ".."] {
+            assert!(McpServerConfig::stdio(id, "x", NO_ARGS).validate().is_err());
+        }
         assert!(
             McpServerConfig::stdio("a", " ", NO_ARGS)
                 .validate()

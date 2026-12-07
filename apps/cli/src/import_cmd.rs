@@ -196,24 +196,75 @@ fn absolute(folder: Option<&Path>) -> crate::Result<Option<PathBuf>> {
         .transpose()
 }
 
-/// `bot import detect` without a daemon: the preview only.
+/// Where the preview came from, said before it is shown. With `--json` it goes to stderr so
+/// stdout stays one JSON document.
+fn say_source(line: &str, json_out: bool, out: &mut dyn Write) -> crate::Result<()> {
+    if json_out {
+        eprintln!("{line}");
+    } else {
+        writeln!(out, "{line}")?;
+    }
+    Ok(())
+}
+
+/// The line that names the scanned home, and a warning when this shell's own home is another one
+/// (the daemon reads its own files, never this shell's).
+fn scanned_by_daemon(home: &str) -> String {
+    let line = format!("Scanned home folder: {home} (read by the daemon)");
+    match Roots::from_env() {
+        Some(local) if local.home != Path::new(home) => format!(
+            "{line}\nNote: this shell's home folder is {}, but the daemon reads the one above; only that one is imported.",
+            local.home.display()
+        ),
+        _ => line,
+    }
+}
+
+/// `bot import detect`: the preview only. With a reachable daemon it shows exactly the scan
+/// `bot import run` would import (the daemon's own home folder). Without one it scans this
+/// shell's home and says that `run` may read a different one.
 ///
 /// # Errors
 /// An unwritable output.
-pub fn detect(
+pub async fn detect(
+    client: Option<&Client>,
     data_dir: &Path,
     from: Option<&str>,
     folder: Option<&Path>,
     json_out: bool,
     out: &mut dyn Write,
 ) -> crate::Result<()> {
+    let folder = absolute(folder)?;
+    let mut why_local = String::from("no daemon is running");
+    if let Some(c) = client {
+        let body = json!({ "only": from, "folder": folder });
+        match c
+            .request(reqwest::Method::POST, "/v1/import/scan", Some(body))
+            .await
+        {
+            Ok(scan) => {
+                let items: Vec<Value> = scan["items"].as_array().cloned().unwrap_or_default();
+                say_source(&scanned_by_daemon(text(&scan, "home")), json_out, out)?;
+                return print_plan(&items, json_out, false, out);
+            }
+            Err(e) => why_local = format!("the daemon did not answer the scan: {e}"),
+        }
+    }
     let Some(roots) = Roots::from_env() else {
         writeln!(out, "Cannot tell where your home folder is.")?;
         return Ok(());
     };
+    say_source(
+        &format!(
+            "Scanned home folder: {} (read by this command; {why_local}). `bot import run` asks the daemon, which reads its own home folder.",
+            roots.home.display()
+        ),
+        json_out,
+        out,
+    )?;
     let options = ScanOptions {
         only: from.map(str::to_owned),
-        folder: absolute(folder)?,
+        folder,
     };
     let plan = build_plan(&roots, data_dir, &BTreeSet::new(), &options);
     let items = serde_json::to_value(&plan.items)?;
@@ -323,6 +374,7 @@ pub async fn run(
         .request(reqwest::Method::POST, "/v1/import/scan", Some(scan_body))
         .await?;
     let items: Vec<Value> = scan["items"].as_array().cloned().unwrap_or_default();
+    say_source(&scanned_by_daemon(text(&scan, "home")), json_out, out)?;
     if !args.yes {
         return print_plan(&items, json_out, false, out);
     }
@@ -341,7 +393,15 @@ pub async fn run(
         }
         return Ok(());
     }
-    let confirmed: Vec<String> = slots(&chosen)
+    let found_slots = slots(&chosen);
+    if !found_slots.is_empty() && !args.move_secrets && !std::io::stdin().is_terminal() {
+        say_source(
+            "No terminal to ask on: secret values are left out of the import. Run again with --move-secrets to store them in the secret store.",
+            json_out,
+            out,
+        )?;
+    }
+    let confirmed: Vec<String> = found_slots
         .into_iter()
         .filter(|(_, label, server)| args.move_secrets || ask_secret(label, server))
         .map(|(name, _, _)| name)
@@ -522,6 +582,17 @@ mod tests {
         let long = "x".repeat(MAX_PERSONA_CHARS);
         assert!(appended(&long, "y").is_err());
         assert!(appended("", &long).is_ok());
+    }
+
+    #[test]
+    fn the_source_line_names_the_daemons_home_and_warns_when_this_shell_differs() {
+        let line = scanned_by_daemon("/definitely/not/this/home");
+        assert!(
+            line.starts_with("Scanned home folder: /definitely/not/this/home (read by the daemon)")
+        );
+        if Roots::from_env().is_some() {
+            assert!(line.contains("Note: this shell's home folder is"), "{line}");
+        }
     }
 
     #[test]

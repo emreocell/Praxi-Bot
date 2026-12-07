@@ -110,6 +110,8 @@ pub struct ImportItemDto {
 /// The preview.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ImportScanDto {
+    /// The home folder that was scanned (the daemon's own). `import/run` reads the same one.
+    pub home: String,
     /// Everything found, importable or not.
     pub items: Vec<ImportItemDto>,
 }
@@ -266,8 +268,10 @@ pub(crate) async fn scan(
 ) -> Result<Json<ImportScanDto>, ApiError> {
     local_owner(&s, peer.as_ref())?;
     let opts = options(input.only, input.folder).await?;
+    let home = roots(&s)?.home.display().to_string();
     let plan = plan_of(&s, opts).await?;
     Ok(Json(ImportScanDto {
+        home,
         items: plan.items.iter().map(|i| item_dto(&s, i)).collect(),
     }))
 }

@@ -4297,6 +4297,10 @@
         "hint": "Try again in a moment.",
         "title": "That is not available right now"
       },
+      "unknown_provider": {
+        "hint": "Choose a model from a provider you have set up, then try again.",
+        "title": "That model's provider is not set up"
+      },
       "unsupported_attachment": {
         "hint": "Use an image, PDF, Word, Excel, PowerPoint or a text file.",
         "title": "That file cannot be attached"
