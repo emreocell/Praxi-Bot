@@ -2410,6 +2410,16 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "the bot uses a coding CLI, which cannot take a webhook run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -13591,7 +13601,7 @@
             }
           },
           "409": {
-            "description": "turned off, safe mode, or standby",
+            "description": "turned off, safe mode, standby, or the bot uses a coding CLI",
             "content": {
               "application/json": {
                 "schema": {

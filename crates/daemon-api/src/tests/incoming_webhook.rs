@@ -509,6 +509,78 @@ async fn a_captured_request_cannot_be_replayed_after_a_restart() {
     assert_eq!(runs(&t).len(), 1);
 }
 
+const CLI_PROFILE: &str = r#"
+[bot]
+id = "cli-bot"
+name = "CLI bot"
+
+[models]
+executor = "cli:cursor"
+"#;
+
+#[tokio::test]
+async fn a_bot_on_a_coding_cli_gets_no_webhook_and_a_webhook_it_gained_later_is_refused_at_the_call()
+ {
+    let t = setup_hooks();
+    // Creation: refused at once, with the reason, and nothing is stored.
+    let r = call(
+        &t,
+        Method::POST,
+        "/v1/bots",
+        Some(json!({"profile_toml": CLI_PROFILE})),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.json());
+    let cli_bot = r.json()["id"].as_str().unwrap().to_owned();
+    let r = call(
+        &t,
+        Method::POST,
+        &format!("/v1/bots/{cli_bot}/incoming-webhooks"),
+        Some(json!({"name": "ci"})),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{:?}", r.json());
+    assert_eq!(r.json()["error"]["code"], "cli_engine_unsupported");
+    assert!(
+        r.json()["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("coding CLI")
+    );
+
+    // A webhook made while the bot used an API model, then the bot moved to a CLI: the signed
+    // call is refused (409) instead of answering 202 for a run that can never succeed.
+    let (bot, _) = make_chat(&t).await;
+    let (id, secret) = create(&t, &bot, "later").await;
+    let version = call(&t, Method::GET, &format!("/v1/bots/{bot}"), None)
+        .await
+        .json()["version"]
+        .clone();
+    let r = call(
+        &t,
+        Method::PUT,
+        &format!("/v1/bots/{bot}"),
+        Some(json!({"profile_toml": CLI_PROFILE, "expected_version": version})),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{:?}", r.json());
+    let now = storage::now_ms();
+    let body = "ping";
+    let r = hook(
+        &t,
+        &id,
+        body,
+        &[
+            ("x-webhook-timestamp", &now.to_string()),
+            ("x-signature-256", &sign(&secret, now, body)),
+        ],
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{:?}", r.json());
+    assert_eq!(r.json()["error"]["code"], "cli_engine_unsupported");
+    assert!(runs(&t).is_empty(), "no run was started");
+}
+
 fn setup_hooks() -> T {
     let t = super::setup();
     t.state

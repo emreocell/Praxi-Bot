@@ -53,6 +53,8 @@ use crate::shared::{
 };
 
 /// Lifetime of a remembered route in the intent cache.
+/// The call id of the tool a schedule names (there is no model call to take an id from).
+pub(crate) const SCHEDULED_CALL_ID: &str = "scheduled";
 const CACHE_TTL_SECS: i64 = 30 * 24 * 3600;
 
 /// What the loop needs to replay workflows (see `AgentLoop::with_workflows`).
@@ -723,7 +725,7 @@ impl TurnExecutor {
             return None;
         }
         let call = crate::shared::CallRec {
-            id: "scheduled".to_owned(),
+            id: SCHEDULED_CALL_ID.to_owned(),
             name: d["name"].as_str().unwrap_or_default().to_owned(),
             arguments: d["input"].to_string(),
             repeat: 1,
@@ -735,6 +737,30 @@ impl TurnExecutor {
             idempotent: false,
             retry: None,
         }))
+    }
+
+    /// Why a schedule-started tool run failed: the tool step ran, no user
+    /// steered the run afterwards, and its call ended in an error (unknown
+    /// tool, denied by policy, refused, or the tool itself failed). Such a run
+    /// must not finish as succeeded: the schedule history reads the run state.
+    pub(crate) fn directive_failure(history: &[RunStep], steer_empty: bool) -> Option<String> {
+        let first = history.first().filter(|s| s.name == STEP_USER)?;
+        let d = first.input.get("directive")?;
+        if d["kind"] != "tool" || !steer_empty || history.len() < 2 {
+            return None;
+        }
+        if history.iter().skip(1).any(|step| step.name != STEP_TOOLS) {
+            return None;
+        }
+        let step = history.get(1)?;
+        let results: Vec<crate::shared::ResultRec> = step
+            .output
+            .as_ref()
+            .and_then(|o| serde_json::from_value(o["results"].clone()).ok())?;
+        let failed = results.iter().find(|r| r.is_error)?;
+        let name = d["name"].as_str().unwrap_or_default();
+        let detail: String = failed.text.chars().take(300).collect();
+        Some(format!("scheduled tool {name} failed: {detail}"))
     }
 
     /// `Command` `/stop`: cancel the run that carries it.

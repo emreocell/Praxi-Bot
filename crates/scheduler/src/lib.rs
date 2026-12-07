@@ -49,6 +49,8 @@ mod catchup_tests;
 #[cfg(test)]
 mod dst_tests;
 #[cfg(test)]
+mod guide_examples_tests;
+#[cfg(test)]
 mod registry_tests;
 #[cfg(test)]
 mod standing_tests;
