@@ -11,13 +11,13 @@ Regenerate with `python scripts/license_report.py` and verify in CI with
 
 ## Summary
 
-- Rust external crates: **944**
+- Rust external crates: **945**
 - Desktop UI production npm packages: **24**
 
 | Licence expression | Packages |
 | --- | ---: |
 | `MIT OR Apache-2.0` | 444 |
-| `MIT` | 227 |
+| `MIT` | 228 |
 | `Apache-2.0 OR MIT` | 98 |
 | `MIT/Apache-2.0` | 43 |
 | `Zlib OR Apache-2.0 OR MIT` | 21 |
@@ -184,7 +184,7 @@ Packages whose effective licence requires an entry in `THIRD_PARTY_NOTICES.md`:
 | `bytes` | `1.12.2` | `MIT` | [https://github.com/tokio-rs/bytes](https://github.com/tokio-rs/bytes) |
 | `cairo-rs` | `0.18.5` | `MIT` | [https://github.com/gtk-rs/gtk-rs-core](https://github.com/gtk-rs/gtk-rs-core) |
 | `cairo-sys-rs` | `0.18.2` | `MIT` | [https://github.com/gtk-rs/gtk-rs-core](https://github.com/gtk-rs/gtk-rs-core) |
-| `calamine` | `0.38.0` | `MIT` | [https://github.com/tafia/calamine](https://github.com/tafia/calamine) |
+| `calamine` | `0.39.0` | `MIT` | [https://github.com/tafia/calamine](https://github.com/tafia/calamine) |
 | `camino` | `1.2.6` | `MIT OR Apache-2.0` | [https://github.com/camino-rs/camino](https://github.com/camino-rs/camino) |
 | `cap-fs-ext` | `4.0.3` | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | [https://github.com/bytecodealliance/cap-std](https://github.com/bytecodealliance/cap-std) |
 | `cap-primitives` | `4.0.3` | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | [https://github.com/bytecodealliance/cap-std](https://github.com/bytecodealliance/cap-std) |
@@ -196,6 +196,7 @@ Packages whose effective licence requires an entry in `THIRD_PARTY_NOTICES.md`:
 | `cbc` | `0.2.1` | `MIT OR Apache-2.0` | [https://github.com/RustCrypto/block-modes](https://github.com/RustCrypto/block-modes) |
 | `cc` | `1.12.0` | `MIT OR Apache-2.0` | [https://github.com/rust-lang/cc-rs](https://github.com/rust-lang/cc-rs) |
 | `cesu8` | `1.1.0` | `Apache-2.0/MIT` | [https://github.com/emk/cesu8-rs](https://github.com/emk/cesu8-rs) |
+| `cfb` | `0.16.0` | `MIT` | [https://github.com/mdsteele/rust-cfb](https://github.com/mdsteele/rust-cfb) |
 | `cfb` | `0.7.3` | `MIT` | [https://github.com/mdsteele/rust-cfb](https://github.com/mdsteele/rust-cfb) |
 | `cfg-expr` | `0.15.8` | `MIT OR Apache-2.0` | [https://github.com/EmbarkStudios/cfg-expr](https://github.com/EmbarkStudios/cfg-expr) |
 | `cfg-if` | `1.0.5` | `MIT OR Apache-2.0` | [https://github.com/rust-lang/cfg-if](https://github.com/rust-lang/cfg-if) |
@@ -723,7 +724,7 @@ Packages whose effective licence requires an entry in `THIRD_PARTY_NOTICES.md`:
 | `serde_derive` | `1.0.229` | `MIT OR Apache-2.0` | [https://github.com/serde-rs/serde](https://github.com/serde-rs/serde) |
 | `serde_derive_internals` | `0.29.1` | `MIT OR Apache-2.0` | [https://github.com/serde-rs/serde](https://github.com/serde-rs/serde) |
 | `serde_derive_internals` | `0.30.0` | `MIT OR Apache-2.0` | [https://github.com/serde-rs/serde](https://github.com/serde-rs/serde) |
-| `serde_json` | `1.0.154` | `MIT OR Apache-2.0` | [https://github.com/serde-rs/json](https://github.com/serde-rs/json) |
+| `serde_json` | `1.0.157` | `MIT OR Apache-2.0` | [https://github.com/serde-rs/json](https://github.com/serde-rs/json) |
 | `serde_json_path` | `0.7.2` | `MIT` | [https://github.com/hiltontj/serde_json_path](https://github.com/hiltontj/serde_json_path) |
 | `serde_json_path_core` | `0.2.2` | `MIT` | [https://github.com/hiltontj/serde_json_path](https://github.com/hiltontj/serde_json_path) |
 | `serde_json_path_macros` | `0.1.6` | `MIT` | [https://github.com/hiltontj/serde_json_path](https://github.com/hiltontj/serde_json_path) |
