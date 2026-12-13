@@ -28,18 +28,64 @@ pub(crate) fn peer_is_allowed(
 
 /// `true` only when `peer` is an established socket owned by `child_pid` or
 /// one of that process's real forking descendants. Any lookup failure is a refusal.
+///
+/// `hidden_ok`: some CLIs (Cursor's `agent`) make themselves non-dumpable, so
+/// their `/proc/<pid>/fd` is root's and no same-user process can see which
+/// sockets they hold. Such a socket is accepted only when the caller says the
+/// turn's capability never left this process and the child's stdin (no
+/// sidecar file, no argv, no environment), the socket belongs to this user,
+/// no readable process owns it, and this turn's own process tree has a hidden
+/// process of this user. Another same-user process cannot learn the
+/// capability: reading it from the hidden child is exactly what non-dumpable
+/// forbids, and the bearer check still runs after this one.
 #[cfg(not(windows))]
 #[must_use]
-pub(crate) fn peer_is_allowed(peer: SocketAddr, listen: SocketAddr, child_pid: u32) -> bool {
+pub(crate) fn peer_is_allowed(
+    peer: SocketAddr,
+    listen: SocketAddr,
+    child_pid: u32,
+    hidden_ok: bool,
+) -> bool {
     if child_pid == 0 {
         return false;
     }
-    let Some(owner) = connection_owner(peer, listen) else {
-        return false;
-    };
-    owner == child_pid || is_descendant(owner, child_pid)
+    match connection_owner(peer, listen) {
+        Some(Owner::Pid(owner)) => owner == child_pid || is_descendant(owner, child_pid),
+        Some(Owner::Hidden { uid }) => {
+            hidden_ok && Some(uid) == own_uid() && tree_has_hidden_process(child_pid, uid)
+        }
+        None => false,
+    }
 }
 
+/// Who holds the client end of a loopback connection.
+#[cfg(not(windows))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Owner {
+    Pid(u32),
+    /// The socket exists, but no process whose descriptors this user can read
+    /// holds it. `uid` is the socket's owner from `/proc/net/tcp`.
+    Hidden {
+        uid: u32,
+    },
+}
+
+#[cfg(not(windows))]
+fn connection_owner(peer: SocketAddr, listen: SocketAddr) -> Option<Owner> {
+    let mut last = None;
+    for attempt in 0..8 {
+        match connection_owner_once(peer, listen) {
+            Some(Owner::Pid(pid)) => return Some(Owner::Pid(pid)),
+            other => last = other,
+        }
+        if attempt + 1 < 8 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+    last
+}
+
+#[cfg(windows)]
 fn connection_owner(peer: SocketAddr, listen: SocketAddr) -> Option<u32> {
     for attempt in 0..8 {
         if let Some(pid) = connection_owner_once(peer, listen) {
@@ -152,7 +198,7 @@ fn tcp_port(raw: u32) -> u16 {
 }
 
 #[cfg(not(windows))]
-fn connection_owner_once(peer: SocketAddr, listen: SocketAddr) -> Option<u32> {
+fn connection_owner_once(peer: SocketAddr, listen: SocketAddr) -> Option<Owner> {
     let (peer_ip, peer_port) = v4(peer)?;
     let (listen_ip, listen_port) = v4(listen)?;
     let text = std::fs::read_to_string("/proc/net/tcp").ok()?;
@@ -173,10 +219,44 @@ fn connection_owner_once(peer: SocketAddr, listen: SocketAddr) -> Option<u32> {
             && remote_port == listen_port
         {
             let inode = fields[9];
-            return pid_for_socket_inode(inode);
+            if let Some(pid) = pid_for_socket_inode(inode) {
+                return Some(Owner::Pid(pid));
+            }
+            return fields[7].parse().ok().map(|uid| Owner::Hidden { uid });
         }
     }
     None
+}
+
+/// This process's user, as `/proc` reports it.
+#[cfg(not(windows))]
+fn own_uid() -> Option<u32> {
+    use std::os::unix::fs::MetadataExt as _;
+    std::fs::metadata("/proc/self").ok().map(|m| m.uid())
+}
+
+/// `true` when `pid` belongs to `uid` but its descriptor table cannot be read
+/// (the process made itself non-dumpable).
+#[cfg(not(windows))]
+fn is_hidden(pid: u32, uid: u32) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    std::fs::metadata(format!("/proc/{pid}")).is_ok_and(|m| m.uid() == uid)
+        && std::fs::read_dir(format!("/proc/{pid}/fd"))
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
+}
+
+/// `true` when `root` or one of its real descendants is hidden (see [`is_hidden`]).
+#[cfg(not(windows))]
+fn tree_has_hidden_process(root: u32, uid: u32) -> bool {
+    if is_hidden(root, uid) {
+        return true;
+    }
+    let Ok(proc) = std::fs::read_dir("/proc") else {
+        return false;
+    };
+    proc.filter_map(Result::ok)
+        .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok())
+        .any(|pid| is_hidden(pid, uid) && is_descendant(pid, root))
 }
 
 #[cfg(not(windows))]
@@ -261,9 +341,11 @@ mod tests {
         let client = TcpStream::connect(listen).unwrap();
         let (_accepted, peer) = listener.accept().unwrap();
         assert_eq!(peer, client.local_addr().unwrap());
-        assert!(peer_is_allowed(peer, listen, std::process::id()));
-        assert!(!peer_is_allowed(peer, listen, u32::MAX));
-        assert!(!peer_is_allowed(peer, listen, 0));
+        for hidden_ok in [false, true] {
+            assert!(peer_is_allowed(peer, listen, std::process::id(), hidden_ok));
+            assert!(!peer_is_allowed(peer, listen, u32::MAX, hidden_ok));
+            assert!(!peer_is_allowed(peer, listen, 0, hidden_ok));
+        }
     }
 
     /// A same-user process that is not in this turn's job is refused, even

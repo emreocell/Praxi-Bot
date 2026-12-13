@@ -158,7 +158,8 @@ Each bot has an engine mode, set by the local owner only (bot settings, "Engine"
   you choose. The bot's approval level maps to the CLI's own permission mode, and
   every permission request the CLI forwards becomes a normal Praxi approval card.
   Praxi's own tools (browser, apps, secrets, memory) are offered to the CLI over a
-  per-run local MCP endpoint and keep Praxi's approvals.
+  per-run local MCP endpoint and keep Praxi's approvals (see
+  [Praxi's own tools in a native-tools session](#praxis-own-tools-in-a-native-tools-session)).
   A multiple-choice question the Kimi Code CLI asks (it arrives as a permission request)
   is a question card with the CLI's own answers, at every level, and the answer you pick is
   the one the CLI gets. Praxi never picks an answer for you: when nobody is at the screen
@@ -237,6 +238,44 @@ session only. Three things to know about Goose:
 
 A model chosen in Praxi is sent as the session's `model` config option, which Goose keeps
 on that session and does not save as the user's default.
+
+### Praxi's own tools in a native-tools session
+
+A native-tools bot keeps Praxi's own tools next to the CLI's: web pages and search, the
+browser, memory and notes, mail, apps (MCP and Composio connections), schedules and the rest
+the bot's settings allow. Praxi's file, shell and script tools are not offered (the CLI has its
+own), and a tool the bot's settings or preset hide is never offered. The names are Praxi's
+(`web_search`, `memory_save`); the CLI may show them with a prefix such as
+`mcp__praxi__web_search` or `praxi-web_search`. The CLI's instructions list exactly the tools
+the session has, and tell it to say a tool is not available rather than pretend.
+
+For each run Praxi opens a private MCP endpoint on `127.0.0.1` with a random port and a random
+key, hands both to the CLI for that run only, and closes it when the run ends, is stopped, or
+the kill switch fires. Nothing is written into the CLI's own settings (`~/.cursor`,
+`~/.codex/config.toml`, `~/.claude`). The endpoint answers only the CLI's own process tree with
+that run's key: another run, another bot or another program on the computer is refused.
+
+Every call goes through Praxi's normal checks: the bot's approval level and permission rules,
+the never-list, spending limits and the egress check, and it is in the run's history and audit
+like any other tool call. Where the CLI asks before an MCP call (Codex, Cursor), that question
+goes to Praxi's permission engine for that Praxi tool, so one call gets at most one Praxi card.
+Codex and Antigravity also start the MCP servers listed in your own settings for that CLI (for
+example in `~/.codex/config.toml`). Those are not Praxi's tools: a call to one of them is a card
+for the CLI's action, like its shell commands.
+
+| CLI | How it gets Praxi's tools | Checked |
+| --- | --- | --- |
+| Claude Code | `--mcp-config` with a private temporary file (deleted after the run) and `--strict-mcp-config` | hermetic tests |
+| Codex | in the `thread/start` request of `codex app-server` (no file) | hermetic tests and codex-cli 0.172.0 on Linux |
+| Cursor (`agent acp`) | in ACP `session/new` (HTTP server) | hermetic tests and Cursor Agent 2026.11.22 on Linux |
+| Antigravity (`agy acp`) | in ACP `session/new` (HTTP server); the turn stops before the prompt if agy did not load the list | hermetic tests |
+| OpenCode, Kimi Code, Qoder, Kiro and the other ACP engines | in ACP `session/new` (HTTP server) when the CLI says it supports HTTP MCP servers | hermetic tests |
+
+An ACP CLI that does not support HTTP MCP servers (and Antigravity when it does not load the
+list) cannot get Praxi's tools: a bot with Praxi tools on such a CLI stops before the prompt with
+`praxi_bridge_unavailable` instead of running without them. For ACP CLIs other than Cursor, the
+question a CLI asks before calling a Praxi tool is shown as a card for the CLI's action, and
+Praxi's own check runs again when the call arrives.
 
 ### Engines defined by a data file
 

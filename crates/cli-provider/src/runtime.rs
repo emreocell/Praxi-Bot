@@ -221,10 +221,23 @@ impl CliEngine {
     }
 }
 
-/// Reversible, collision-free MCP name encoding (including dots, colons and slashes).
+/// Collision-free MCP name of a Praxi tool. A plain name (`web_search`) stays as it is, so
+/// the model sees the name the prompt uses; any other name (dots, colons, slashes, a name
+/// starting with `t_`, the reserved `approve`, or a long one) becomes `t_` plus its hex bytes.
+/// Plain names never start with `t_`, so the two forms cannot meet.
 #[must_use]
 pub fn tool_name(name: &str) -> String {
     use std::fmt::Write as _;
+    let plain = (1..=48).contains(&name.len())
+        && name.as_bytes()[0].is_ascii_alphabetic()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        && !name.starts_with("t_")
+        && name != "approve";
+    if plain {
+        return name.to_owned();
+    }
     let mut out = String::from("t_");
     for b in name.bytes() {
         write!(&mut out, "{b:02x}").expect("string write");
@@ -243,6 +256,11 @@ struct Bridge {
     /// `0` until the turn's CLI process exists. Connections are refused until then.
     #[cfg(not(windows))]
     child_pid: Arc<AtomicU32>,
+    /// The capability exists only here and on the child's stdin (no sidecar
+    /// file), so a connection from a hidden process of the child's own tree may
+    /// be accepted (see `peer::peer_is_allowed`). Set by [`BridgeServer::open`].
+    #[cfg(not(windows))]
+    hidden_peer_ok: bool,
     /// Kill-on-close job created by `isolate` for this turn. Empty until spawn.
     #[cfg(windows)]
     job: crate::detect::SharedJob,
@@ -384,8 +402,9 @@ async fn mcp(
             #[cfg(not(windows))]
             let gate = {
                 let root = b.child_pid.load(Ordering::SeqCst);
+                let hidden_ok = b.hidden_peer_ok;
                 tokio::task::spawn_blocking(move || {
-                    crate::peer::peer_is_allowed(peer, listen, root)
+                    crate::peer::peer_is_allowed(peer, listen, root, hidden_ok)
                 })
             };
             gate.await.unwrap_or(false)
@@ -429,6 +448,11 @@ impl Drop for BridgeServer {
 }
 impl BridgeServer {
     async fn open(bridge: Bridge, sidecar: bool) -> Result<Self, CliError> {
+        let bridge = Bridge {
+            #[cfg(not(windows))]
+            hidden_peer_ok: !sidecar,
+            ..bridge
+        };
         let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
         let listen = listener.local_addr()?;
         bridge.listen.set(listen).map_err(|_| CliError::Io)?;
@@ -863,6 +887,8 @@ async fn session(
         expose_approve: false,
         #[cfg(not(windows))]
         child_pid: Arc::new(AtomicU32::new(0)),
+        #[cfg(not(windows))]
+        hidden_peer_ok: false,
         #[cfg(windows)]
         job: job.clone(),
         listen: Arc::new(OnceLock::new()),
@@ -1671,6 +1697,8 @@ mod tests {
             expose_approve: false,
             #[cfg(not(windows))]
             child_pid: Arc::new(AtomicU32::new(std::process::id())),
+            #[cfg(not(windows))]
+            hidden_peer_ok: false,
             #[cfg(windows)]
             job: crate::detect::SharedJob::new(),
             listen: Arc::new(OnceLock::new()),
@@ -1867,8 +1895,25 @@ mod tests {
     }
     #[test]
     fn tool_names_are_collision_free() {
-        let names = ["fs.read", "fs__read", "mcp:server/tool", "fs_read"];
+        let names = [
+            "fs.read",
+            "fs__read",
+            "mcp:server/tool",
+            "fs_read",
+            "ab",
+            "t_6162",
+            "approve",
+            "T_6162",
+        ];
         let encoded: std::collections::HashSet<_> = names.iter().map(|n| tool_name(n)).collect();
         assert_eq!(encoded.len(), names.len());
+        // The name the prompt uses is the name the CLI sees.
+        assert_eq!(tool_name("web_search"), "web_search");
+        assert_eq!(tool_name("memory_save"), "memory_save");
+        // Reserved, ambiguous or unportable names are encoded.
+        assert_eq!(tool_name("approve"), "t_617070726f7665");
+        assert_eq!(tool_name("t_6162"), "t_745f36313632");
+        assert!(tool_name("fs.read").starts_with("t_"));
+        assert!(tool_name(&"a".repeat(49)).starts_with("t_"));
     }
 }

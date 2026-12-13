@@ -506,22 +506,15 @@ impl TurnExecutor {
                 writeln!(&mut prompt, "{:?}: {text}", m.role).expect("string write");
             }
         }
-        // MCP encodes names reversibly; permissions receive the original name.
-        // In native mode the CLI has its own file, shell and script tools, so Praxi's
-        // versions are not offered next to them (everything else is).
+        // The bridge resolves MCP names back; permissions receive the original name.
         let tools: Vec<ToolSpec> = specs
             .iter()
-            .filter(|s| {
-                !native
-                    || !matches!(
-                        s.category,
-                        protocol::PermissionCategory::Fs
-                            | protocol::PermissionCategory::Shell
-                            | protocol::PermissionCategory::Script
-                    )
-            })
+            .filter(|s| !native || native_offered(s))
             .cloned()
             .collect();
+        if native {
+            system.push_str(&native_tools_note(&tools));
+        }
         let model = cli_model_arg(&req.model).map_err(cli_invalid)?;
         let usage = if native {
             let driver = cli_provider::Driver::from_id(cfg_engine.as_str())
@@ -613,6 +606,39 @@ impl TurnExecutor {
             ..ModelOut::default()
         })
     }
+}
+
+/// Whether a native-tools CLI is offered this Praxi tool. The CLI has its own file, shell and
+/// script tools, so Praxi's versions are not offered next to them (everything else is).
+pub(crate) fn native_offered(spec: &ToolSpec) -> bool {
+    !matches!(
+        spec.category,
+        protocol::PermissionCategory::Fs
+            | protocol::PermissionCategory::Shell
+            | protocol::PermissionCategory::Script
+    )
+}
+
+/// The end of a native-tools CLI's instructions: which Praxi tools this session really has
+/// and where, so the prompt never promises a tool the CLI cannot call.
+fn native_tools_note(tools: &[ToolSpec]) -> String {
+    const SHOWN: usize = 80;
+    if tools.is_empty() {
+        return "\nThis session has no Praxi tools: use only your own tools. If these instructions name another tool, say it is not available here instead of claiming you used it.\n".into();
+    }
+    let mut names: Vec<String> = tools
+        .iter()
+        .take(SHOWN)
+        .map(|s| cli_provider::runtime::tool_name(&s.name))
+        .collect();
+    if tools.len() > SHOWN {
+        names.push(format!("and {} more", tools.len() - SHOWN));
+    }
+    format!(
+        "\nPraxi's own tools are on the MCP server named `praxi` in this session (your tool list may show them with a prefix, for example `mcp__praxi__{first}` or `praxi-{first}`): {list}. Use them for what they cover (web pages, browser, memory and notes, mail, apps, schedules): they keep the owner's approvals and limits. Your own file and shell tools stay yours. If a tool these instructions name is not in your tool list, say it is not available in this session instead of claiming you used it.\n",
+        first = names[0],
+        list = names.join(", "),
+    )
 }
 
 struct NativeRunRegistration<'a> {
