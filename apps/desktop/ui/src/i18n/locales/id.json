@@ -2604,7 +2604,7 @@
     "blocked": {
       "not_installed": "{{cli}} belum terpasang di sini, jadi bot ini belum bisa menjawab. Pasang, atau pilih model lain.",
       "outdated": "{{cli}} butuh pembaruan sebelum Praxi bisa memakainya. Perbarui, atau pilih model lain.",
-      "sign_in": "{{cli}} sedang keluar, jadi bot ini belum bisa menjawab. Masuk, atau pilih model lain.",
+      "sign_in": "{{cli}} belum masuk, jadi bot ini belum bisa menjawab. Masuk, atau pilih model lain.",
       "unsupported": "Praxi tidak dapat menjalankan {{cli}} di komputer ini. Pilih model lain."
     },
     "fixed": "Selesai. Kirim pesan Anda lagi.",
