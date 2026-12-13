@@ -2732,6 +2732,32 @@ impl Shared {
         })
     }
 
+    /// Point a schedule's direct tool call at `use_tool` when the tool is registered but not
+    /// addressable by name on this bot's tool surface (discovery mode lists only a few tools).
+    /// The call then takes the model's own path, so visibility, the permission gate and the
+    /// approval card all apply to the target tool. An unregistered name stays as it is and is
+    /// reported as unknown.
+    pub(crate) fn route_scheduled_call(&self, ctx: &RunCtx, call: &mut CallRec, hints: &[String]) {
+        if call.name == agent_router::USE_TOOL {
+            return;
+        }
+        let input: Value = match serde_json::from_str(&call.arguments) {
+            Ok(Value::Null) => serde_json::json!({}),
+            Ok(v) => v,
+            Err(_) if call.arguments.trim().is_empty() => serde_json::json!({}),
+            Err(_) => return,
+        };
+        if self
+            .resolve_offered(ctx, &call.name, &input, hints, None)
+            .is_some()
+            || self.tools.get(&call.name).is_none()
+        {
+            return;
+        }
+        call.arguments = serde_json::json!({ "name": call.name, "input": input }).to_string();
+        agent_router::USE_TOOL.clone_into(&mut call.name);
+    }
+
     /// Resolve against the definitions this request actually advertised, then
     /// recheck the live registry and the bot's visibility.
     pub(crate) fn resolve_offered(

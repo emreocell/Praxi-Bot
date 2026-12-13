@@ -508,6 +508,9 @@ impl TurnExecutor {
         {
             let mut state = ctx.state.lock();
             let steer_empty = state.steer.is_empty();
+            if let Some(reason) = Self::directive_failure(history, steer_empty) {
+                return Err(xe(reason));
+            }
             let plan = Self::directive_plan(history, steer_empty)
                 .unwrap_or_else(|| Self::route_plan(history, steer_empty));
             match plan {
@@ -1701,7 +1704,7 @@ impl TurnExecutor {
         mut approved: Option<CliApproval>,
     ) -> Result<Value, ExecError> {
         let ctx = self.sh.ctx(run)?;
-        let calls: Vec<CallRec> =
+        let mut calls: Vec<CallRec> =
             serde_json::from_value(step.input["calls"].clone()).map_err(xe)?;
         let history = self.sh.storage.list_steps(run.id).map_err(xe)?;
         let hints = route_hints(&history).tools;
@@ -1733,6 +1736,14 @@ impl TurnExecutor {
             return Ok(crate::tiering::discarded_tools(reason));
         }
 
+        // A schedule names its tool directly, but a large tool surface only
+        // addresses the pinned tools by name: reach every other tool the way
+        // the model would, through `use_tool`, which keeps the normal gate.
+        for call in &mut calls {
+            if call.id == crate::router::SCHEDULED_CALL_ID {
+                self.sh.route_scheduled_call(&ctx, call, &hints);
+            }
+        }
         let mut slots = Vec::with_capacity(calls.len());
         let mut uuids = Vec::with_capacity(calls.len());
         let mut invalid_calls = std::collections::HashSet::new();

@@ -171,7 +171,12 @@ async fn check_policy_composition(entry: ExternalEntry, rule: Rule, allowed: boo
                 "policy must settle without an unexpected approval: {entry:?} {rule:?}"
             ))
             .unwrap(),
-        RunState::Succeeded
+        // A direct tool call the policy refused is a failed run, not a quiet success.
+        if allowed || matches!(entry, ExternalEntry::Prompt | ExternalEntry::LegacyChild) {
+            RunState::Succeeded
+        } else {
+            RunState::Failed
+        }
     );
     assert_eq!(read.count.load(Ordering::SeqCst), usize::from(allowed));
     assert!(lp.list_grants(env.bot).is_empty());
@@ -469,7 +474,13 @@ async fn external_agent_direct_tool_keeps_the_existing_control_gate() {
             )
             .unwrap();
         assert_eq!(approve_once(&lp, &env, &mut rx).await, run);
-        assert_eq!(lp.wait(run).await.unwrap(), RunState::Succeeded);
+        // The gate's refusal is the tool's error: the run fails with it.
+        let expected = if refuse {
+            RunState::Failed
+        } else {
+            RunState::Succeeded
+        };
+        assert_eq!(lp.wait(run).await.unwrap(), expected);
         let seen = gate.seen.lock();
         assert_eq!(seen.len(), 1);
         assert_eq!(seen[0].run_id, run);

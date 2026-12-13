@@ -2432,6 +2432,98 @@ async fn pending_steering_continues_a_scheduled_tool_run() {
     assert_eq!(request.messages[3].content, "also explain the result");
 }
 
+/// A tool surface in discovery mode, where only the meta-tools answer to their own name.
+fn discovery_cfg(policy: Policy) -> LoopConfig {
+    let mut config = cfg(policy);
+    config.discovery_threshold = 2;
+    config
+}
+
+fn discovery_tools() -> Vec<Arc<TestTool>> {
+    (0..4)
+        .map(|i| Arc::new(tool(&format!("t.extra{i}"), Effect::Read, "x")))
+        .collect()
+}
+
+#[tokio::test]
+async fn scheduled_tool_runs_by_name_when_the_surface_is_in_discovery_mode() {
+    let env = setup();
+    let read = Arc::new(tool("t.read", Effect::Read, "read ok"));
+    let extra = discovery_tools();
+    let mut all = vec![t(&read)];
+    all.extend(extra.iter());
+    let fake = Fake::new(vec![]);
+    let lp = make_loop(
+        &env.storage,
+        env.bot,
+        &fake,
+        &all,
+        profile(""),
+        discovery_cfg(Policy::full()),
+    );
+    let run = lp
+        .run_scheduled(env.chat, protocol::TaskId::new(), tool_work("t.read"))
+        .unwrap();
+    assert_eq!(lp.wait(run).await.unwrap(), RunState::Succeeded);
+    assert_eq!(read.count.load(Ordering::SeqCst), 1, "the named tool ran");
+    assert_eq!(fake.n_requests(), 0, "no model turn is needed");
+}
+
+#[tokio::test]
+async fn scheduled_tool_still_goes_through_the_permission_gate_in_discovery_mode() {
+    let env = setup();
+    let write = Arc::new(tool("t.write", Effect::Write, "written"));
+    let extra = discovery_tools();
+    let mut all = vec![t(&write)];
+    all.extend(extra.iter());
+    let fake = Fake::new(vec![]);
+    let lp = make_loop(
+        &env.storage,
+        env.bot,
+        &fake,
+        &all,
+        profile(""),
+        discovery_cfg(Policy::read_only()),
+    );
+    let run = lp
+        .run_scheduled(env.chat, protocol::TaskId::new(), tool_work("t.write"))
+        .unwrap();
+    assert_eq!(lp.wait(run).await.unwrap(), RunState::Failed);
+    assert_eq!(
+        write.count.load(Ordering::SeqCst),
+        0,
+        "the denied tool did not run"
+    );
+    let error = env.storage.get_run(run).unwrap().unwrap().error.unwrap();
+    assert!(
+        error.contains("t.write") && error.contains("Permission denied"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn scheduled_tool_that_errors_fails_the_run() {
+    let env = setup();
+    let fake = Fake::new(vec![]);
+    let lp = make_loop(
+        &env.storage,
+        env.bot,
+        &fake,
+        &[],
+        profile(""),
+        cfg(Policy::full()),
+    );
+    let run = lp
+        .run_scheduled(env.chat, protocol::TaskId::new(), tool_work("t.missing"))
+        .unwrap();
+    assert_eq!(lp.wait(run).await.unwrap(), RunState::Failed);
+    let error = env.storage.get_run(run).unwrap().unwrap().error.unwrap();
+    assert!(
+        error.contains("t.missing") && error.contains("unknown tool"),
+        "{error}"
+    );
+}
+
 #[tokio::test]
 async fn steering_refresh_leaves_run_state_unlocked_and_rechecks_closed() {
     for closed in [false, true] {

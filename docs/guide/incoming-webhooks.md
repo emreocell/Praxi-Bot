@@ -12,6 +12,8 @@ Praxi does not open a new port. The address is on the daemon that already listen
 4. Copy the secret now. Later, the list shows the address and the name, never the secret.
 5. Turn a webhook **Off** when you want calls to stop. **Remove** deletes it. **Send a test** starts one run from the app.
 
+A bot that works through a **coding CLI** (Claude Code, Codex, Cursor and the like) cannot have a webhook: such a CLI runs its own tools outside Praxi's per-call checks, and Praxi will not start one on text a stranger sent. Creating the webhook is refused with that reason, and a call to a webhook whose bot was switched to a CLI later is answered with `409` (`cli_engine_unsupported`) instead of a run that could never succeed. Use a bot on an API model for webhooks.
+
 ## What the caller sends
 
 `POST` the raw body to `/v1/incoming-webhooks/{id}`.

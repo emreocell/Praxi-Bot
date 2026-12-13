@@ -471,6 +471,72 @@ async fn run_now_dispatches_a_workflow_and_a_tool_through_the_gate() {
 }
 
 #[tokio::test]
+async fn a_one_shot_in_the_past_is_refused_unless_it_is_meant_to_run_late() {
+    let t = super::setup();
+    let (bot, _) = make_chat(&t).await;
+    let mut body = new_schedule(&bot, prompt("too late"));
+    body["spec"] = json!({"at": {"unix_ms": storage::now_ms() - 60_000}});
+    // The default policy (skip) could only ever record it as missed: say so at creation.
+    let r = call(&t, Method::POST, "/v1/schedules", Some(body.clone())).await;
+    assert_eq!(r.status, StatusCode::UNPROCESSABLE_ENTITY, "{:?}", r.json());
+    assert_eq!(r.json()["error"]["code"], "bad_schedule");
+    assert!(
+        r.json()["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("already in the past")
+    );
+    // A paused one is kept, and `run_once` asks for the late run on purpose.
+    let mut paused = body.clone();
+    paused["enabled"] = json!(false);
+    let r = call(&t, Method::POST, "/v1/schedules", Some(paused)).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.json());
+    body["misfire_policy"] = json!("run_once");
+    let r = call(&t, Method::POST, "/v1/schedules", Some(body)).await;
+    assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.json());
+}
+
+#[tokio::test]
+async fn malformed_schedule_bodies_get_the_json_error_with_a_readable_message() {
+    let t = super::setup();
+    let (bot, _) = make_chat(&t).await;
+    for (body, needle) in [
+        (
+            json!({"bot_id": bot, "name": 5, "spec": {}, "payload": {}}),
+            "wrong type",
+        ),
+        (
+            json!({"bot_id": bot, "spec": {}, "payload": {}}),
+            "field `name` is missing",
+        ),
+    ] {
+        let r = call(&t, Method::POST, "/v1/schedules", Some(body)).await;
+        assert_eq!(r.status, StatusCode::BAD_REQUEST, "{:?}", r.json());
+        let message = r.json()["error"]["message"].as_str().unwrap().to_owned();
+        assert!(message.contains(needle), "{message}");
+        assert!(!message.contains("line 1 column"), "{message}");
+        assert!(!message.contains("Failed to deserialize"), "{message}");
+    }
+    let r = call(
+        &t,
+        Method::POST,
+        &format!(
+            "/v1/schedules/{}/occurrences/abc/retry",
+            uuid::Uuid::new_v4()
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert!(
+        r.json()["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("due_ms")
+    );
+}
+
+#[tokio::test]
 async fn a_due_schedule_fires_at_startup_and_starts_a_run_with_its_id() {
     let t = super::setup();
     let (bot, _) = make_chat(&t).await;

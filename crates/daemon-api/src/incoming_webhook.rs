@@ -242,13 +242,17 @@ pub(crate) async fn list_webhooks(
     request_body = IncomingWebhookInput,
     responses((status = 201, body = IncomingWebhookCreated),
               (status = 400, body = ErrorBody),
-              (status = 404, body = ErrorBody)))]
+              (status = 404, body = ErrorBody),
+              (status = 422, body = ErrorBody, description = "the bot uses a coding CLI, which cannot take a webhook run")))]
 pub(crate) async fn create_webhook(
     State(s): State<AppState>,
     AxumPath(bot): AxumPath<String>,
-    Json(body): Json<IncomingWebhookInput>,
+    crate::routes::ApiJson(body): crate::routes::ApiJson<IncomingWebhookInput>,
 ) -> Result<(StatusCode, Json<IncomingWebhookCreated>), ApiError> {
     let bot = owned_bot(&s, &bot)?;
+    if s.agent().bot_runs_on_cli(bot) {
+        return Err(cli_engine_refusal(StatusCode::UNPROCESSABLE_ENTITY));
+    }
     if s.storage().count_incoming_webhooks(s.user_id(), bot)? >= MAX_PER_BOT {
         return Err(ApiError::bad_request("this bot already has 20 webhooks"));
     }
@@ -454,7 +458,7 @@ fn signing_secret(s: &AppState, id: Uuid, legacy: &str) -> Result<Option<String>
 pub(crate) async fn update_webhook(
     State(s): State<AppState>,
     AxumPath((bot, hook)): AxumPath<(String, String)>,
-    Json(body): Json<IncomingWebhookPatch>,
+    crate::routes::ApiJson(body): crate::routes::ApiJson<IncomingWebhookPatch>,
 ) -> Result<Json<IncomingWebhookDto>, ApiError> {
     let bot = owned_bot(&s, &bot)?;
     if body.name.is_none() && body.instruction.is_none() && body.enabled.is_none() {
@@ -568,7 +572,7 @@ pub(crate) async fn test_webhook(
     responses((status = 202, body = IncomingWebhookAccepted),
               (status = 400, body = ErrorBody, description = "timestamp missing or not a number"),
               (status = 401, body = ErrorBody, description = "bad signature, unknown webhook, stale timestamp, or replay"),
-              (status = 409, body = ErrorBody, description = "turned off, safe mode, or standby"),
+              (status = 409, body = ErrorBody, description = "turned off, safe mode, standby, or the bot uses a coding CLI"),
               (status = 413, description = "body larger than 64 KB"),
               (status = 429, body = ErrorBody, description = "too many calls or too many failed calls this minute")))]
 pub(crate) async fn receive_webhook(
@@ -798,6 +802,17 @@ pub(crate) fn wake_missions(
     }))
 }
 
+/// Why a webhook cannot start a run on a bot that works through a coding CLI.
+fn cli_engine_refusal(status: StatusCode) -> ApiError {
+    ApiError::new(
+        status,
+        "cli_engine_unsupported",
+        "incoming webhooks cannot start a run on a bot that uses a coding CLI (Claude Code, \
+         Codex, Cursor, ...): the CLI would run its own tools on text a stranger sent. Use a bot \
+         on an API model for this webhook",
+    )
+}
+
 fn start_run(
     s: &AppState,
     hook: &IncomingWebhook,
@@ -807,6 +822,9 @@ fn start_run(
         return Err(ApiError::conflict(
             "incoming webhooks are paused in safe mode",
         ));
+    }
+    if s.agent().bot_runs_on_cli(hook.bot_id) {
+        return Err(cli_engine_refusal(StatusCode::CONFLICT));
     }
     let safe_payload = s
         .agent()

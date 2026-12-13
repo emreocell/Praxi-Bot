@@ -15970,6 +15970,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description the bot uses a coding CLI, which cannot take a webhook run */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     delete_webhook: {
@@ -23429,7 +23438,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
-            /** @description turned off, safe mode, or standby */
+            /** @description turned off, safe mode, standby, or the bot uses a coding CLI */
             409: {
                 headers: {
                     [name: string]: unknown;

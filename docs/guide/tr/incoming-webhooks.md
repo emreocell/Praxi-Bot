@@ -12,6 +12,8 @@ Praxi yeni bir kapı açmaz. Adres, zaten `127.0.0.1` üzerinde dinleyen daemon'
 4. Gizli anahtarı şimdi kopyala. Sonra liste adresi ve adı gösterir, gizli anahtarı asla.
 5. Çağrıların durmasını istediğinde webhook'u **Kapalı** yap. **Kaldır** onu siler. **Test gönder** uygulamadan bir çalışma başlatır.
 
+**Kodlama CLI'ı** (Claude Code, Codex, Cursor gibi) üzerinden çalışan bir botun webhook'u olamaz: böyle bir CLI kendi araçlarını Praxi'nin çağrı başına kontrollerinin dışında çalıştırır ve Praxi, bir yabancının gönderdiği metin üzerine onu başlatmaz. Webhook oluşturma nedeni söylenerek reddedilir; botu sonradan CLI'a geçirilmiş bir webhook'a gelen çağrıya, hiç başarılı olamayacak bir çalışma yerine `409` (`cli_engine_unsupported`) döner. Webhook için API modeli kullanan bir bot seç.
+
 ## Çağıran ne gönderir
 
 Ham metni `/v1/incoming-webhooks/{id}` adresine `POST` et.

@@ -68,6 +68,7 @@ fn ok(steps: u32) -> SessionResult {
         end: SessionEnd::Finished,
         model_steps: steps,
         cost_usd: 0.01,
+        summary: None,
     }
 }
 
@@ -160,6 +161,7 @@ fn worker(per_session: usize) -> Box<Script> {
             end: SessionEnd::GuardStop,
             model_steps: 40,
             cost_usd: 0.02,
+            summary: None,
         }
     })
 }
@@ -391,11 +393,45 @@ async fn sessions_without_ledger_progress_block_the_mission() {
 }
 
 #[tokio::test]
+async fn a_session_that_did_its_work_outside_the_ledger_completes_the_mission() {
+    // A bot on its own CLI tools cannot call `mission_plan`: the ledger stays empty and the
+    // closing answer is the only account of the work.
+    let native: Box<Script> = Box::new(|_, _, _| SessionResult {
+        summary: Some("Created m1.txt, m2.txt and m3.txt".into()),
+        ..ok(3)
+    });
+    let h = harness(vec![], Budgets::default(), native);
+    let end = h.sup.drive(&h.mission).await.unwrap();
+    assert_eq!(end, MissionState::Done);
+    assert_eq!(h.runner.calls.load(Ordering::SeqCst), 1);
+    let m = h.store.get(&h.mission).unwrap().unwrap();
+    let digest = m.digest.expect("a digest is written");
+    assert_eq!(digest.outcome, "done");
+    assert_eq!(digest.progress.done, 1);
+    assert_eq!(
+        digest.done_sample[0].text.as_deref(),
+        Some("Created m1.txt, m2.txt and m3.txt")
+    );
+}
+
+#[tokio::test]
+async fn an_outside_summary_does_not_replace_a_ledger_that_has_items() {
+    let native: Box<Script> = Box::new(|_, _, _| SessionResult {
+        summary: Some("did something".into()),
+        ..ok(3)
+    });
+    let h = harness(sites(2), Budgets::default(), native);
+    h.sup.step(&h.mission).await.unwrap();
+    assert_eq!(h.store.progress(&h.mission).unwrap().total, 2);
+}
+
+#[tokio::test]
 async fn repeated_session_failures_block_with_the_last_error() {
     let fail: Box<Script> = Box::new(|_, _, _| SessionResult {
         end: SessionEnd::Failed("provider unreachable".into()),
         model_steps: 0,
         cost_usd: 0.0,
+        summary: None,
     });
     let h = harness(sites(3), Budgets::default(), fail);
     assert_eq!(
@@ -422,6 +458,7 @@ async fn a_failed_session_in_between_does_not_end_the_mission() {
                 end: SessionEnd::Failed("blip".into()),
                 model_steps: 0,
                 cost_usd: 0.0,
+                summary: None,
             };
         }
         for it in store
@@ -465,6 +502,7 @@ fn guard_stop(steps: u32) -> SessionResult {
         end: SessionEnd::GuardStop,
         model_steps: steps,
         cost_usd: 0.0,
+        summary: None,
     }
 }
 
@@ -609,6 +647,7 @@ async fn a_run_stopped_by_the_owner_pauses_the_mission() {
         end: SessionEnd::Cancelled,
         model_steps: 2,
         cost_usd: 0.0,
+        summary: None,
     });
     let h = harness(sites(3), Budgets::default(), stopped);
     assert_eq!(h.sup.drive(&h.mission).await.unwrap(), MissionState::Paused);
@@ -632,6 +671,7 @@ async fn shutdown_leaves_the_mission_running_for_the_next_start() {
             end: SessionEnd::Cancelled,
             model_steps: 1,
             cost_usd: 0.0,
+            summary: None,
         }),
     );
     h.shutdown.cancel();
@@ -746,6 +786,7 @@ impl SessionRunner for WaitingRunner {
             end: SessionEnd::Cancelled,
             model_steps: 0,
             cost_usd: 0.0,
+            summary: None,
         }
     }
 
@@ -918,6 +959,7 @@ async fn a_shutdown_pause_interrupts_the_session_instead_of_blocking_the_mission
                 end: SessionEnd::Paused,
                 model_steps: 3,
                 cost_usd: 0.0,
+                summary: None,
             }
         }),
     );
@@ -943,6 +985,7 @@ async fn an_unanswered_approval_blocks_the_mission_and_abandons_the_paused_run()
             end: SessionEnd::Paused,
             model_steps: 4,
             cost_usd: 0.0,
+            summary: None,
         }),
     );
     assert_eq!(

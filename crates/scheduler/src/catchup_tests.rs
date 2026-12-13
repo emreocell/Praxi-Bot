@@ -128,6 +128,46 @@ async fn skip_ignores_the_window_and_never_runs_late() {
     fx.clock.jump_wall_ms(5 * HOUR);
     fx.scheduler.settle().await;
     assert_eq!(*fx.exec.0.lock(), 0);
+    assert_eq!(
+        missed(&fx, &s),
+        5,
+        "skipped by policy, but listed: +1h..+5h"
+    );
+    fx.scheduler.shutdown().await;
+}
+
+#[tokio::test]
+async fn skip_records_the_slots_it_skips_up_to_the_catch_up_cap() {
+    let s = hourly(MisfirePolicy::Skip, None);
+    let fx = start(&s).await;
+    fx.clock.jump_wall_ms(25 * HOUR);
+    fx.scheduler.settle().await;
+    assert_eq!(*fx.exec.0.lock(), 0);
+    assert_eq!(missed(&fx, &s) as usize, RUN_ALL_CAP);
+    assert!(fx.store.get(s.id).unwrap().unwrap().next_run_at.unwrap() > T0 + 25 * HOUR);
+    fx.scheduler.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_one_shot_that_passed_while_stopped_is_recorded_as_missed_under_skip() {
+    let s = Schedule::new(
+        BotId::new(),
+        None,
+        "once",
+        ScheduleSpec::At {
+            unix_ms: T0 + 60_000,
+        },
+        Payload::AgentPrompt { text: "go".into() },
+        MisfirePolicy::Skip,
+        T0,
+    )
+    .unwrap();
+    let fx = start(&s).await;
+    fx.clock.jump_wall_ms(HOUR);
+    fx.scheduler.settle().await;
+    assert_eq!(*fx.exec.0.lock(), 0);
+    assert_eq!(missed(&fx, &s), 1);
+    assert_eq!(fx.store.get(s.id).unwrap().unwrap().next_run_at, None);
     fx.scheduler.shutdown().await;
 }
 

@@ -99,6 +99,7 @@ impl SessionRunner for AgentSessionRunner {
             end: SessionEnd::Failed(why),
             model_steps: 0,
             cost_usd: 0.0,
+            summary: None,
         };
         let Some(chat) = parse(&req.chat_id, ChatId) else {
             return failed("the mission's chat id is invalid".into());
@@ -107,6 +108,7 @@ impl SessionRunner for AgentSessionRunner {
             end: SessionEnd::Cancelled,
             model_steps: 0,
             cost_usd: 0.0,
+            summary: None,
         };
         let started = Instant::now();
         let run = loop {
@@ -142,6 +144,7 @@ impl SessionRunner for AgentSessionRunner {
             }
         };
         let stats = self.agent.session_stats(run);
+        let summary = self.agent.native_session_summary(run);
         let end = match ended {
             Ok(RunState::Succeeded) if stats.guard_stopped => SessionEnd::GuardStop,
             Ok(RunState::Succeeded) => SessionEnd::Finished,
@@ -161,6 +164,7 @@ impl SessionRunner for AgentSessionRunner {
             end,
             model_steps: stats.model_steps,
             cost_usd: stats.cost_usd,
+            summary,
         }
     }
 

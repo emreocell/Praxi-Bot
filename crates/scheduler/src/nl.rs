@@ -384,6 +384,25 @@ fn parse_calendar_cron(norm: &str) -> Option<String> {
     let (prefix, hour, minute) = split_cadence_and_time(norm)?;
     let prefix = prefix.trim();
 
+    // "hafta ici her sabah 8", "hafta sonu her aksam 7": a group of days plus a part of the day.
+    for &(group, tail_fields) in CADENCE_CRON_TABLE {
+        if !(group.starts_with("hafta") || group == "is gunleri") {
+            continue;
+        }
+        let Some(part) = prefix
+            .strip_prefix(group)
+            .and_then(|rest| rest.strip_prefix(' '))
+        else {
+            continue;
+        };
+        let hour = match part {
+            "her aksam" if (1..12).contains(&hour) => hour + 12,
+            "her sabah" | "her gun" | "her aksam" => hour,
+            _ => continue,
+        };
+        return Some(format!("{minute} {hour} {tail_fields}"));
+    }
+
     for &(cadence, tail_fields) in CADENCE_CRON_TABLE {
         if prefix == cadence {
             let adjusted_hour = if (cadence == "her aksam" || cadence == "every evening")

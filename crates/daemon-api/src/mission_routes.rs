@@ -453,8 +453,11 @@ fn audit(s: &AppState, action: &str, id: &str, extra: &serde_json::Value) {
     responses((status = 200, body = Vec<MissionDto>), (status = 503, body = ErrorBody)))]
 pub(crate) async fn list_missions(
     State(s): State<AppState>,
-    Query(q): Query<ListMissionsQuery>,
+    q: Result<Query<ListMissionsQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Json<Vec<MissionDto>>, ApiError> {
+    let Query(q) = q.map_err(|_| {
+        ApiError::bad_request("bot_id must be a bot id (a UUID); state must be text")
+    })?;
     let list = s
         .mission_store()?
         .list(&s.user_id().to_string())
