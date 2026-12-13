@@ -98,8 +98,12 @@ pub fn read_owner_key(data_dir: &Path) -> std::io::Result<String> {
 }
 
 /// Read the owner key file the way a client may trust it: a regular file (no symlink, no extra
-/// hard links) owned by the current user that nobody else can read, in a data directory nobody
-/// else can write. Nothing is repaired here (the daemon does that when it starts): a file that
+/// hard links) owned by the current user that nobody else can read, in a data directory that
+/// neither the group nor others can write (on Windows: a file whose ACL grants access only to
+/// the current user, SYSTEM and Administrators). Stricter than the daemon's own token check,
+/// which tolerates a group-writable data directory (umask 002): this key authorises the
+/// owner-only operations, and a group member could otherwise swap the file in the window
+/// before it is opened. Nothing is repaired here (the daemon does that when it starts): a file that
 /// fails the check is an error, never a key a stranger could have planted or read.
 ///
 /// # Errors
@@ -123,8 +127,8 @@ fn read_private_file(data_dir: &Path, path: &Path) -> std::io::Result<String> {
     use std::io::Read;
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     let deny = |m: &str| std::io::Error::new(std::io::ErrorKind::PermissionDenied, m.to_owned());
-    if std::fs::metadata(data_dir)?.mode() & 0o002 != 0 {
-        return Err(deny("data directory is world writable"));
+    if std::fs::metadata(data_dir)?.mode() & 0o022 != 0 {
+        return Err(deny("data directory is writable by its group or by others"));
     }
     let flags =
         rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK | rustix::fs::OFlags::CLOEXEC;
@@ -150,18 +154,79 @@ fn read_private_file(data_dir: &Path, path: &Path) -> std::io::Result<String> {
     Ok(s)
 }
 
-/// Windows: the daemon restricts the file's ACL when it creates it; a client cannot cheaply
-/// re-verify that, so it only refuses a symlink or a non-file.
+/// Windows: besides refusing a symlink or a non-file, the file's ACL (as SDDL, from
+/// `icacls /save`, which names SIDs rather than localised account names) must grant access to
+/// the current user alone, which is what `restrict_permissions` leaves when the daemon creates
+/// the file. Nothing is repaired here.
 #[cfg(not(unix))]
 fn read_private_file(_data_dir: &Path, path: &Path) -> std::io::Result<String> {
+    let deny = |m: &str| std::io::Error::new(std::io::ErrorKind::PermissionDenied, m.to_owned());
     let meta = std::fs::symlink_metadata(path)?;
     if meta.file_type().is_symlink() || !meta.is_file() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::PermissionDenied,
-            "owner-key is not a regular file",
-        ));
+        return Err(deny("owner-key is not a regular file"));
+    }
+    let sid = current_user_sid()?;
+    let scratch = tempfile::tempdir()?;
+    let saved = scratch.path().join("acl.txt");
+    let status = std::process::Command::new(system_command("icacls.exe")?)
+        .arg(path)
+        .arg("/save")
+        .arg(&saved)
+        .arg("/q")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()?;
+    if !status.success() {
+        return Err(deny("owner-key permissions could not be checked"));
+    }
+    if !acl_is_private(&decode_icacls_save(&std::fs::read(&saved)?), &sid) {
+        return Err(deny("owner-key is accessible to other users"));
     }
     std::fs::read_to_string(path)
+}
+
+/// `icacls /save` writes UTF-16LE with a byte-order mark (UTF-8 is tolerated).
+#[cfg(any(not(unix), test))]
+fn decode_icacls_save(bytes: &[u8]) -> String {
+    match bytes.strip_prefix(&[0xFF, 0xFE]) {
+        Some(utf16) => String::from_utf16_lossy(
+            &utf16
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|c| u16::from_le_bytes(*c))
+                .collect::<Vec<_>>(),
+        ),
+        None => String::from_utf8_lossy(bytes).into_owned(),
+    }
+}
+
+/// Whether the DACL in an `icacls /save` listing (`<path>` line, then SDDL such as
+/// `D:PAI(A;;FA;;;S-1-5-21-...)`) has at least one entry and every entry names `user_sid`.
+/// Anything not understood (a conditional or otherwise unusual entry, no DACL) counts as foreign:
+/// fail closed.
+#[cfg(any(not(unix), test))]
+fn acl_is_private(listing: &str, user_sid: &str) -> bool {
+    let Some(dacl) = listing.lines().find_map(|l| l.trim().strip_prefix("D:")) else {
+        return false;
+    };
+    // The DACL ends where an SACL starts.
+    let dacl = dacl.split_once("S:").map_or(dacl, |(d, _)| d);
+    let mut rest = dacl.trim_start_matches(|c: char| c != '(');
+    let mut entries = 0;
+    while let Some(after) = rest.strip_prefix('(') {
+        let Some((ace, tail)) = after.split_once(')') else {
+            return false;
+        };
+        // type;flags;rights;object guid;inherit guid;trustee
+        let f: Vec<&str> = ace.split(';').collect();
+        if f.len() != 6 || !matches!(f[0], "A" | "D") || !f[5].eq_ignore_ascii_case(user_sid) {
+            return false;
+        }
+        entries += 1;
+        rest = tail;
+    }
+    entries > 0 && rest.trim().is_empty()
 }
 
 fn load_or_create_named(data_dir: &Path, name: &str) -> std::io::Result<TokenInfo> {
@@ -700,13 +765,98 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         symlink(&target, &path).unwrap();
         assert!(read_owner_key_checked(data).is_err());
-        // a world-writable data directory could have the file swapped
+        // a data directory the group or others can write could have the file swapped
         std::fs::remove_file(&path).unwrap();
         std::fs::write(&path, &key).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-        std::fs::set_permissions(data, std::fs::Permissions::from_mode(0o777)).unwrap();
+        for mode in [0o770, 0o720, 0o702, 0o707, 0o775, 0o777] {
+            std::fs::set_permissions(data, std::fs::Permissions::from_mode(mode)).unwrap();
+            assert_eq!(
+                read_owner_key_checked(data).unwrap_err().kind(),
+                std::io::ErrorKind::PermissionDenied,
+                "data dir {mode:o}"
+            );
+        }
+        // group may read and traverse the directory, just not write it
+        for mode in [0o700, 0o750, 0o755] {
+            std::fs::set_permissions(data, std::fs::Permissions::from_mode(mode)).unwrap();
+            assert_eq!(
+                read_owner_key_checked(data).unwrap(),
+                key,
+                "data dir {mode:o}"
+            );
+        }
+    }
+
+    const ME: &str = "S-1-5-21-111-222-333-1001";
+
+    #[test]
+    fn a_dacl_naming_only_the_current_user_is_private() {
+        let ok = |sddl: &str| acl_is_private(&format!("owner-key\n{sddl}\n"), ME);
+        assert!(ok(&format!("D:PAI(A;;FA;;;{ME})")));
+        assert!(ok(&format!("D:P(A;;FRFW;;;{})", ME.to_lowercase())));
+        assert!(ok(&format!("D:PAI(A;;FA;;;{ME})(A;;FR;;;{ME})")));
+    }
+
+    #[test]
+    fn a_dacl_naming_anyone_else_or_nothing_is_refused() {
+        let bad = |sddl: &str| !acl_is_private(&format!("owner-key\n{sddl}\n"), ME);
+        // Everyone, Users, Authenticated Users, SYSTEM, Administrators, another user
+        for other in [
+            "WD",
+            "S-1-1-0",
+            "BU",
+            "AU",
+            "SY",
+            "BA",
+            "S-1-5-21-111-222-333-1002",
+        ] {
+            assert!(
+                bad(&format!("D:PAI(A;;FA;;;{ME})(A;;FR;;;{other})")),
+                "{other}"
+            );
+            assert!(bad(&format!("D:PAI(A;;FR;;;{other})")), "{other}");
+        }
+        // no entries, no DACL, a conditional or truncated entry
+        assert!(bad("D:PAI"));
+        assert!(bad("S:AI"));
+        assert!(!acl_is_private("", ME));
+        assert!(bad(&format!("D:PAI(XA;;FA;;;{ME};(@User.x==1))")));
+        assert!(bad(&format!("D:PAI(A;;FA;;;{ME}")));
+        assert!(bad(&format!("D:PAI(A;;FA;;;{ME})junk")));
+        // a prefix of the user's SID is not the user
+        assert!(bad("D:PAI(A;;FA;;;S-1-5-21-111-222-333-100)"));
+    }
+
+    #[test]
+    fn icacls_save_output_decodes_from_utf16_and_utf8() {
+        let text = "owner-key\r\nD:PAI(A;;FA;;;SY)\r\n";
+        let mut utf16 = vec![0xFF, 0xFE];
+        for u in text.encode_utf16() {
+            utf16.extend_from_slice(&u.to_le_bytes());
+        }
+        assert_eq!(decode_icacls_save(&utf16), text);
+        assert_eq!(decode_icacls_save(text.as_bytes()), text);
+    }
+
+    /// A file the daemon would create (current user only) passes; one widened to Everyone is
+    /// refused without being repaired.
+    #[cfg(windows)]
+    #[test]
+    fn the_checked_owner_key_reader_checks_the_windows_acl() {
+        let d = tempfile::tempdir().unwrap();
+        let key = "ab".repeat(32);
+        let path = d.path().join(OWNER_KEY_FILE_NAME);
+        write_private(&path, &key).unwrap();
+        assert_eq!(read_owner_key_checked(d.path()).unwrap(), key);
+        let st = std::process::Command::new(system_command("icacls.exe").unwrap())
+            .arg(&path)
+            .args(["/grant", "*S-1-1-0:(R)"])
+            .output()
+            .unwrap();
+        assert!(st.status.success());
         assert_eq!(
-            read_owner_key_checked(data).unwrap_err().kind(),
+            read_owner_key_checked(d.path()).unwrap_err().kind(),
             std::io::ErrorKind::PermissionDenied
         );
     }
