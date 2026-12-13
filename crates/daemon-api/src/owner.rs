@@ -157,6 +157,7 @@ pub const OWNER_ROUTES: &[(&str, &str)] = &[
     ("GET", "/v1/owner-notices/settings"),
     ("HEAD", "/v1/owner-notices/settings"),
     ("PUT", "/v1/owner-notices/settings"),
+    ("POST", "/v1/owner-notices/ack"),
     ("POST", "/v1/owner-notices/{}/answers"),
     ("POST", "/v1/owner-notices/{}/retry"),
     // the switch for the bot's own pointer (cosmetic, but the owner's to read and change)

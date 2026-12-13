@@ -12,22 +12,23 @@
 //!   (`app_only`); only the questions of blocked mission items and of a run can be answered from
 //!   a chat.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use agent_core::StreamItem;
 use axum::{
     Json,
     extract::{Path as AxumPath, Query, State},
-    http::HeaderMap,
+    http::{HeaderMap, StatusCode},
     response::sse::{Event as SseEvent, KeepAlive, Sse},
 };
 use channel_api::notice::{
     MAX_LISTED, NoticeItem, NoticeKind, NoticeProgress, NoticeSource, OwnerNotice,
 };
 use chrono::{NaiveTime, TimeZone, Timelike, Utc};
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 use protocol::{BotId, Event, RunId, TaskId, ToolCallId};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -41,6 +42,17 @@ use crate::{ApiError, AppState, WeakAppState, error::ErrorBody, routes::ApiJson}
 
 /// File of the owner's settings, in the data directory.
 pub const SETTINGS_FILE: &str = "owner-notify.json";
+/// File of the notices (the panel log, the push log, the held ones), in the data directory, so a
+/// restart loses none of them.
+pub const NOTICES_FILE: &str = "owner-notices.json";
+/// A notice that a bridge did not acknowledge (it was down, or the daemon restarted) is replayed to
+/// it when it connects without a cursor, unless it is older than this (a day-old "finished" is
+/// not news).
+const UNSENT_MAX_AGE_MS: i64 = 12 * 60 * 60 * 1000;
+/// Bridges whose delivery cursor is kept (Telegram and Discord today).
+const BRIDGES_MAX: usize = 8;
+/// The cursor name of a bridge that sends none, or a name that is not valid.
+const DEFAULT_BRIDGE: &str = "bridge";
 /// Notices the panel log keeps.
 const LOG_MAX: usize = 200;
 /// Notices the push log keeps for a bridge that reconnects.
@@ -210,6 +222,10 @@ fn load_settings(path: &Path) -> OwnerNotifySettings {
 /// Write the settings so that a crash leaves the old file or the new one, never half of one, and
 /// only the daemon's user can read it.
 fn save_settings(path: &Path, s: &OwnerNotifySettings) -> std::io::Result<()> {
+    save_json(path, s)
+}
+
+fn save_json<T: Serialize>(path: &Path, s: &T) -> std::io::Result<()> {
     use std::io::Write as _;
     let tmp = path.with_extension("json.tmp");
     let written = (|| {
@@ -264,6 +280,43 @@ struct HubState {
     milestones: HashMap<String, u32>,
     /// Notices whose questions were answered (only ids still in `log`).
     answered: HashSet<String>,
+    /// Per bridge (`telegram`, `discord`): the newest notice it *acknowledged* (`POST
+    /// /v1/owner-notices/ack`, after it showed the notice). Only an acknowledgement moves it, never
+    /// the fact that an event was written to a connection: the bytes may sit in a buffer of the
+    /// server or the network when the connection or the bridge dies. A bridge that connects without
+    /// a cursor of its own gets what is newer than this (everything recent when there is none yet),
+    /// so a restart or a reconnect repeats at most what was not acknowledged and skips nothing.
+    delivered: BTreeMap<String, u64>,
+}
+
+/// What survives a restart: the bounded logs (see [`LOG_MAX`], [`PUSH_MAX`], [`HELD_MAX`]).
+#[derive(Default, Serialize, Deserialize)]
+struct Persisted {
+    seq: u64,
+    #[serde(default)]
+    delivered: BTreeMap<String, u64>,
+    log: Vec<OwnerNotice>,
+    pushed: Vec<OwnerNotice>,
+    held: Vec<OwnerNotice>,
+    #[serde(default)]
+    answered: Vec<String>,
+}
+
+fn load_notices(path: &Path) -> Option<Persisted> {
+    let bytes = std::fs::read(path).ok()?;
+    match serde_json::from_slice::<Persisted>(&bytes) {
+        Ok(p) => Some(p),
+        Err(error) => {
+            support_logs::tracing::warn!(target: "praxi_support", reason = "component_warning", %error, "owner notices could not be read; starting with none");
+            None
+        }
+    }
+}
+
+fn newest<T>(mut items: Vec<T>, max: usize) -> VecDeque<T> {
+    let skip = items.len().saturating_sub(max);
+    items.drain(..skip);
+    items.into()
 }
 
 /// The notice log and the push gate.
@@ -271,6 +324,156 @@ pub(crate) struct Hub {
     state: Mutex<HubState>,
     tx: broadcast::Sender<OwnerNotice>,
     path: Option<PathBuf>,
+    /// Keeps the notices on disk (none: in memory only).
+    writer: Option<Writer>,
+}
+
+/// What a bridge gets when it opens the notice stream.
+pub(crate) struct PushSubscription {
+    /// The pushed notices it has not been handed, oldest first.
+    pub replay: Vec<OwnerNotice>,
+    /// The next ones.
+    pub rx: broadcast::Receiver<OwnerNotice>,
+    /// The newest pushed `seq` at the moment of subscribing (0: none).
+    pub latest_seq: u64,
+}
+
+/// Writes the notices file on a thread of its own: the fsyncs of a save never run on an async
+/// worker (a slow disk would stall `GET /v1/health` and the rest of the API with it). Saves that
+/// pile up while one is running collapse into the newest; dropping the hub (and
+/// [`Writer::flush`]) waits for the last one.
+struct Writer {
+    shared: Arc<WriterShared>,
+    thread: Mutex<Option<std::thread::JoinHandle<()>>>,
+}
+
+struct WriterShared {
+    path: PathBuf,
+    save: fn(&Path, &Persisted) -> std::io::Result<()>,
+    queue: Mutex<WriterQueue>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct WriterQueue {
+    pending: Option<Persisted>,
+    writing: bool,
+    closed: bool,
+}
+
+impl Writer {
+    fn new(path: PathBuf, save: fn(&Path, &Persisted) -> std::io::Result<()>) -> Self {
+        Self {
+            shared: Arc::new(WriterShared {
+                path,
+                save,
+                queue: Mutex::new(WriterQueue::default()),
+                changed: Condvar::new(),
+            }),
+            thread: Mutex::new(None),
+        }
+    }
+
+    /// Queue `snapshot` (the newest one wins) and return at once. `snapshot` runs under the
+    /// queue's lock, so two callers cannot leave the older state last.
+    fn submit(&self, snapshot: impl FnOnce() -> Persisted) {
+        {
+            let mut thread = self.thread.lock();
+            if thread.is_none() {
+                let shared = Arc::clone(&self.shared);
+                *thread = std::thread::Builder::new()
+                    .name("owner-notices".into())
+                    .spawn(move || shared.run())
+                    .ok();
+            }
+            if thread.is_none() {
+                // No thread to be had: save here rather than not at all.
+                drop(thread);
+                self.shared.write(&snapshot());
+                return;
+            }
+        }
+        let mut queue = self.shared.queue.lock();
+        queue.pending = Some(snapshot());
+        self.shared.changed.notify_all();
+    }
+
+    /// Wait until everything submitted is on disk.
+    fn flush(&self) {
+        let mut queue = self.shared.queue.lock();
+        while queue.pending.is_some() || queue.writing {
+            self.shared.changed.wait(&mut queue);
+        }
+    }
+}
+
+impl WriterShared {
+    fn write(&self, snapshot: &Persisted) {
+        if let Err(error) = (self.save)(&self.path, snapshot) {
+            support_logs::tracing::warn!(target: "praxi_support", reason = "component_warning", %error, "owner notices could not be saved");
+        }
+    }
+
+    fn run(&self) {
+        loop {
+            let job = {
+                let mut queue = self.queue.lock();
+                loop {
+                    if let Some(job) = queue.pending.take() {
+                        queue.writing = true;
+                        break Some(job);
+                    }
+                    if queue.closed {
+                        break None;
+                    }
+                    self.changed.wait(&mut queue);
+                }
+            };
+            let Some(job) = job else { return };
+            self.write(&job);
+            self.queue.lock().writing = false;
+            self.changed.notify_all();
+        }
+    }
+}
+
+impl Drop for Writer {
+    fn drop(&mut self) {
+        self.shared.queue.lock().closed = true;
+        self.shared.changed.notify_all();
+        if let Some(thread) = self.thread.lock().take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// Whether `b` is a short lowercase word, the only shape a bridge name has.
+fn is_bridge_name(b: &str) -> bool {
+    !b.is_empty()
+        && b.len() <= 16
+        && b.bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-' || c == b'_')
+}
+
+/// The name a bridge's delivery cursor is *read* under: what it sends as `bridge`, if that is a
+/// short lowercase word, else the shared default. A stream with a name that has no cursor yet
+/// (or a bad one) is only a reader and never creates one.
+fn bridge_key(known: &BTreeMap<String, u64>, raw: Option<&str>) -> String {
+    match raw.filter(|b| is_bridge_name(b)) {
+        Some(b) if known.contains_key(b) || known.len() < BRIDGES_MAX => b.to_owned(),
+        _ => DEFAULT_BRIDGE.to_owned(),
+    }
+}
+
+/// The name a bridge's cursor is *written* under: the default when it sends none, its own name
+/// when that is a short lowercase word and the bounded table has (or has room for) it. A bad
+/// name or a full table is `None`: an acknowledgement is never aliased onto another cursor.
+fn ack_key(known: &BTreeMap<String, u64>, raw: Option<&str>) -> Option<String> {
+    let Some(b) = raw else {
+        return Some(DEFAULT_BRIDGE.to_owned());
+    };
+    (is_bridge_name(b) && (known.contains_key(b) || known.len() < BRIDGES_MAX))
+        .then(|| b.to_owned())
 }
 
 /// A notice before it has an id and a place in the log.
@@ -319,16 +522,77 @@ impl Draft {
 
 impl Hub {
     pub(crate) fn load(data_dir: &Path) -> Self {
+        Self::load_with(data_dir, save_json)
+    }
+
+    fn load_with(data_dir: &Path, save: fn(&Path, &Persisted) -> std::io::Result<()>) -> Self {
         let path = data_dir.join(SETTINGS_FILE);
-        let state = HubState {
+        let notices_path = data_dir.join(NOTICES_FILE);
+        let mut state = HubState {
             settings: load_settings(&path),
             ..HubState::default()
         };
+        if let Some(p) = load_notices(&notices_path) {
+            state.seq = p.seq;
+            state.delivered = p.delivered;
+            state.log = newest(p.log, LOG_MAX);
+            state.pushed = newest(p.pushed, PUSH_MAX);
+            state.held = newest(p.held, HELD_MAX);
+            state.answered = p.answered.into_iter().collect();
+        }
         Self {
             state: Mutex::new(state),
             tx: broadcast::channel(64).0,
             path: Some(path),
+            writer: Some(Writer::new(notices_path, save)),
         }
+    }
+
+    /// Write the notices down, off the caller's thread. A failure is logged and does not stop
+    /// the notice: it still goes out, it only would not survive a restart.
+    fn persist(&self) {
+        let Some(writer) = &self.writer else {
+            return;
+        };
+        writer.submit(|| {
+            let st = self.state.lock();
+            Persisted {
+                seq: st.seq,
+                delivered: st.delivered.clone(),
+                log: st.log.iter().cloned().collect(),
+                pushed: st.pushed.iter().cloned().collect(),
+                held: st.held.iter().cloned().collect(),
+                answered: st.answered.iter().cloned().collect(),
+            }
+        });
+    }
+
+    /// Wait until the notices are on disk (the daemon calls it when it stops).
+    pub(crate) fn flush(&self) {
+        if let Some(writer) = &self.writer {
+            writer.flush();
+        }
+    }
+
+    /// `bridge` acknowledged that it handled every notice up to `seq`. The cursor only moves
+    /// forward and never past the newest notice there is (an acknowledgement for a notice that
+    /// does not exist would skip the next ones). `false` when the bridge name is not one the
+    /// table can keep a cursor for (see [`ack_key`]); nothing moved then.
+    pub(crate) fn mark_delivered(&self, bridge: Option<&str>, seq: u64) -> bool {
+        {
+            let mut st = self.state.lock();
+            let seq = seq.min(st.seq);
+            let Some(key) = ack_key(&st.delivered, bridge) else {
+                return false;
+            };
+            let at = st.delivered.entry(key).or_insert(0);
+            if seq <= *at {
+                return true;
+            }
+            *at = seq;
+        }
+        self.persist();
+        true
     }
 
     #[cfg(test)]
@@ -337,6 +601,7 @@ impl Hub {
             state: Mutex::new(HubState::default()),
             tx: broadcast::channel(64).0,
             path: None,
+            writer: None,
         }
     }
 
@@ -356,6 +621,14 @@ impl Hub {
 
     /// Record a notice and push it when the settings allow. Returns it (`None`: coalesced).
     pub(crate) fn publish(&self, d: Draft, now_ms: i64) -> Option<OwnerNotice> {
+        let notice = self.publish_unsaved(d, now_ms);
+        if notice.is_some() {
+            self.persist();
+        }
+        notice
+    }
+
+    fn publish_unsaved(&self, d: Draft, now_ms: i64) -> Option<OwnerNotice> {
         let mut st = self.state.lock();
         Self::release_locked(&mut st, &self.tx, now_ms);
         if let Some((key, window)) = &d.coalesce {
@@ -439,8 +712,15 @@ impl Hub {
 
     /// Push what quiet hours held back, once the window is over.
     pub(crate) fn release_held(&self, now_ms: i64) {
-        let mut st = self.state.lock();
-        Self::release_locked(&mut st, &self.tx, now_ms);
+        let released = {
+            let mut st = self.state.lock();
+            let had = !st.held.is_empty();
+            Self::release_locked(&mut st, &self.tx, now_ms);
+            had && st.held.is_empty()
+        };
+        if released {
+            self.persist();
+        }
     }
 
     /// Every notice after `after` (the app's panel).
@@ -476,35 +756,57 @@ impl Hub {
             return Err("a newer notice replaced this one: answer that one");
         }
         st.answered.insert(notice.id.clone());
+        drop(st);
+        self.persist();
         Ok(())
     }
 
     /// The answer was not taken: the notice can be answered again.
     pub(crate) fn release_answers(&self, id: &str) {
         self.state.lock().answered.remove(id);
+        self.persist();
     }
 
-    /// The pushed notices after `after`, and a receiver for the next ones, taken together so
-    /// none is missed or repeated.
+    /// What `bridge` has not been handed, and a receiver for the next notices, taken together
+    /// (with the newest `seq`) under one lock so none is missed or repeated.
+    ///
+    /// With a cursor (`after`) it is every pushed notice after it. Without one (a bridge that
+    /// just started) it is what is newer than what this bridge last acknowledged, or, for a
+    /// bridge that never acknowledged one, every retained notice: nothing is skipped because the
+    /// bridge was offline, also across a daemon restart, and at worst a notice the bridge showed
+    /// but could not acknowledge comes twice. A notice older than [`UNSENT_MAX_AGE_MS`] is not
+    /// replayed without a cursor.
     pub(crate) fn subscribe_push(
         &self,
+        bridge: Option<&str>,
         after: Option<u64>,
-    ) -> (Vec<OwnerNotice>, broadcast::Receiver<OwnerNotice>) {
+    ) -> PushSubscription {
         let st = self.state.lock();
         let rx = self.tx.subscribe();
-        // No cursor: a bridge that has never connected starts with what is new from now on.
-        let replay = after.map_or_else(Vec::new, |after| {
+        let now_ms = storage::now_ms();
+        let replay = if let Some(after) = after {
             st.pushed
                 .iter()
                 .filter(|n| n.seq > after)
                 .cloned()
                 .collect()
-        });
-        (replay, rx)
-    }
-
-    pub(crate) fn latest_push_seq(&self) -> u64 {
-        self.state.lock().pushed.back().map_or(0, |n| n.seq)
+        } else {
+            let seen = st
+                .delivered
+                .get(&bridge_key(&st.delivered, bridge))
+                .copied()
+                .unwrap_or(0);
+            st.pushed
+                .iter()
+                .filter(|n| n.seq > seen && now_ms.saturating_sub(n.at_ms) < UNSENT_MAX_AGE_MS)
+                .cloned()
+                .collect()
+        };
+        PushSubscription {
+            replay,
+            rx,
+            latest_seq: st.pushed.back().map_or(0, |n| n.seq),
+        }
     }
 
     /// Whether a milestone (1..=3) of `mission` is new; remembers it.
@@ -1180,59 +1482,133 @@ pub(crate) async fn put_notice_settings(
     Ok(Json(input))
 }
 
+/// `GET /v1/owner-notices/stream` query.
+#[derive(Debug, Deserialize)]
+pub(crate) struct StreamQuery {
+    /// Replay pushed notices with a larger `seq`.
+    #[serde(default)]
+    after: Option<u64>,
+    /// Which bridge is asking (`telegram`, `discord`), so the daemon keeps what each was handed.
+    #[serde(default)]
+    bridge: Option<String>,
+}
+
 /// The pushed notices as server-sent events (`event: notice`, one JSON `OwnerNotice` per event),
-/// for the Telegram and Discord bridges. `after` replays the pushed notices missed since that
-/// `seq`; without it the stream starts with what is new from now on. A `hello` event first says
-/// the newest pushed `seq`.
+/// for the Telegram and Discord bridges. A `hello` event first says the newest pushed `seq`.
+///
+/// * With `after`, the pushed notices missed since that `seq` are replayed first.
+/// * Without it (a bridge that just started), the notices this `bridge` has not acknowledged yet
+///   are: the daemon remembers, per bridge and across restarts, the newest notice the bridge
+///   acknowledged (`POST /v1/owner-notices/ack`), and a notice that is more than 12 hours old is
+///   not replayed. A bridge that never acknowledged one gets every retained recent notice.
+///
+/// Writing an event to the connection does not count as delivery (it can sit in a buffer when the
+/// connection or the bridge dies): only the acknowledgement moves the cursor. A notice that was
+/// shown but not acknowledged is sent again, never skipped.
 #[utoipa::path(get, path = "/v1/owner-notices/stream", tag = "notifications",
     security(("bearer" = [])),
-    params(("after" = Option<u64>, Query, description = "Replay pushed notices with a larger seq")),
+    params(
+        ("after" = Option<u64>, Query, description = "Replay pushed notices with a larger seq"),
+        ("bridge" = Option<String>, Query, description = "The bridge asking (telegram, discord): its own delivery cursor decides what is replayed when there is no `after`")
+    ),
     responses((status = 200, content_type = "text/event-stream")))]
 pub(crate) async fn stream_notices(
     State(s): State<AppState>,
     headers: HeaderMap,
-    Query(q): Query<AfterQuery>,
+    Query(q): Query<StreamQuery>,
 ) -> Result<Sse<impl futures::Stream<Item = Result<SseEvent, std::convert::Infallible>>>, ApiError>
 {
     // Owner only like the rest of the notice routes; a stream that never ends cannot sit in the
     // owner-route table, whose sweep test waits for each response to finish.
     s.require_owner(&headers)?;
     let hub = s.owner_notify();
-    let (replay, rx) = hub.subscribe_push(q.after);
+    let PushSubscription {
+        replay,
+        rx,
+        latest_seq,
+    } = hub.subscribe_push(q.bridge.as_deref(), q.after);
     let hello = SseEvent::default()
         .event("hello")
-        .data(json!({"latest_seq": hub.latest_push_seq()}).to_string());
-    let shutdown = s.shutdown_token();
+        .data(json!({"latest_seq": latest_seq}).to_string());
     let first: VecDeque<SseEvent> = std::iter::once(hello)
         .chain(replay.iter().filter_map(notice_event))
         .collect();
-    let stream = futures::stream::unfold(
-        (first, rx, shutdown),
-        |(mut first, mut rx, shutdown)| async move {
-            if let Some(ev) = first.pop_front() {
-                return Some((Ok(ev), (first, rx, shutdown)));
-            }
-            loop {
-                tokio::select! {
-                    () = shutdown.cancelled() => return None,
-                    got = rx.recv() => match got {
-                        Ok(n) => {
-                            if let Some(ev) = notice_event(&n) {
-                                return Some((Ok(ev), (first, rx, shutdown)));
-                            }
+    let feed = Feed {
+        first,
+        rx,
+        shutdown: s.shutdown_token(),
+    };
+    let stream = futures::stream::unfold(feed, |mut feed| async move {
+        if let Some(ev) = feed.first.pop_front() {
+            return Some((Ok(ev), feed));
+        }
+        loop {
+            tokio::select! {
+                () = feed.shutdown.cancelled() => return None,
+                got = feed.rx.recv() => match got {
+                    Ok(n) => {
+                        if let Some(ev) = notice_event(&n) {
+                            return Some((Ok(ev), feed));
                         }
-                        // The bridge fell behind: say so and let it replay with `after`.
-                        Err(broadcast::error::RecvError::Lagged(_)) => {
-                            let ev = SseEvent::default().event("lagged").data("{}");
-                            return Some((Ok(ev), (first, rx, shutdown)));
-                        }
-                        Err(broadcast::error::RecvError::Closed) => return None,
-                    },
-                }
+                    }
+                    // The bridge fell behind: say so and let it replay with `after`.
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        let ev = SseEvent::default().event("lagged").data("{}");
+                        return Some((Ok(ev), feed));
+                    }
+                    Err(broadcast::error::RecvError::Closed) => return None,
+                },
             }
-        },
-    );
+        }
+    });
     Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
+}
+
+/// One open notice stream.
+struct Feed {
+    /// Events not sent yet.
+    first: VecDeque<SseEvent>,
+    rx: broadcast::Receiver<OwnerNotice>,
+    shutdown: CancellationToken,
+}
+
+/// `POST /v1/owner-notices/ack` body.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NoticeAckInput {
+    /// Which bridge (`telegram`, `discord`): a short lowercase name, at most 16 characters.
+    /// The cursor is kept per bridge; omitted means the shared default. Another name is a 400.
+    #[serde(default)]
+    pub bridge: Option<String>,
+    /// The bridge handled every notice up to this `seq`.
+    pub seq: u64,
+}
+
+/// A bridge says it handled (showed to the owner) every notice up to `seq`: the daemon moves that
+/// bridge's delivery cursor there, and a restart of the bridge or the daemon resumes after it. A
+/// bridge sends it only after the notice was handled, so a notice that was not is sent again
+/// rather than skipped. Never moves a cursor back; a `seq` beyond the newest notice is clamped.
+#[utoipa::path(post, path = "/v1/owner-notices/ack", tag = "notifications",
+    security(("bearer" = [])),
+    request_body = NoticeAckInput,
+    responses((status = 204, description = "The cursor is at least `seq`"),
+              (status = 400, body = ErrorBody, description = "Not a bridge name the daemon keeps a cursor for"),
+              (status = 403, body = ErrorBody)))]
+pub(crate) async fn ack_notices(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    ApiJson(input): ApiJson<NoticeAckInput>,
+) -> Result<StatusCode, ApiError> {
+    s.require_owner(&headers)?;
+    if !s
+        .owner_notify()
+        .mark_delivered(input.bridge.as_deref(), input.seq)
+    {
+        return Err(ApiError::bad_request(
+            "bridge must be a short lowercase name (letters, digits, - or _), and at most 8 bridges are tracked",
+        ));
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 fn notice_event(n: &OwnerNotice) -> Option<SseEvent> {

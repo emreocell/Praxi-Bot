@@ -181,12 +181,21 @@ pub trait DaemonClient: Send + Sync {
 
     /// `GET /v1/owner-notices/stream`: what the daemon pushes to the owner on its own (a
     /// finished, failed or blocked mission or background run). `after` replays what was missed
-    /// since that `seq`. The default never produces an event.
+    /// since that `seq`; without it the daemon replays what it has not handed to this bridge yet.
+    /// The default never produces an event.
     async fn subscribe_notices(
         &self,
         _after: Option<u64>,
     ) -> Result<BoxStream<'static, NoticeEvent>> {
         Ok(Box::pin(futures::stream::pending()))
+    }
+
+    /// `POST /v1/owner-notices/ack`: this bridge handled every notice up to `seq`. The daemon
+    /// moves its delivery cursor for this bridge only now (never because an event was written to
+    /// the stream), so a notice the bridge did not get to is sent again after a restart.
+    /// The default does nothing.
+    async fn ack_notice(&self, _seq: u64) -> Result<()> {
+        Ok(())
     }
 
     /// `POST /v1/owner-notices/{id}/answers`: answer (or skip, `answer: None`) the questions of a
@@ -253,7 +262,8 @@ pub struct PhoneLink {
 /// One event of the daemon's owner-notice stream (`GET /v1/owner-notices/stream`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum NoticeEvent {
-    /// First event of every connection: the newest pushed `seq`.
+    /// First event of every connection: the newest pushed `seq`. Information only, not a cursor:
+    /// the replay that follows it may not have arrived yet.
     Hello {
         /// Newest pushed notice, 0 when there is none.
         latest_seq: u64,
@@ -624,7 +634,13 @@ impl DaemonClient for HttpDaemonClient {
         &self,
         after: Option<u64>,
     ) -> Result<BoxStream<'static, NoticeEvent>> {
-        let query = after.map_or_else(String::new, |a| format!("?after={a}"));
+        // `bridge` names the cursor the daemon keeps of what this bridge was handed (the message
+        // source is a fixed word: `telegram`, `discord`).
+        let mut query = format!("?bridge={}", self.message_source);
+        if let Some(after) = after {
+            query.push_str("&after=");
+            query.push_str(&after.to_string());
+        }
         let mut rb = self
             .http
             .get(format!("{}/v1/owner-notices/stream{query}", self.base_url))
@@ -664,6 +680,17 @@ impl DaemonClient for HttpDaemonClient {
         )
         .fuse();
         Ok(Box::pin(stream))
+    }
+
+    async fn ack_notice(&self, seq: u64) -> Result<()> {
+        let _ = self
+            .request(
+                Method::POST,
+                "/v1/owner-notices/ack",
+                Some(json!({"bridge": self.message_source, "seq": seq})),
+            )
+            .await?;
+        Ok(())
     }
 
     async fn answer_notice(&self, notice_id: &str, answers: &[Reply]) -> Result<(u32, u32)> {

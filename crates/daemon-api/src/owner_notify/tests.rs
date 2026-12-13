@@ -21,6 +21,20 @@ fn draft(kind: NoticeKind) -> Draft {
     Draft::new(kind, NoticeSource::Mission, "Backlinks".into())
 }
 
+/// What `bridge` gets when it opens the stream (with `after`, or without).
+fn sub(
+    hub: &Hub,
+    bridge: &str,
+    after: Option<u64>,
+) -> (Vec<OwnerNotice>, broadcast::Receiver<OwnerNotice>) {
+    let s = hub.subscribe_push(Some(bridge), after);
+    (s.replay, s.rx)
+}
+
+fn seqs(replay: &[OwnerNotice]) -> Vec<u64> {
+    replay.iter().map(|n| n.seq).collect()
+}
+
 #[test]
 fn defaults_push_finish_failure_and_blocked_but_not_progress() {
     let s = OwnerNotifySettings::default();
@@ -84,7 +98,7 @@ fn settings_survive_a_restart_and_a_broken_file_falls_back_to_the_defaults() {
 #[test]
 fn a_finished_notice_is_pushed_and_kept_for_the_panel() {
     let hub = Hub::in_memory();
-    let (_, mut rx) = hub.subscribe_push(None);
+    let (_, mut rx) = sub(&hub, "test", None);
     let n = hub.publish(draft(NoticeKind::Finished), DAY).unwrap();
     assert_eq!(n.seq, 1);
     assert_eq!(rx.try_recv().unwrap().id, n.id);
@@ -99,7 +113,7 @@ fn a_finished_notice_is_pushed_and_kept_for_the_panel() {
 #[test]
 fn a_disabled_event_stays_in_the_panel_but_is_not_pushed() {
     let hub = Hub::in_memory();
-    let (_, mut rx) = hub.subscribe_push(None);
+    let (_, mut rx) = sub(&hub, "test", None);
     hub.publish(draft(NoticeKind::Progress), DAY).unwrap();
     assert!(rx.try_recv().is_err(), "progress is off by default");
     assert_eq!(hub.recent(0).len(), 1);
@@ -117,7 +131,7 @@ fn quiet_hours_hold_pushes_and_release_them_late_and_in_order() {
     let hub = Hub::in_memory();
     hub.set_settings(window("22:00", "08:00", "UTC"), DAY)
         .unwrap();
-    let (_, mut rx) = hub.subscribe_push(None);
+    let (_, mut rx) = sub(&hub, "test", None);
     let night = DAY + 23 * HOUR;
     let a = hub.publish(draft(NoticeKind::Blocked), night).unwrap();
     let b = hub
@@ -149,7 +163,7 @@ fn a_milestone_missed_during_quiet_hours_is_dropped_not_sent_late() {
     let mut s = window("22:00", "08:00", "UTC");
     s.progress = true;
     hub.set_settings(s, DAY).unwrap();
-    let (_, mut rx) = hub.subscribe_push(None);
+    let (_, mut rx) = sub(&hub, "test", None);
     hub.publish(draft(NoticeKind::Progress), DAY + 23 * HOUR)
         .unwrap();
     hub.release_held(DAY + 33 * HOUR);
@@ -161,7 +175,7 @@ fn a_new_notice_flushes_what_is_held_first_so_the_order_holds() {
     let hub = Hub::in_memory();
     hub.set_settings(window("22:00", "08:00", "UTC"), DAY)
         .unwrap();
-    let (_, mut rx) = hub.subscribe_push(None);
+    let (_, mut rx) = sub(&hub, "test", None);
     let held = hub
         .publish(draft(NoticeKind::Blocked), DAY + 23 * HOUR)
         .unwrap();
@@ -174,19 +188,119 @@ fn a_new_notice_flushes_what_is_held_first_so_the_order_holds() {
 }
 
 #[test]
-fn a_reconnecting_bridge_replays_what_it_missed_and_a_new_one_starts_fresh() {
+fn a_reconnecting_bridge_replays_what_it_missed() {
     let hub = Hub::in_memory();
-    let one = hub.publish(draft(NoticeKind::Finished), DAY).unwrap();
-    let two = hub.publish(draft(NoticeKind::Failed), DAY + 1).unwrap();
-    let (fresh, _rx) = hub.subscribe_push(None);
-    assert!(
-        fresh.is_empty(),
-        "a bridge that never connected starts from now"
+    let now = storage::now_ms();
+    let one = hub.publish(draft(NoticeKind::Finished), now).unwrap();
+    let two = hub.publish(draft(NoticeKind::Failed), now + 1).unwrap();
+    let subscription = hub.subscribe_push(Some("test"), Some(one.seq));
+    assert_eq!(seqs(&subscription.replay), vec![two.seq]);
+    assert_eq!(
+        subscription.latest_seq, two.seq,
+        "the newest seq is taken together with the replay"
     );
-    let (replay, _rx) = hub.subscribe_push(Some(one.seq));
-    assert_eq!(replay.len(), 1);
-    assert_eq!(replay[0].id, two.id);
-    assert_eq!(hub.latest_push_seq(), two.seq);
+}
+
+#[test]
+fn a_bridge_that_connects_late_gets_what_was_pushed_before_it_connected() {
+    let hub = Hub::in_memory();
+    let now = storage::now_ms();
+    hub.publish(draft(NoticeKind::Finished), now).unwrap();
+    hub.publish(draft(NoticeKind::Failed), now + 1).unwrap();
+    let (first, _rx) = sub(&hub, "telegram", None);
+    assert_eq!(
+        seqs(&first),
+        vec![1, 2],
+        "nothing pushed before it came is skipped"
+    );
+}
+
+#[test]
+fn a_bridge_is_not_resent_what_it_acknowledged() {
+    let hub = Hub::in_memory();
+    let now = storage::now_ms();
+    for i in 0..3 {
+        hub.publish(draft(NoticeKind::Finished), now + i).unwrap();
+    }
+    hub.mark_delivered(Some("telegram"), 2);
+    // The same bridge connecting again without a cursor (it restarted) gets only the third.
+    let (again, _rx) = sub(&hub, "telegram", None);
+    assert_eq!(seqs(&again), vec![3]);
+    // Another bridge has its own cursor: it was handed nothing.
+    let (other, _rx) = sub(&hub, "discord", None);
+    assert_eq!(seqs(&other), vec![1, 2, 3]);
+    hub.mark_delivered(Some("discord"), 3);
+    hub.mark_delivered(Some("telegram"), 3);
+    assert_eq!(seqs(&sub(&hub, "discord", None).0), Vec::<u64>::new());
+    assert_eq!(seqs(&sub(&hub, "telegram", None).0), Vec::<u64>::new());
+    // A cursor never moves back.
+    hub.mark_delivered(Some("telegram"), 1);
+    assert_eq!(seqs(&sub(&hub, "telegram", None).0), Vec::<u64>::new());
+}
+
+#[test]
+fn an_acknowledgement_is_never_aliased_onto_another_cursor() {
+    let hub = Hub::in_memory();
+    let now = storage::now_ms();
+    for i in 0..3 {
+        hub.publish(draft(NoticeKind::Finished), now + i).unwrap();
+    }
+    for bad in ["", "Tele gram", "../etc", &"a".repeat(17)] {
+        assert!(!hub.mark_delivered(Some(bad), 3), "{bad:?}");
+    }
+    // Nothing moved: the shared default cursor is untouched.
+    assert_eq!(seqs(&sub(&hub, "other", None).0), vec![1, 2, 3]);
+    for i in 0..BRIDGES_MAX {
+        assert!(hub.mark_delivered(Some(&format!("b{i}")), 1));
+    }
+    assert!(
+        !hub.mark_delivered(Some("newcomer"), 3),
+        "the table is full"
+    );
+    assert!(
+        hub.mark_delivered(Some("b3"), 2),
+        "a known bridge still acks"
+    );
+    assert!(hub.mark_delivered(None, 1), "no name is the default cursor");
+}
+
+#[test]
+fn a_second_connection_without_a_cursor_does_not_replay_the_whole_run() {
+    let hub = Hub::in_memory();
+    let now = storage::now_ms();
+    hub.publish(draft(NoticeKind::Finished), now).unwrap();
+    hub.publish(draft(NoticeKind::Failed), now + 1).unwrap();
+    let (first, _rx) = sub(&hub, "telegram", None);
+    assert_eq!(seqs(&first), vec![1, 2]);
+    hub.mark_delivered(Some("telegram"), 2);
+    hub.publish(draft(NoticeKind::Blocked), now + 2).unwrap();
+    // The bridge restarts hours later: it gets the one it has not seen, not all three again.
+    let (second, _rx) = sub(&hub, "telegram", None);
+    assert_eq!(seqs(&second), vec![3]);
+}
+
+#[test]
+fn a_cursor_name_must_be_a_short_word_and_the_table_is_bounded() {
+    let mut known = BTreeMap::new();
+    assert_eq!(bridge_key(&known, Some("telegram")), "telegram");
+    assert_eq!(bridge_key(&known, None), DEFAULT_BRIDGE);
+    assert_eq!(bridge_key(&known, Some("")), DEFAULT_BRIDGE);
+    assert_eq!(bridge_key(&known, Some("Tele gram")), DEFAULT_BRIDGE);
+    assert_eq!(bridge_key(&known, Some("../etc")), DEFAULT_BRIDGE);
+    assert_eq!(bridge_key(&known, Some(&"a".repeat(17))), DEFAULT_BRIDGE);
+    for i in 0..BRIDGES_MAX {
+        known.insert(format!("b{i}"), 1);
+    }
+    assert_eq!(
+        bridge_key(&known, Some("b3")),
+        "b3",
+        "a known bridge keeps its cursor"
+    );
+    assert_eq!(
+        bridge_key(&known, Some("newcomer")),
+        DEFAULT_BRIDGE,
+        "no more cursors than BRIDGES_MAX"
+    );
 }
 
 #[test]
@@ -511,4 +625,242 @@ async fn only_a_bounded_number_of_runs_are_batched_at_once() {
     watched.runs.retain(|r, _| keep.contains(r));
     assert!(watched.wants(RunId::new()).is_some());
     assert!(!watched.full_warned);
+}
+
+// ---- the notices survive a restart
+
+fn titles(hub: &Hub) -> Vec<String> {
+    hub.recent(0).into_iter().map(|n| n.title).collect()
+}
+
+#[test]
+fn notices_and_their_numbering_survive_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = Hub::load(dir.path());
+    hub.publish(draft(NoticeKind::Finished), DAY).unwrap();
+    let second = hub.publish(draft(NoticeKind::Failed), DAY + 1).unwrap();
+    drop(hub);
+    let hub = Hub::load(dir.path());
+    assert_eq!(hub.recent(0).len(), 2);
+    assert_eq!(hub.get(&second.id).unwrap().kind, NoticeKind::Failed);
+    let third = hub.publish(draft(NoticeKind::Finished), DAY + 2).unwrap();
+    assert_eq!(
+        third.seq, 3,
+        "the numbering goes on, a bridge's cursor stays valid"
+    );
+    // A bridge that reconnects with its cursor gets what it missed.
+    let (replay, _rx) = sub(&hub, "test", Some(1));
+    assert_eq!(replay.iter().map(|n| n.seq).collect::<Vec<_>>(), vec![2, 3]);
+}
+
+#[test]
+fn a_notice_held_by_quiet_hours_is_pushed_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = Hub::load(dir.path());
+    hub.set_settings(window("22:00", "08:00", "UTC"), DAY)
+        .unwrap();
+    let night = DAY + 23 * HOUR;
+    hub.publish(draft(NoticeKind::Blocked), night).unwrap();
+    drop(hub);
+    // The daemon restarts inside the window: the notice is still held, not lost.
+    let hub = Hub::load(dir.path());
+    let (_, mut rx) = sub(&hub, "test", None);
+    hub.release_held(night + 1000);
+    assert!(rx.try_recv().is_err(), "still quiet");
+    hub.release_held(DAY + 32 * HOUR);
+    let late = rx.try_recv().unwrap();
+    assert!(late.late);
+    assert_eq!(late.kind, NoticeKind::Blocked);
+}
+
+#[test]
+fn after_a_restart_each_bridge_resumes_after_what_it_was_handed() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = Hub::load(dir.path());
+    let now = storage::now_ms();
+    for i in 0..3 {
+        hub.publish(draft(NoticeKind::Finished), now + i).unwrap();
+    }
+    let mut old = draft(NoticeKind::Failed);
+    old.title = "Last week".into();
+    hub.publish(old, now - 2 * 24 * HOUR).unwrap();
+    hub.mark_delivered(Some("telegram"), 3);
+    hub.mark_delivered(Some("discord"), 1);
+    drop(hub);
+    let hub = Hub::load(dir.path());
+    assert!(
+        sub(&hub, "telegram", None).0.is_empty(),
+        "telegram had everything"
+    );
+    let (discord, _rx) = sub(&hub, "discord", None);
+    assert_eq!(
+        seqs(&discord),
+        vec![2, 3],
+        "discord gets what it was not handed, and not what is days old"
+    );
+    // A bridge that never acknowledged anything gets what is retained and recent (an earlier
+    // run's notices too: it may have been offline while they were pushed), not what is days old.
+    let (newcomer, _rx) = sub(&hub, "signal", None);
+    assert_eq!(seqs(&newcomer), vec![1, 2, 3]);
+    hub.publish(draft(NoticeKind::Failed), storage::now_ms())
+        .unwrap();
+    assert_eq!(seqs(&sub(&hub, "signal", None).0), vec![1, 2, 3, 5]);
+}
+
+#[test]
+fn a_bridge_offline_across_a_daemon_restart_still_gets_the_notice_on_its_first_connection() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = Hub::load(dir.path());
+    // The bridge was never connected (no cursor on disk): a notice is pushed, the daemon restarts.
+    hub.publish(draft(NoticeKind::Failed), storage::now_ms())
+        .unwrap();
+    drop(hub);
+    let hub = Hub::load(dir.path());
+    let (first, _rx) = sub(&hub, "telegram", None);
+    assert_eq!(seqs(&first), vec![1], "retained and recent: replayed");
+    // Not for ever: the same notice a day later is not news.
+    let hub = Hub::in_memory();
+    hub.publish(draft(NoticeKind::Failed), storage::now_ms() - 13 * HOUR)
+        .unwrap();
+    assert_eq!(seqs(&sub(&hub, "telegram", None).0), Vec::<u64>::new());
+}
+
+#[test]
+fn subscribing_does_not_move_the_cursor_only_an_acknowledgement_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = Hub::load(dir.path());
+    let now = storage::now_ms();
+    hub.publish(draft(NoticeKind::Finished), now).unwrap();
+    hub.publish(draft(NoticeKind::Failed), now + 1).unwrap();
+    // The stream handing frames over (however often it is polled) is not delivery.
+    for _ in 0..3 {
+        assert_eq!(seqs(&sub(&hub, "telegram", None).0), vec![1, 2]);
+    }
+    // The daemon restarts before the bridge acknowledged: both are still owed.
+    drop(hub);
+    let hub = Hub::load(dir.path());
+    assert_eq!(seqs(&sub(&hub, "telegram", None).0), vec![1, 2]);
+    // The bridge handled the first and says so; the daemon restarts again.
+    hub.mark_delivered(Some("telegram"), 1);
+    drop(hub);
+    let hub = Hub::load(dir.path());
+    assert_eq!(seqs(&sub(&hub, "telegram", None).0), vec![2]);
+    // An acknowledgement for a notice that does not exist skips nothing.
+    hub.mark_delivered(Some("telegram"), 99);
+    hub.publish(draft(NoticeKind::Blocked), now + 2).unwrap();
+    assert_eq!(seqs(&sub(&hub, "telegram", None).0), vec![3]);
+}
+
+#[test]
+fn a_first_start_replays_what_was_pushed_before_the_bridge_connected() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = Hub::load(dir.path());
+    hub.publish(draft(NoticeKind::Failed), storage::now_ms())
+        .unwrap();
+    let (replay, _rx) = sub(&hub, "telegram", None);
+    assert_eq!(
+        seqs(&replay),
+        vec![1],
+        "a notice pushed in the seconds before the bridge connected is not lost"
+    );
+}
+
+// ---- the notices are written off the caller's thread
+
+fn slow_save(path: &Path, p: &Persisted) -> std::io::Result<()> {
+    std::thread::sleep(Duration::from_millis(300));
+    save_json(path, p)
+}
+
+#[test]
+fn publishing_does_not_wait_for_the_disk_and_the_newest_state_is_what_ends_up_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = Hub::load_with(dir.path(), slow_save);
+    let now = storage::now_ms();
+    let started = std::time::Instant::now();
+    for i in 0..20 {
+        let mut d = draft(NoticeKind::Finished);
+        d.title = format!("n{i}");
+        hub.publish(d, now + i).unwrap();
+    }
+    assert!(
+        started.elapsed() < Duration::from_millis(250),
+        "20 publishes took {:?}: a save blocks the caller",
+        started.elapsed()
+    );
+    hub.mark_delivered(Some("telegram"), 20);
+    assert!(
+        started.elapsed() < Duration::from_millis(250),
+        "marking a notice delivered waits for the disk"
+    );
+    hub.flush();
+    // Saves that piled up behind the slow one were collapsed, and the file holds the newest.
+    let saved = load_notices(&dir.path().join(NOTICES_FILE)).unwrap();
+    assert_eq!(saved.seq, 20);
+    assert_eq!(saved.log.len(), 20);
+    assert_eq!(saved.delivered.get("telegram"), Some(&20));
+}
+
+#[test]
+fn dropping_the_hub_waits_for_the_last_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = Hub::load_with(dir.path(), slow_save);
+    hub.publish(draft(NoticeKind::Failed), storage::now_ms())
+        .unwrap();
+    drop(hub);
+    let saved = load_notices(&dir.path().join(NOTICES_FILE)).unwrap();
+    assert_eq!(saved.log.len(), 1);
+}
+
+#[test]
+fn the_saved_notices_are_bounded_and_a_broken_file_starts_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = Hub::load(dir.path());
+    let now = storage::now_ms();
+    for i in 0..(LOG_MAX + 40) {
+        let mut d = draft(NoticeKind::Finished);
+        d.title = format!("n{i}");
+        hub.publish(d, now + i64::try_from(i).unwrap()).unwrap();
+    }
+    drop(hub);
+    let hub = Hub::load(dir.path());
+    let titles = titles(&hub);
+    assert_eq!(titles.len(), LOG_MAX);
+    assert_eq!(titles.last().unwrap(), &format!("n{}", LOG_MAX + 39));
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.path().join(NOTICES_FILE)).unwrap()).unwrap();
+    assert!(saved["pushed"].as_array().unwrap().len() <= PUSH_MAX);
+    assert!(saved["held"].as_array().unwrap().len() <= HELD_MAX);
+    std::fs::write(dir.path().join(NOTICES_FILE), b"{ not json").unwrap();
+    assert_eq!(Hub::load(dir.path()).recent(0), Vec::new());
+}
+
+#[cfg(unix)]
+#[test]
+fn only_the_daemons_user_can_read_the_saved_notices() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let hub = Hub::load(dir.path());
+    hub.publish(draft(NoticeKind::Finished), DAY).unwrap();
+    // The notices are written in the background.
+    hub.flush();
+    let mode = std::fs::metadata(dir.path().join(NOTICES_FILE))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o077, 0);
+}
+
+#[test]
+fn an_answered_notice_stays_answered_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = Hub::load(dir.path());
+    let n = hub.publish(draft(NoticeKind::Blocked), DAY).unwrap();
+    hub.claim_answers(&n).unwrap();
+    drop(hub);
+    let hub = Hub::load(dir.path());
+    assert!(
+        hub.claim_answers(&n).is_err(),
+        "single use, also across a restart"
+    );
 }

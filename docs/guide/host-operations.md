@@ -54,7 +54,7 @@ Units:
 
 | Unit | Role | Enabled by the installer |
 | --- | --- | --- |
-| `praxi.service` | `bot serve` or `bot serve --host`, loopback only. `Restart=on-failure`, `RestartSec=5` | yes |
+| `praxi.service` | `bot serve` or `bot serve --host`, loopback only. `Type=notify`, `TimeoutStartSec=600`, `WatchdogSec=180`, `Restart=on-failure`, `RestartSec=5` | yes |
 | `praxi-xvfb.service` | virtual display | with desktop |
 | `praxi-desktop.service` | Xfce session on that display | with a desktop session |
 | `praxi-node.service` | `bot-node run`. `RestartSec=10` | installed, not enabled |
@@ -85,6 +85,73 @@ your own `apt upgrade`, set `NEEDRESTART_MODE=l` as well if those hooks should
 list units and leave them alone. On systemd older than 249 the installer omits
 `Upholds=` and uses a start-up helper; details are in the
 [remote-host troubleshooting](remote-host.md#troubleshooting-desktop-xauthority-d-bus-and-namespaces).
+
+## When something inside the daemon breaks
+
+Three things keep a host running without you:
+
+- **A crashed background loop is restarted.** The scheduler, the mission wake loop and the
+  mission drivers each run under a supervisor. A panic restarts the loop after a short, growing
+  wait (1 s, 2 s, 4 s, up to 30 s) and you get an owner notice ("Schedules stopped and were
+  restarted"). Five crashes in a row without a quiet five minutes between them stop the loop for
+  good: it is then *degraded*, you get a second notice ("Schedules are not running"),
+  `GET /v1/health` shows `background.status: "degraded"`, and `bot doctor` shows
+  `background loops` as failed. Restart the daemon (`sudo systemctl restart praxi.service`) to
+  bring it back.
+- **A start is "up" when the daemon answers, and a hung daemon is restarted by systemd.** The
+  unit is `Type=notify`: the daemon tells systemd it is ready (`READY=1`) only after its own
+  `GET /v1/health` answered over the loopback and reported that startup is over (`startup` is
+  not `starting`; `degraded` counts as over, the daemon serves), so `systemctl start praxi` (and
+  the installer) return when the daemon really serves. Everything before that, a long database migration
+  included, runs under `TimeoutStartSec=600` and not under the watchdog, which systemd starts
+  only after `READY=1`. A migration that needs longer is not killed: from the first moment of
+  `bot serve`, before the database is opened, a thread of the daemon asks systemd for 90 more
+  seconds (`EXTEND_TIMEOUT_USEC=`) every 15 seconds for as long as the start advances (a migration
+  reports progress while it runs, also inside one long statement). It stops asking when nothing
+  advanced for 180 seconds or the start has taken an hour, and systemd then ends the start at the
+  last extension (support log `startup_stalled` / `startup_too_long`; the unit status says why).
+  `systemctl start praxi` and an update wait for it the same way. From then on the daemon sends a heartbeat every 45 seconds
+  (a quarter of `WatchdogSec=180`), each one only after another `GET /v1/health` answered within
+  10 seconds with `background.status` not `degraded` (see the loops above). A probe that fails is retried after 5 seconds, not after a whole interval, so a
+  short hiccup costs nothing; a daemon that stays stuck for the 180 seconds is killed and
+  restarted (`Restart=on-failure`). Outside systemd (no `NOTIFY_SOCKET`) none of this runs.
+- **Notices survive a restart.** The notices behind the app's notification panel and the
+  Telegram / Discord pushes are kept in `owner-notices.json` in the data directory (the newest
+  200, readable by the daemon's user only), written in the background. The daemon also keeps,
+  per bridge, the newest notice the bridge *acknowledged* (`POST /v1/owner-notices/ack`, which a
+  bridge sends only after it showed the notice; writing an event to the connection is not
+  delivery). A notice held back by quiet hours is still pushed when the window ends. A bridge that
+  connects without a position of its own (it just started) gets what it has not acknowledged yet
+  and is less than 12 hours old; a bridge that never acknowledged one gets every retained notice
+  of the last 12 hours, also when it was offline across a daemon restart. A notice that was shown
+  but not acknowledged is sent again, so it can arrive twice; none is skipped.
+
+`/v1/health` says only whether the background loops are `ok` or `degraded`, because it answers
+without a token. Which loop crashed and how often is in the app's Settings > Doctor
+(`GET /v1/doctor`, owner only). The crash itself is in the support log (`daemon.jsonl`, also in
+the journal) as `loop_panicked`, `loop_ended` or `loop_gave_up` with the loop's name and the
+count, never the panic message.
+
+A degraded loop stops the heartbeat: the loops stay down until the daemon restarts, so after the
+180 seconds of `WatchdogSec=` systemd restarts the daemon, which brings the loops back, and the
+owner got a notice when the loop was given up on. A bug that comes back at every start therefore
+means a restart about every few minutes rather than a daemon that looks healthy and does no
+scheduled work; `StartLimitBurst=10` per 600 seconds still ends a faster loop of restarts.
+
+The installer writes `Type=notify` only when the installed `bot` binary sends the readiness
+message. An older release picked with `install-linux.sh --version` gets the plain unit
+(`Type=simple`, no watchdog) and a warning, because under `Type=notify` it would be killed after
+`TimeoutStartSec` at every start. The same goes for putting an older `bot` back by hand
+(`<prefix>.backup-*`): run that release's own `install-linux.sh --update` so the unit matches the
+program.
+
+The in-app **Update server** button does not rewrite `praxi.service`: the root updater runs
+with `/etc` read-only (`ProtectSystem=full`), so it only switches the program files and restarts
+the unit that is there. A host installed before `Type=notify` therefore keeps its `Type=simple`
+unit (no readiness handshake, no watchdog) after an in-app update; the new daemon works with it,
+it just does not get the watchdog. Run `install-linux.sh --update` once on the server (the SSH
+upgrade the app shows) to get the new unit; it checks that the installed `bot` sends the readiness
+message before it writes `Type=notify`.
 
 ## Upgrade and repair
 

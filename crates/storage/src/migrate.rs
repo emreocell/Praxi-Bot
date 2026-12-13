@@ -1,8 +1,43 @@
 //! Forward-only versioned migration runner with embedded SQL.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use rusqlite::Connection;
 
 use crate::error::{Result, StorageError};
+
+/// Counts the work a schema upgrade has done so far (a tick every few ten thousand SQLite
+/// instructions and one per applied migration). It only ever grows: a caller that wants to know
+/// whether a long upgrade is still going compares two readings.
+static PROGRESS: AtomicU64 = AtomicU64::new(0);
+
+/// SQLite instructions between two ticks of [`progress`]: a few milliseconds of work.
+const TICK_EVERY_OPS: i32 = 50_000;
+
+/// How much work opening the database has done so far (see [`PROGRESS`]). Unchanged between two
+/// readings means the upgrade is not advancing, a single long statement included.
+#[must_use]
+pub fn progress() -> u64 {
+    PROGRESS.load(Ordering::Relaxed)
+}
+
+/// Run `work` on `conn` (a backup copy, the migrations) with the progress counter ticking.
+pub(crate) fn with_progress<T>(
+    conn: &mut Connection,
+    work: impl FnOnce(&mut Connection) -> T,
+) -> T {
+    // (A connection that refuses the handler only loses the progress signal.)
+    let _ = conn.progress_handler(
+        TICK_EVERY_OPS,
+        Some(|| {
+            PROGRESS.fetch_add(1, Ordering::Relaxed);
+            false
+        }),
+    );
+    let out = work(conn);
+    let _ = conn.progress_handler(0, None::<fn() -> bool>);
+    out
+}
 
 /// Embedded migrations, ordered by their explicit numeric prefix.
 /// 0007 is message exposure (PR #89); 0008..0012 are reserved by other open drafts.
@@ -119,7 +154,7 @@ pub fn current_version(conn: &Connection) -> Result<u32> {
 /// # Errors
 /// Fails on SQL errors or if the DB is newer than this build.
 pub fn migrate(conn: &mut Connection) -> Result<u32> {
-    migrate_list(conn, MIGRATIONS)
+    with_progress(conn, |conn| migrate_list(conn, MIGRATIONS))
 }
 
 fn migration_version(name: &str) -> u32 {
@@ -183,6 +218,7 @@ fn migrate_list(conn: &mut Connection, migrations: &[(&str, &str)]) -> Result<u3
         )?;
         tx.pragma_update(None, "user_version", current_version(&tx)?.max(version))?;
         tx.commit()?;
+        PROGRESS.fetch_add(1, Ordering::Relaxed);
         applied += 1;
     }
     Ok(applied)
@@ -191,6 +227,56 @@ fn migrate_list(conn: &mut Connection, migrations: &[(&str, &str)]) -> Result<u3
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Other tests tick the same counter, so only growth can be asserted.
+    fn ticks_during(conn: &mut Connection, work: impl FnOnce(&mut Connection)) -> u64 {
+        let before = progress();
+        with_progress(conn, work);
+        progress() - before
+    }
+
+    #[test]
+    fn one_long_statement_keeps_the_progress_counter_moving() {
+        // A migration is one `execute_batch`: the counter must tick inside it, or a slow
+        // migration would look like a stalled start.
+        let mut conn = Connection::open_in_memory().unwrap();
+        let ticks = ticks_during(&mut conn, |conn| {
+            conn.execute_batch(
+                "CREATE TABLE big (n INTEGER PRIMARY KEY, v TEXT);
+                 WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 300000)
+                 INSERT INTO big SELECT n, hex(randomblob(8)) FROM c;
+                 CREATE INDEX big_v ON big (v);",
+            )
+            .unwrap();
+        });
+        assert!(ticks >= 10, "{ticks} ticks");
+    }
+
+    #[test]
+    fn the_pre_upgrade_copy_ticks_the_counter_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut conn = Connection::open(dir.path().join("bot.db")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE big (n INTEGER PRIMARY KEY, v TEXT);
+             WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 200000)
+             INSERT INTO big SELECT n, hex(randomblob(16)) FROM c;",
+        )
+        .unwrap();
+        let copy = dir.path().join("copy.db");
+        let ticks = ticks_during(&mut conn, |conn| {
+            conn.execute("VACUUM INTO ?1", [copy.to_string_lossy().as_ref()])
+                .unwrap();
+        });
+        assert!(ticks >= 1, "{ticks} ticks");
+    }
+
+    #[test]
+    fn every_applied_migration_counts_as_progress() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        let before = progress();
+        let applied = migrate(&mut conn).unwrap();
+        assert!(progress() - before >= u64::from(applied));
+    }
 
     fn tables(conn: &Connection) -> Vec<String> {
         let mut st = conn
