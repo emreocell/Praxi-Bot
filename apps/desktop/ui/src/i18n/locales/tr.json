@@ -4297,6 +4297,10 @@
         "hint": "Biraz sonra yeniden dene.",
         "title": "Bu şu an kullanılamıyor"
       },
+      "unknown_provider": {
+        "hint": "Kurduğun bir sağlayıcıdan bir model seç ve yeniden dene.",
+        "title": "Bu modelin sağlayıcısı kurulu değil"
+      },
       "unsupported_attachment": {
         "hint": "Görsel, PDF, Word, Excel, PowerPoint veya metin dosyası kullan.",
         "title": "Bu dosya eklenemez"

@@ -3079,6 +3079,10 @@
         "hint": "Try again in a moment.",
         "title": "That is not available right now"
       },
+      "unknown_provider": {
+        "hint": "Pilih model dari penyedia yang sudah disiapkan, lalu coba lagi.",
+        "title": "Penyedia model ini belum disiapkan"
+      },
       "unsupported_attachment": {
         "hint": "Use an image, PDF, Word, Excel, PowerPoint or a text file.",
         "title": "That file cannot be attached"

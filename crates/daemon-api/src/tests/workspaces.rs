@@ -9,7 +9,7 @@ use super::*;
 async fn create_test_bot(t: &T, name: &str) -> uuid::Uuid {
     let profile_toml = format!(
         "[bot]\nid = \"{}\"\nname = \"{name}\"\n\n[models]\nexecutor = \"fake/echo\"\n",
-        name.to_ascii_lowercase()
+        name.to_ascii_lowercase().replace(' ', "-")
     );
     let r = call(
         t,

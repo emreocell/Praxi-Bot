@@ -160,7 +160,10 @@ pub fn trust_entry_allowed(path: &Path, data: &Path) -> bool {
         return false;
     };
     let lower = format!("{}/", key.to_lowercase());
-    if too_broad(path) || EXTERNAL_PARTS.iter().any(|part| lower.contains(part)) {
+    if too_broad(path)
+        || too_broad(Path::new(&key))
+        || EXTERNAL_PARTS.iter().any(|part| lower.contains(part))
+    {
         return false;
     }
     if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
@@ -284,12 +287,95 @@ pub fn git_work_tree_root(path: &Path) -> Option<PathBuf> {
     None
 }
 
-/// Directories too broad to mark as a tree (a drive root or the home directory).
+/// Operating-system folders that are never a trusted tree, a file scope or a workspace.
+const SYSTEM_ROOTS: [&str; 16] = [
+    "/etc",
+    "/usr",
+    "/var",
+    "/root",
+    "/sys",
+    "/dev",
+    "/boot",
+    "/proc",
+    "/run",
+    "/bin",
+    "/sbin",
+    "/lib",
+    "/lib64",
+    "/system",
+    "/library",
+    "/private/etc",
+];
+
+/// Folders inside a home folder that hold credentials or tool settings.
+const SENSITIVE_DIRS: [&str; 6] = [".ssh", ".gnupg", ".aws", ".config", ".codex", ".claude"];
+
+/// A system folder of this machine: the fixed Unix roots, every user's home folder (`/home/<x>`,
+/// `/Users/<x>`) and the Windows system and program folders.
+fn is_system_path(normalized: &str) -> bool {
+    let lowered = normalized.to_lowercase();
+    if SYSTEM_ROOTS
+        .iter()
+        .any(|root| lowered == *root || lowered.starts_with(&format!("{root}/")))
+    {
+        return true;
+    }
+    // `/home` and `/Users`, and a folder directly in them (someone's whole home folder).
+    for parent in ["/home", "/users"] {
+        if let Some(rest) = lowered.strip_prefix(parent)
+            && (rest.is_empty() || (rest.starts_with('/') && !rest[1..].contains('/')))
+        {
+            return true;
+        }
+    }
+    [
+        "SystemRoot",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "ProgramData",
+    ]
+    .iter()
+    .filter_map(std::env::var_os)
+    .map(|dir| normalize(&std::fs::canonicalize(&dir).unwrap_or_else(|_| dir.into())))
+    .any(|root| {
+        let root = root.to_lowercase();
+        lowered == root || lowered.starts_with(&format!("{root}/"))
+    })
+}
+
+/// Refuse system roots, credential folders, a home folder (or a folder that contains it) and
+/// folders that hold Praxi's own credentials. Symlinks are resolved first, so a link to any of
+/// these is refused too. This is the one rule trusted folders, a bot's file scope and the native
+/// engine workspace share.
+#[must_use]
+pub fn too_broad_with_home(path: &Path, home: Option<&Path>) -> bool {
+    let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let normalized = normalize(&real);
+    let credential_dir = |p: &Path| {
+        p.components().any(|part| {
+            matches!(part, std::path::Component::Normal(name)
+                if SENSITIVE_DIRS.contains(&name.to_string_lossy().to_ascii_lowercase().as_str()))
+        })
+    };
+    if real.parent().is_none()
+        || is_system_path(&normalized)
+        || credential_dir(&real)
+        || real
+            .ancestors()
+            .any(|dir| dir.join("api-token").is_file() || dir.join("owner-key").is_file())
+    {
+        return true;
+    }
+    home.is_some_and(|h| {
+        let home = std::fs::canonicalize(h).unwrap_or_else(|_| h.to_path_buf());
+        let home = normalize(&home);
+        home == normalized || home.starts_with(&format!("{normalized}/"))
+    })
+}
+
 fn too_broad(path: &Path) -> bool {
-    path.parent().is_none()
-        || std::env::var_os("USERPROFILE")
-            .or_else(|| std::env::var_os("HOME"))
-            .is_some_and(|h| normalize(Path::new(&h)) == normalize(path))
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"));
+    too_broad_with_home(path, home.as_deref().map(Path::new))
 }
 
 /// What a shell command line fetches from outside, as `(path, whole_tree)`: `git clone` / `pull`
@@ -449,6 +535,59 @@ mod tests {
                 .iter()
                 .any(|p| n == p || n.starts_with(&format!("{p}/")))
         }
+    }
+
+    #[test]
+    fn sensitive_roots_and_other_data_are_too_broad() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        let data = temp.path().join("other-data");
+        std::fs::create_dir_all(data.join("nested")).unwrap();
+        std::fs::create_dir_all(home.join(".ssh")).unwrap();
+        std::fs::write(data.join("owner-key"), "fixture").unwrap();
+        assert!(too_broad_with_home(&home, Some(&home)));
+        assert!(too_broad_with_home(&home.join(".ssh"), Some(&home)));
+        assert!(too_broad_with_home(&data.join("nested"), Some(&home)));
+        assert!(!too_broad_with_home(
+            &temp.path().join("ordinary"),
+            Some(&home)
+        ));
+        #[cfg(unix)]
+        for path in [
+            "/etc",
+            "/usr",
+            "/home",
+            "/var",
+            "/root",
+            "/sys",
+            "/dev",
+            "/boot",
+            "/proc",
+            "/home/someone-else",
+        ] {
+            assert!(too_broad_with_home(Path::new(path), Some(&home)), "{path}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_to_a_sensitive_folder_is_refused_like_the_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        std::fs::create_dir_all(home.join(".ssh")).unwrap();
+        std::fs::create_dir_all(temp.path().join("ordinary")).unwrap();
+        for (name, target) in [
+            ("to-etc", Path::new("/etc").to_path_buf()),
+            ("to-home", home.clone()),
+            ("to-ssh", home.join(".ssh")),
+        ] {
+            let link = temp.path().join(name);
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            assert!(too_broad_with_home(&link, Some(&home)), "{name}");
+        }
+        let fine = temp.path().join("fine");
+        std::os::unix::fs::symlink(temp.path().join("ordinary"), &fine).unwrap();
+        assert!(!too_broad_with_home(&fine, Some(&home)));
     }
 
     #[test]

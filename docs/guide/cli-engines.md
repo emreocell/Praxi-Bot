@@ -191,6 +191,12 @@ send from it. The CLI's own tools do not go through Praxi's money card; Praxi's 
 on that computer, the composer says so before sending and offers Install (Settings, AI)
 or another model, and nothing is switched on for an engine that cannot start.
 
+Looking at the engine list never switches an engine on, and switching one on never changes the
+default model provider: the default stays what it was. Only the first provider you ever enable
+becomes the default (nothing else can be), and you choose another one yourself with
+`bot providers default <id>`, or by enabling with `make_default` through
+`POST /v1/providers/cli/enable`.
+
 | CLI | Ask | Accept edits | Auto | Full access |
 | --- | --- | --- | --- | --- |
 | Claude Code | `--permission-mode default` (`manual` on newer builds) | `acceptEdits` | `auto` | `bypassPermissions` |

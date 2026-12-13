@@ -17500,7 +17500,7 @@
         "tags": [
           "providers"
         ],
-        "summary": "Switch a coding CLI provider off and remember that: it is not turned on again\nautomatically when it is detected.",
+        "summary": "Switch a coding CLI provider off. Nothing switches an engine on except the owner's own\n`POST /v1/providers/cli/enable`.",
         "operationId": "disable_cli_provider",
         "requestBody": {
           "content": {
@@ -25819,7 +25819,7 @@
           },
           "user_disabled": {
             "type": "boolean",
-            "description": "The owner switched this engine off. Recorded as a `cli:<id>` entry with\n`enabled = false` in `providers.toml`; such an engine is never auto-enabled."
+            "description": "The owner switched this engine off. Recorded as a `cli:<id>` entry with\n`enabled = false` in `providers.toml`. No engine is ever switched on by detection or by\nlisting: enabling is always an explicit owner action."
           },
           "version_args": {
             "type": "array",
@@ -29392,6 +29392,10 @@
           "id": {
             "type": "string",
             "description": "Engine id (`claude` is currently runnable)."
+          },
+          "make_default": {
+            "type": "boolean",
+            "description": "Also make this engine the global default provider. Off by default: enabling an\nengine never changes the default on its own."
           }
         },
         "additionalProperties": false
@@ -32141,9 +32145,14 @@
         "type": "object",
         "description": "The preview.",
         "required": [
+          "home",
           "items"
         ],
         "properties": {
+          "home": {
+            "type": "string",
+            "description": "The home folder that was scanned (the daemon's own). `import/run` reads the same one."
+          },
           "items": {
             "type": "array",
             "items": {

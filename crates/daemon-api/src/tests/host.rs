@@ -1371,7 +1371,7 @@ async fn restart_interrupted_full_run(t: &T) -> protocol::RunId {
         t,
         Method::POST,
         "/v1/bots",
-        Some(json!({ "profile_toml": format!("{PROFILE}\n[permissions]\npreset = \"full\"\n") })),
+        Some(json!({ "profile_toml": format!("{}\n[permissions]\npreset = \"full\"\n", crate::tests::unique(PROFILE)) })),
     )
     .await;
     assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.json());

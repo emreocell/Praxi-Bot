@@ -603,7 +603,7 @@ async fn a_paired_device_cannot_read_or_steer_a_mission_but_the_admin_desktop_ca
             &r.t,
             Method::POST,
             "/v1/bots",
-            Some(json!({"profile_toml": super::PROFILE, "name": "Ada"})),
+            Some(json!({"profile_toml": crate::tests::unique(PROFILE), "name": "Ada"})),
         )
         .await;
         created.json()["id"].as_str().unwrap().to_owned()

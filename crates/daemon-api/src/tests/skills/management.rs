@@ -578,7 +578,7 @@ async fn implicit_all_assignment_on_bot_creation_uses_the_deletion_lock() {
             &app,
             Method::POST,
             "/v1/bots",
-            Some(json!({"profile_toml":PROFILE})),
+            Some(json!({"profile_toml":crate::tests::unique(PROFILE)})),
             &[("authorization", &format!("Bearer {TOKEN}"))],
         )
         .await

@@ -1022,6 +1022,10 @@ pub struct DetectedProviderDto {
 pub struct EnableCliProviderInput {
     /// Engine id (`claude` is currently runnable).
     pub id: String,
+    /// Also make this engine the global default provider. Off by default: enabling an
+    /// engine never changes the default on its own.
+    #[serde(default)]
+    pub make_default: bool,
 }
 
 impl From<cli_provider::DetectedCli> for DetectedProviderDto {

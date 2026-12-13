@@ -310,8 +310,10 @@ async fn a_bot_can_be_given_by_name_and_unknown_or_ambiguous_names_are_refused()
     };
     let err = add(c, &unknown, PW, false, &mut out).await.unwrap_err();
     assert_eq!(code_of(&*err), exit::NOT_FOUND);
-    // A second bot with the same name makes the name ambiguous.
-    crate::remote::bots_add(c, &file, true, &mut out)
+    // A second bot with the same name (its own profile id) makes the name ambiguous.
+    let second = d.dir.path().join("bot2.toml");
+    std::fs::write(&second, PROFILE.replace("id = \"t\"", "id = \"t2\"")).unwrap();
+    crate::remote::bots_add(c, &second, true, &mut out)
         .await
         .unwrap();
     let again = EmailAdd { name: "y", ..args };

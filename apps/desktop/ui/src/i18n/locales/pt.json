@@ -3105,6 +3105,10 @@
         "hint": "Tente de novo em instantes.",
         "title": "Isso não está disponível agora"
       },
+      "unknown_provider": {
+        "hint": "Escolha um modelo de um provedor já configurado e tente novamente.",
+        "title": "O provedor deste modelo não está configurado"
+      },
       "unsupported_attachment": {
         "hint": "Use uma imagem, PDF, Word, Excel, PowerPoint ou um arquivo de texto.",
         "title": "Não é possível anexar esse arquivo"

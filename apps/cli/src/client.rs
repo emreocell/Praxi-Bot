@@ -224,7 +224,10 @@ impl Client {
             owner_key: None,
             owner_access: OwnerAccess::NotLocal,
             guard: None,
-            http: reqwest::Client::new(),
+            http: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .expect("build daemon HTTP client"),
         }
     }
 

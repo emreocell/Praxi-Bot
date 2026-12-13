@@ -804,7 +804,7 @@ async fn a_bot_that_only_shares_a_name_is_refused_and_schedules_only_follow_the_
         &host.t,
         Method::POST,
         "/v1/bots",
-        Some(json!({ "profile_toml": super::PROFILE })),
+        Some(json!({ "profile_toml": crate::tests::unique(PROFILE) })),
     )
     .await;
     assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.json());
@@ -1168,7 +1168,7 @@ async fn the_plan_asks_about_same_named_bots_and_the_answer_is_remembered() {
         &host.t,
         Method::POST,
         "/v1/bots",
-        Some(json!({ "profile_toml": super::PROFILE })),
+        Some(json!({ "profile_toml": crate::tests::unique(PROFILE) })),
     )
     .await;
     assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.json());

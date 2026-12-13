@@ -42,7 +42,18 @@ impl Daemon {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(daemon_api::serve(listener, state, std::future::pending()));
-        Self { dir, url }
+        let daemon = Self { dir, url };
+        // A bot may only name an engine that is switched on.
+        daemon
+            .client(Some(TEST_OWNER_KEY))
+            .request(
+                reqwest::Method::POST,
+                "/v1/providers/cli/enable",
+                Some(serde_json::json!({"id": "codex"})),
+            )
+            .await
+            .unwrap();
+        daemon
     }
 
     fn client(&self, key: Option<&str>) -> Client {

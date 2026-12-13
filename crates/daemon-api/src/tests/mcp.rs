@@ -587,7 +587,7 @@ async fn deleting_a_bot_removes_its_id_from_every_server_and_never_widens_access
         &t,
         Method::POST,
         "/v1/bots",
-        Some(json!({ "profile_toml": super::PROFILE })),
+        Some(json!({ "profile_toml": crate::tests::unique(super::PROFILE) })),
     )
     .await;
     assert_eq!(r.status, StatusCode::CREATED, "{:?}", r.json());
