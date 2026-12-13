@@ -20,5 +20,5 @@ thiserror.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
-syn = { version = "2", features = ["full", "visit"] }
+syn = { version = "3", features = ["full", "visit"] }
 tokio = { workspace = true, features = ["rt", "macros"] }
