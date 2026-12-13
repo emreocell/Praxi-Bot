@@ -4,9 +4,12 @@ use agent_core::{
     ApprovalScope, BotProfile, Delivery, EffectivePolicy, Grant, GrantTarget, MessageMode,
     PolicyDecision, Scope as RuleScope, ScopeKind,
 };
-use axum::extract::{FromRequest, Path, Query, Request, State};
+use axum::extract::{FromRequest, FromRequestParts, Path, Query, Request, State};
 use axum::http::StatusCode;
-use axum::{Json, extract::rejection::JsonRejection};
+use axum::{
+    Json,
+    extract::rejection::{JsonRejection, PathRejection},
+};
 use permission_engine::{Level, Policy, Rule};
 use protocol::{BotId, ChatId, Event, PermissionCategory, RunId, TaskId, ToolCallId};
 use provider_catalog::Usage;
@@ -48,7 +51,58 @@ impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for ApiJson<T> {
                 "unsupported_media_type",
                 e.body_text(),
             )),
-            Err(e) => Err(ApiError::bad_request(e.body_text())),
+            Err(e) => Err(json_body_error(&e)),
+        }
+    }
+}
+
+/// 413 when the route's body limit was hit (the limit differs per route, so no
+/// number is named), otherwise a 400 that keeps serde's field/position detail.
+fn json_body_error(e: &JsonRejection) -> ApiError {
+    if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
+        ApiError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "payload_too_large",
+            "request body is larger than this endpoint accepts",
+        )
+    } else {
+        ApiError::bad_request(e.body_text())
+    }
+}
+
+/// Query extractor whose rejections use [`ErrorBody`].
+pub(crate) struct ApiQuery<T>(pub T);
+
+impl<S: Send + Sync, T: DeserializeOwned + Send> FromRequestParts<S> for ApiQuery<T> {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &S,
+    ) -> Result<Self, ApiError> {
+        match Query::<T>::from_request_parts(parts, state).await {
+            Ok(Query(v)) => Ok(Self(v)),
+            Err(_) => Err(ApiError::bad_request("invalid query")),
+        }
+    }
+}
+
+/// Path extractor whose rejections use [`ErrorBody`].
+pub(crate) struct ApiPath<T>(pub T);
+
+impl<S: Send + Sync, T: DeserializeOwned + Send> FromRequestParts<S> for ApiPath<T> {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &S,
+    ) -> Result<Self, ApiError> {
+        match Path::<T>::from_request_parts(parts, state).await {
+            Ok(Path(v)) => Ok(Self(v)),
+            Err(PathRejection::MissingPathParams(_)) => {
+                Err(ApiError::bad_request("missing path parameter"))
+            }
+            Err(_) => Err(ApiError::bad_request("malformed id")),
         }
     }
 }
@@ -1255,6 +1309,13 @@ fn has_attachments(s: &AppState, chat: ChatId, message: Uuid) -> bool {
         })
 }
 
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct SendMessageQuery {
+    /// When set, the chat must belong to this bot.
+    pub bot_id: Option<Uuid>,
+}
+
 /// Send a user message.  Starts a turn when the chat is idle (returns its run
 /// id); otherwise `mode` decides between steering and queueing.  A message the
 /// owner's own app sends while the owner's turn waits for a tool approval is
@@ -1271,9 +1332,15 @@ pub(crate) async fn send_message(
     headers: axum::http::HeaderMap,
     axum::Extension(actor): axum::Extension<crate::live_view::Actor>,
     Path(cid): Path<String>,
+    ApiQuery(query): ApiQuery<SendMessageQuery>,
     ApiJson(input): ApiJson<SendMessage>,
 ) -> Result<(StatusCode, Json<SendResponse>), ApiError> {
     let chat = s.chat_of_user(ChatId(id(&cid)?))?;
+    if let Some(bot) = query.bot_id
+        && chat.bot_id.0 != bot
+    {
+        return Err(ApiError::bad_request("the chat belongs to another bot"));
+    }
     if input.text.trim().is_empty() && input.attachment_ids.is_empty() {
         return Err(ApiError::bad_request("text must not be empty"));
     }

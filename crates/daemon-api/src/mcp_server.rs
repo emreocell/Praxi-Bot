@@ -305,7 +305,8 @@ pub(crate) async fn create_token(
 
 /// Revoke a token and cancel its outstanding tasks (local owner only).
 #[utoipa::path(delete, path = "/v1/mcp-server/tokens/{id}", tag = "mcp-server", security(("bearer" = [])),
-    params(("id" = Uuid, Path)), responses((status = 204), (status = 403, body = ErrorBody)))]
+    params(("id" = Uuid, Path)), responses((status = 204), (status = 403, body = ErrorBody),
+              (status = 404, body = ErrorBody)))]
 pub(crate) async fn revoke_token(
     State(state): State<AppState>,
     peer: Option<Extension<PeerIdentity>>,
@@ -315,18 +316,45 @@ pub(crate) async fn revoke_token(
     owner_only(peer.as_ref(), scoped.as_ref())?;
     let Path(id) = id.map_err(|_| ApiError::bad_request("invalid MCP token id"))?;
     let store = store(&state)?;
+    revoke_locked(&state, store.as_ref(), id, |run| state.agent().cancel(run))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Revoke under the book lock so concurrent revokes and creates serialise.
+///
+/// Idempotent and retryable: `NotFound` only when neither the grant record nor
+/// the bearer secret exists. The grant record goes first (authentication needs
+/// it, so the token is dead from then on); the bearer secret is removed only
+/// once every task is cancelled, so after a partial failure the surviving
+/// secret is what lets a retry finish the cleanup instead of answering 404.
+fn revoke_locked(
+    state: &AppState,
+    store: &dyn SecretStore,
+    id: Uuid,
+    cancel: impl FnMut(RunId) -> Result<(), agent_core::LoopError>,
+) -> Result<(), ApiError> {
     let mut book = state.0.mcp_server.lock();
-    audit(&state, "mcp.token_revoked", id, None)?;
+    let has_meta = store
+        .get(&meta_name(id))
+        .map_err(|_| ApiError::internal("cannot read MCP grant"))?
+        .is_some();
+    let has_token = store
+        .get(&token_name(id))
+        .map_err(|_| ApiError::internal("cannot read MCP token"))?
+        .is_some();
+    if !has_meta && !has_token {
+        return Err(ApiError::not_found("MCP token"));
+    }
+    audit(state, "mcp.token_revoked", id, None)?;
     store
         .delete(&meta_name(id))
         .map_err(|_| ApiError::internal("cannot revoke MCP grant"))?;
     book.calls.remove(&id);
-    let cancelled = cancel_revoked_runs(&state, id, |run| state.agent().cancel(run));
+    cancel_revoked_runs(state, id, cancel)?;
     store
         .delete(&token_name(id))
         .map_err(|_| ApiError::internal("cannot remove revoked MCP token"))?;
-    cancelled?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
 }
 
 fn cancel_revoked_runs(

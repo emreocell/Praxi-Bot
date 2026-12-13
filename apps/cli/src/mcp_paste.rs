@@ -5,6 +5,23 @@
 
 pub use mcp_bridge::paste::*;
 use serde_json::json;
+use std::time::Duration;
+
+/// An enabled server the daemon could not start answers with `status` `error`
+/// or `quarantined`: that is a failed add (exit 6), on either path.
+fn ensure_reachable(reply: &serde_json::Value) -> crate::Result<()> {
+    if matches!(reply["status"].as_str(), Some("error" | "quarantined")) {
+        let name = reply["name"].as_str().unwrap_or("?");
+        let detail = reply["error"]
+            .as_str()
+            .unwrap_or("the MCP server could not be reached");
+        return Err(crate::client::fail(
+            crate::client::exit::REJECTED,
+            format!("MCP server {name} could not be reached: {detail}"),
+        ));
+    }
+    Ok(())
+}
 
 /// `bot mcp add`: create the server, store each pasted value in the secret
 /// store (through the daemon, write-only), then enable it; the daemon
@@ -17,6 +34,7 @@ use serde_json::json;
 ///
 /// # Errors
 /// The daemon refusing a secret or the server (exit 6), or unreachable.
+#[allow(clippy::too_many_lines)]
 pub async fn add(
     c: &crate::client::Client,
     parsed: &[Parsed],
@@ -48,16 +66,27 @@ pub async fn add(
             ));
         }
         if p.secrets.is_empty() {
-            results.push(
-                c.request(reqwest::Method::POST, "/v1/mcp/servers", Some(body))
-                    .await?,
-            );
+            let reply = c
+                .request_long(
+                    reqwest::Method::POST,
+                    "/v1/mcp/servers",
+                    Some(body),
+                    Duration::from_secs(120),
+                )
+                .await?;
+            ensure_reachable(&reply)?;
+            results.push(reply);
             continue;
         }
         let mut disabled = body;
         disabled["enabled"] = json!(false);
-        c.request(reqwest::Method::POST, "/v1/mcp/servers", Some(disabled))
-            .await?;
+        c.request_long(
+            reqwest::Method::POST,
+            "/v1/mcp/servers",
+            Some(disabled),
+            Duration::from_secs(120),
+        )
+        .await?;
         let path = format!("/v1/mcp/servers/{}", p.config.id);
         for (secret, value) in &p.secrets {
             let stored = c
@@ -72,14 +101,16 @@ pub async fn add(
                 return Err(error);
             }
         }
-        results.push(
-            c.request(
+        let reply = c
+            .request_long(
                 reqwest::Method::PUT,
                 &path,
                 Some(json!({ "enabled": p.config.enabled })),
+                Duration::from_secs(120),
             )
-            .await?,
-        );
+            .await?;
+        ensure_reachable(&reply)?;
+        results.push(reply);
     }
     if json_out {
         writeln!(out, "{}", serde_json::to_string_pretty(&results)?)?;
@@ -284,7 +315,10 @@ mod tests {
         };
         let first = parse(&missing("original-value"), Some("files")).unwrap();
         let mut out = Vec::new();
-        add(&client, &first, false, false, &mut out).await.unwrap();
+        assert!(
+            add(&client, &first, false, false, &mut out).await.is_err(),
+            "an unreachable MCP server must not exit successfully"
+        );
         assert_eq!(
             store
                 .get("mcp/files/env/API_KEY")
@@ -324,6 +358,28 @@ mod tests {
             0,
             "the new server was not rolled back"
         );
+        host.shutdown().await;
+    }
+
+    /// The status check is not tied to pasted secrets: a server without any
+    /// that cannot start is just as failed an add.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_unreachable_server_without_secrets_is_a_failed_add_too() {
+        let (client, _store, host, _dir) = paste_daemon(true).await;
+        let parsed = parse(
+            r#"{"command": "definitely-missing-mcp-server"}"#,
+            Some("plain"),
+        )
+        .unwrap();
+        assert!(matches!(parsed[0].secrets.as_slice(), []));
+        let mut out = Vec::new();
+        let error = add(&client, &parsed, false, false, &mut out)
+            .await
+            .unwrap_err();
+        let exit = error.downcast_ref::<crate::client::ExitError>().unwrap();
+        assert_eq!(exit.code, crate::client::exit::REJECTED, "{exit}");
+        assert!(exit.msg.contains("could not be reached"), "{exit}");
+        assert_eq!(out, Vec::<u8>::new(), "nothing is reported as added");
         host.shutdown().await;
     }
 }

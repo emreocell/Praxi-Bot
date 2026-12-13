@@ -366,7 +366,10 @@ fn probe_names_are_unpredictable_and_concurrent_probes_do_not_collide() {
     let a = probe_name("p-", "");
     let b = probe_name("p-", "");
     assert_ne!(a, b);
-    assert!(!a.contains(&std::process::id().to_string()) || a.len() > 34);
+    for name in [&a, &b] {
+        assert!(name.starts_with("p-") && name.len() == 34);
+        assert!(name[2..].chars().all(|c| c.is_ascii_hexdigit()));
+    }
     std::thread::scope(|scope| {
         let runs: Vec<_> = (0..8)
             .map(|_| scope.spawn(|| (check_data_dir(d.path()), check_unicode_path(d.path()))))

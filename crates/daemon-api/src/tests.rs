@@ -45,6 +45,7 @@ mod homeassistant;
 mod host;
 mod host_admin;
 mod host_slice;
+mod http_errors;
 mod incoming_webhook;
 mod knowledge;
 mod knowledge_brain;

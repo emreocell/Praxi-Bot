@@ -4101,6 +4101,10 @@
         "hint": "The chat has moved on. Reload it, then edit or regenerate the newest message.",
         "title": "This is no longer the last message"
       },
+      "method_not_allowed": {
+        "hint": "Use the controls on this screen, or reload the app and try again.",
+        "title": "That action is not supported here"
+      },
       "modified_since": {
         "hint": "Restoring would overwrite your newer changes. Review them first.",
         "title": "Some files changed after the bot touched them"

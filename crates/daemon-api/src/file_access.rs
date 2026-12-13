@@ -4,17 +4,18 @@
 //! minus protected locations. `folder`: only the owner-chosen folders. Only the
 //! local owner changes it: paired peers are refused on every route that could.
 
-use axum::{
-    Json,
-    extract::{Path, State},
-};
+use axum::{Json, extract::State};
 use protocol::BotId;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::{ApiError, AppState, error::ErrorBody, routes::ApiJson};
+use crate::{
+    ApiError, AppState,
+    error::ErrorBody,
+    routes::{ApiJson, ApiPath},
+};
 
 /// A bot's file access mode.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -123,7 +124,7 @@ pub(crate) fn guard_files_config(
     responses((status = 200, body = FileAccessDto), (status = 404, body = ErrorBody)))]
 pub(crate) async fn get_files(
     State(s): State<AppState>,
-    Path(bot): Path<Uuid>,
+    ApiPath(bot): ApiPath<Uuid>,
 ) -> Result<Json<FileAccessDto>, ApiError> {
     let host = s.leader().config().mode == crate::host::HostMode::Host;
     Ok(Json(current(&s.bot_of_user(BotId(bot))?, host)))
@@ -138,7 +139,7 @@ pub(crate) async fn get_files(
 pub(crate) async fn put_files(
     State(s): State<AppState>,
     peer: Option<axum::Extension<crate::PeerIdentity>>,
-    Path(bot): Path<Uuid>,
+    ApiPath(bot): ApiPath<Uuid>,
     ApiJson(input): ApiJson<FileAccessDto>,
 ) -> Result<Json<FileAccessDto>, ApiError> {
     if s.bot_authority_peer(peer.as_ref().map(|p| &p.0)).is_some() {

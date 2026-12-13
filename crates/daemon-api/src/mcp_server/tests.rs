@@ -1105,3 +1105,113 @@ fn client_credential_selection_never_falls_back_to_an_owner_token() {
         wider_token
     );
 }
+
+async fn revoke(f: &Fixture, id: Uuid) -> StatusCode {
+    request(
+        &f.app,
+        OWNER,
+        Method::DELETE,
+        &format!("/v1/mcp-server/tokens/{id}"),
+        None,
+    )
+    .await
+    .0
+}
+
+#[tokio::test]
+async fn revoking_is_idempotent_and_404_only_when_nothing_is_left() {
+    let f = Fixture::new().await;
+    let (grant, token) = f.credential(&["mcp:tasks"]).await;
+    assert_eq!(revoke(&f, grant.id).await, StatusCode::NO_CONTENT);
+    assert!(authenticate(&f.state, token.expose()).is_none());
+    // Both records are gone now: a second revoke and an unknown id are 404.
+    assert_eq!(revoke(&f, grant.id).await, StatusCode::NOT_FOUND);
+    assert_eq!(revoke(&f, Uuid::now_v7()).await, StatusCode::NOT_FOUND);
+}
+
+/// A partial failure must not strand the credential: whatever record survived
+/// is what makes a retry finish the cleanup instead of answering 404.
+#[tokio::test]
+async fn a_revoke_that_failed_part_way_can_be_retried_to_completion() {
+    // (1) The bearer secret cannot be deleted the first time.
+    struct FlakyDelete {
+        inner: secret_store::MemoryStore,
+        fail_token_delete: std::sync::atomic::AtomicBool,
+    }
+    impl secret_store::SecretStore for FlakyDelete {
+        fn get(
+            &self,
+            name: &str,
+        ) -> std::result::Result<Option<secret_store::SecretValue>, secret_store::SecretError>
+        {
+            secret_store::SecretStore::get(&self.inner, name)
+        }
+        fn set(
+            &self,
+            name: &str,
+            value: &str,
+        ) -> std::result::Result<(), secret_store::SecretError> {
+            secret_store::SecretStore::set(&self.inner, name, value)
+        }
+        fn delete(&self, name: &str) -> std::result::Result<bool, secret_store::SecretError> {
+            if name.starts_with(TOKEN_PREFIX)
+                && self.fail_token_delete.swap(false, Ordering::SeqCst)
+            {
+                return Err(secret_store::SecretError::Unavailable("injected".into()));
+            }
+            secret_store::SecretStore::delete(&self.inner, name)
+        }
+        fn list_names(&self) -> std::result::Result<Vec<String>, secret_store::SecretError> {
+            secret_store::SecretStore::list_names(&self.inner)
+        }
+    }
+    let flaky = Arc::new(FlakyDelete {
+        inner: secret_store::MemoryStore::new(),
+        fail_token_delete: std::sync::atomic::AtomicBool::new(false),
+    });
+    let f = Fixture::with_store(flaky.clone()).await;
+    let (grant, token) = f.credential(&["mcp:tasks"]).await;
+    flaky.fail_token_delete.store(true, Ordering::SeqCst);
+    assert_eq!(
+        revoke(&f, grant.id).await,
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    // The grant is gone (the token is dead) but the bearer secret survived.
+    assert!(f.store.get(&meta_name(grant.id)).unwrap().is_none());
+    assert!(f.store.get(&token_name(grant.id)).unwrap().is_some());
+    assert!(authenticate(&f.state, token.expose()).is_none());
+    assert_eq!(revoke(&f, grant.id).await, StatusCode::NO_CONTENT);
+    assert!(f.store.get(&token_name(grant.id)).unwrap().is_none());
+    assert_eq!(revoke(&f, grant.id).await, StatusCode::NOT_FOUND);
+
+    // (2) A task cannot be cancelled the first time: the secret stays as the
+    // retry marker and the retry cancels the task, then removes the secret.
+    let f = Fixture::new().await;
+    let (grant, _) = f.credential(&["mcp:tasks"]).await;
+    let runtime = f.state.agent().runtime();
+    let run = runtime
+        .create_run(
+            f.state.user_id(),
+            BotId(f.bot),
+            None,
+            &format!("turn:external_agent:{}", grant.id),
+        )
+        .unwrap();
+    let store = f.store.clone();
+    let failed = revoke_locked(&f.state, store.as_ref(), grant.id, |_| {
+        Err(agent_core::LoopError::NotFound("injected failure".into()))
+    });
+    assert_eq!(
+        failed.unwrap_err().status(),
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    assert_eq!(runtime.state(run).unwrap(), task_runtime::RunState::Queued);
+    assert!(f.store.get(&meta_name(grant.id)).unwrap().is_none());
+    assert!(f.store.get(&token_name(grant.id)).unwrap().is_some());
+    assert_eq!(revoke(&f, grant.id).await, StatusCode::NO_CONTENT);
+    assert_eq!(
+        runtime.state(run).unwrap(),
+        task_runtime::RunState::Cancelled
+    );
+    assert!(f.store.get(&token_name(grant.id)).unwrap().is_none());
+}
