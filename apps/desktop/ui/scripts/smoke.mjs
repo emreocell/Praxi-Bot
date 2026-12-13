@@ -226,10 +226,12 @@ async function runSmoke(tmp, runtime) {
   while (uiPort === daemonPort) uiPort = await freePort();
   const ownerKey = randomBytes(32).toString('hex');
   const stubUrl = `http://127.0.0.1:${stubPort}/v1`;
-  // A fake `cursor-agent` first on the daemon's PATH: it speaks ACP and needs the CLI's own tools.
+  // A fake `qwen` (Qwen Code) first on the daemon's PATH: it speaks ACP, needs the CLI's own tools
+  // and forwards its permission requests at Ask. (Cursor is not used: it offers no level to a bot
+  // that may change files, because it applies edits without asking.)
   const fakeBin = join(tmp, 'fakebin');
   mkdirSync(fakeBin, { recursive: true });
-  if (flag('only') !== 'workspace') copyFileSync(fixture, join(fakeBin, executable('cursor-agent')));
+  if (flag('only') !== 'workspace') copyFileSync(fixture, join(fakeBin, executable('qwen')));
   const isolated = isolatedEnv(tmp, fakeBin);
   const env = {
     ...isolated,

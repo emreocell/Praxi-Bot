@@ -79,6 +79,10 @@ pub enum CliError {
     /// The workspace folder chosen for a native-tools bot is gone.
     #[error("workspace_unavailable")]
     WorkspaceUnavailable,
+    /// A read-only bot's CLI has no way Praxi checks to keep it from changing files itself (a
+    /// Claude Code without `--disallowedTools`), so it is not started.
+    #[error("native_read_only_unsupported")]
+    ReadOnlyUnsupported,
 }
 
 impl CliError {
@@ -103,6 +107,7 @@ impl CliError {
             Self::CodexUnconfinable => "codex_unconfinable",
             Self::BinaryChanged => "binary_changed",
             Self::WorkspaceUnavailable => "workspace_unavailable",
+            Self::ReadOnlyUnsupported => "native_read_only_unsupported",
         }
     }
 }
@@ -133,6 +138,37 @@ pub struct NativePermission {
     pub summary: String,
     /// The CLI's own description of the input. Untrusted CLI output.
     pub input: Value,
+    /// The bot's engine runs at Full access: the owner waived the card for the CLI's own tools.
+    /// The host still refuses what the bot's policy denies and keeps the card for the floors
+    /// (the never-list, money).
+    pub full_access: bool,
+}
+
+/// The host's answer to a [`NativePermission`].
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct NativeVerdict {
+    pub allow: bool,
+    /// Why it was refused, for the model where the CLI's protocol carries a message (Claude
+    /// Code's permission prompt). The owner's own words when they gave a reason.
+    pub reason: Option<String>,
+}
+
+impl NativeVerdict {
+    #[must_use]
+    pub const fn allow() -> Self {
+        Self {
+            allow: true,
+            reason: None,
+        }
+    }
+
+    #[must_use]
+    pub fn deny(reason: Option<String>) -> Self {
+        Self {
+            allow: false,
+            reason,
+        }
+    }
 }
 
 /// A multiple-choice question a CLI asks the person (Kimi Code's `AskUserQuestion`), which is not a
@@ -155,10 +191,10 @@ pub trait TurnHost: Send + Sync + 'static {
     fn usage_snapshot(&self, _usage: &TurnUsage) {}
     async fn call(&self, name: &str, input: Value) -> ToolReply;
     async fn approve(&self, name: &str, input: Value) -> bool;
-    /// Answer a permission request for the CLI's own tool: `true` allows it.
+    /// Answer a permission request for the CLI's own tool.
     /// The default refuses, so a host that does not support native mode never allows anything.
-    async fn permission(&self, _request: NativePermission) -> bool {
-        false
+    async fn permission(&self, _request: NativePermission) -> NativeVerdict {
+        NativeVerdict::deny(None)
     }
     /// Answer a question the CLI asks: the index of the chosen entry of
     /// [`NativeQuestion::options`], or `None` when nobody chose one (the CLI is then told the
@@ -238,8 +274,11 @@ struct Bridge {
     tools: Arc<Vec<ToolSpec>>,
     host: Arc<dyn TurnHost>,
     stop: CancellationToken,
-    /// Only Claude sessions requiring a permission prompt expose `approve`.
+    /// Only Claude Code's native sessions expose `approve` (its permission prompt tool).
     expose_approve: bool,
+    /// The bot's engine runs at Full access: each `approve` request is marked so, and the host
+    /// allows it without a card unless a floor or the bot's deny applies.
+    full_access: bool,
     /// `0` until the turn's CLI process exists. Connections are refused until then.
     #[cfg(not(windows))]
     child_pid: Arc<AtomicU32>,
@@ -318,18 +357,19 @@ impl Bridge {
                 let args = &req["params"]["arguments"];
                 let tool = args["tool_name"].as_str().unwrap_or("tool").to_owned();
                 let input = args["input"].clone();
-                let allow = tokio::select! {
-                    () = self.stop.cancelled() => false,
-                    allow = self.host.permission(NativePermission {
+                let verdict = tokio::select! {
+                    () = self.stop.cancelled() => NativeVerdict::deny(None),
+                    verdict = self.host.permission(NativePermission {
                         summary: native::describe(&tool, &input),
                         tool,
                         input: input.clone(),
-                    }) => allow,
+                        full_access: self.full_access,
+                    }) => verdict,
                 };
-                let verdict = if allow {
+                let verdict = if verdict.allow {
                     json!({"behavior":"allow","updatedInput":input})
                 } else {
-                    json!({"behavior":"deny","message":"The owner did not allow this action."})
+                    json!({"behavior":"deny","message":native::deny_message(verdict.reason.as_deref())})
                 };
                 ToolReply {
                     text: verdict.to_string(),
@@ -861,6 +901,7 @@ async fn session(
         host: host.clone(),
         stop: stop.clone(),
         expose_approve: false,
+        full_access: false,
         #[cfg(not(windows))]
         child_pid: Arc::new(AtomicU32::new(0)),
         #[cfg(windows)]
@@ -1669,6 +1710,7 @@ mod tests {
             host: Arc::new(NoCalls),
             stop: CancellationToken::new(),
             expose_approve: false,
+            full_access: false,
             #[cfg(not(windows))]
             child_pid: Arc::new(AtomicU32::new(std::process::id())),
             #[cfg(windows)]

@@ -125,6 +125,7 @@ impl AcpEngine {
             acp_allow_all: entry.allow_all,
             acp_mode: entry.mode,
             enforced: entry.enforced,
+            read_only: false,
         }
     }
 

@@ -119,6 +119,15 @@ fn next_settings(
         .map_or(Ok(ApprovalLevel::Ask), str::parse)
         .map_err(refuse)?;
     let plan = level_plan(driver, level);
+    if !plan.offered && !plan.enforced {
+        // Cursor: no level is held for a bot that may change files.
+        return Err(refuse(format!(
+            "{} cannot be held to the \"{}\" level ({})",
+            driver.display_name(),
+            level.as_str(),
+            plan.native
+        )));
+    }
     if !plan.offered {
         return Err(refuse(format!(
             "{} has no \"{}\" level; it would run as \"{}\"",
@@ -348,15 +357,16 @@ mod tests {
 
     /// What the picker's consent dialog starts on, and sends: Ask when the engine offers it,
     /// else its first offered level (`OpenCode`, and Kimi on Linux, cannot be held at Ask).
-    fn dialog_default(driver: Driver) -> ApprovalLevel {
+    /// `None`: no level is offered (Cursor), and the picker shows the engine as unsupported.
+    fn dialog_default(driver: Driver) -> Option<ApprovalLevel> {
         let offered: Vec<ApprovalLevel> = ApprovalLevel::ALL
             .into_iter()
             .filter(|l| level_plan(driver, *l).offered)
             .collect();
         if offered.contains(&ApprovalLevel::Ask) {
-            ApprovalLevel::Ask
+            Some(ApprovalLevel::Ask)
         } else {
-            offered[0]
+            offered.first().copied()
         }
     }
 
@@ -368,8 +378,26 @@ mod tests {
         std::fs::create_dir_all(&data).unwrap();
         std::fs::create_dir_all(&work).unwrap();
         for driver in Driver::all() {
-            let level = dialog_default(driver);
             let executor = format!("cli:{}/default", driver.id());
+            let Some(level) = dialog_default(driver) else {
+                // Every level is refused, with the reason.
+                assert_eq!(driver, Driver::Cursor);
+                for level in ApprovalLevel::ALL {
+                    let refused = next_settings(
+                        &EngineSettings::default(),
+                        &executor,
+                        &input("native_tools", Some(level.as_str()), &work, true, true),
+                        &data,
+                        9,
+                    )
+                    .unwrap_err();
+                    assert!(
+                        format!("{refused:?}").contains("applies file edits without asking"),
+                        "{refused:?}"
+                    );
+                }
+                continue;
+            };
             let chosen = next_settings(
                 &EngineSettings::default(),
                 &executor,
