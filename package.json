@@ -11,7 +11,7 @@
   "devDependencies": {
     "@eslint/js": "^9.22.0",
     "@tauri-apps/cli": "^2.12.6",
-    "eslint": "^9.22.0",
+    "eslint": "^10.15.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.0.0",
     "stylelint": "^18.0.0",
