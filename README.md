@@ -15,6 +15,7 @@
 [![Windows Installer](https://img.shields.io/github/actions/workflow/status/emreocell/Praxi-Bot/installer.yml?label=Windows%20Installer)](https://github.com/emreocell/Praxi-Bot/actions/workflows/installer.yml)
 [![Good first issues](https://img.shields.io/github/issues/emreocell/Praxi-Bot/good%20first%20issue?label=good%20first%20issues&color=7057ff)](https://github.com/emreocell/Praxi-Bot/labels/good%20first%20issue)
 [![Stars](https://img.shields.io/github/stars/emreocell/Praxi-Bot)](https://github.com/emreocell/Praxi-Bot/stargazers)
+[![Emerging in Awesome AI Agents](https://img.shields.io/badge/Emerging_in-Awesome_AI_Agents-0969da)](https://github.com/NipunaRanasinghe/awesome-ai-agents/blob/main/EMERGING.md)
 
 [Quickstart](#quickstart) · [Why it is different](#why-it-is-different) · [How it works](#how-it-works) · [Screenshots](#screenshots) · [Security](#security-model) · [Docs](#documentation) · [Contribute](#contribute-in-10-minutes)
 
