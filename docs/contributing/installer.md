@@ -87,11 +87,14 @@ the installer then reads as `/P` (passive). Use PowerShell, or `MSYS_NO_PATHCONV
 
 ### Compile check in CI
 
-The **Windows Installer** workflow builds the real installer and then installs, runs and removes it
-silently (per user, and for everyone with `/ALLUSERS`). It runs on tags, weekly, by hand, and on any
-pull request that touches `apps/desktop/nsis/`, `apps/desktop/tauri.conf.json` or
-`scripts/installer/`. The cheap checks (texts, colours, template placeholders, generated files) run
-in the normal CI on every pull request.
+The **Windows Installer** workflow builds the desktop binary and bundles the NSIS installer in
+separate steps, then installs, verifies signatures (ephemeral self-signed rehearsal on non-tag
+runs; expected unsigned on tags until a provider is wired — see
+[Windows code signing](code-signing.md)), runs, and removes it silently (per user, and for everyone
+with `/ALLUSERS`). It runs on tags, weekly, by hand, and on any pull request that touches
+`apps/desktop/nsis/`, `apps/desktop/tauri.conf.json`, `scripts/installer/`, or the Windows release
+scripts. The cheap checks (texts, colours, template placeholders, generated files) run in the
+normal CI on every pull request.
 
 ## After a Tauri upgrade
 

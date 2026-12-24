@@ -132,9 +132,12 @@ release" address is the Stable feed, then run `gh workflow run update-feed.yml -
 the Preview feed. Pre-release tags need nothing extra. Details and the one-time setup:
 [In-app updates](../updates.md).
 
-No signing certificate exists, so the installer itself is unsigned; provenance and checksums are
-the only integrity signal today. Builds are not bit-for-bit reproducible (see the page above for
-what is pinned and what is not).
+No signing certificate exists yet, so the published installer itself is still unsigned; provenance
+and checksums are the only integrity signal today. Non-tag runs of **Windows Installer** rehearse
+the split build/bundle/verify path with an ephemeral self-signed certificate (no secrets), while tag
+builds stay unsigned until a provider is chosen and wired into a dedicated tag-only job behind a
+protected environment; see [Windows code signing](code-signing.md). Builds are not bit-for-bit
+reproducible (see the page above for what is pinned and what is not).
 
 If you publish the pre-release with the installer before Linux
 publication, create it using the reviewed tag and previous tag from the rehearsal. Leave
