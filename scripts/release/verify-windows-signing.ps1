@@ -47,7 +47,7 @@
 
 .EXAMPLE
   pwsh -NoProfile -File scripts/release/verify-windows-signing.ps1 `
-    -Path .\Praxi-Bot_0.1.0_x64-setup.exe, .\bot-desktop.exe, .\bot.exe, .\uninstall.exe
+    .\Praxi-Bot_0.1.0_x64-setup.exe .\bot-desktop.exe .\bot.exe .\uninstall.exe
 
 .NOTES
   Works in Windows PowerShell 5.1 and PowerShell 7. Exit code 0 means every file passed;
@@ -100,20 +100,17 @@ if ($AllowUntrustedRoot -and -not $normalizedThumbprint) {
 }
 
 function Ensure-SignedCmsLoaded {
-    if ([type]::GetType('System.Security.Cryptography.Pkcs.SignedCms, System.Security.Cryptography.Pkcs', $false)) {
-        return
-    }
-    if ([type]::GetType('System.Security.Cryptography.Pkcs.SignedCms, System.Security', $false)) {
+    if ('System.Security.Cryptography.Pkcs.SignedCms' -as [type]) {
         return
     }
     foreach ($asm in @('System.Security.Cryptography.Pkcs', 'System.Security')) {
         try {
             Add-Type -AssemblyName $asm -ErrorAction Stop
-            if ([type]::GetType("System.Security.Cryptography.Pkcs.SignedCms, $asm", $false)) {
-                return
-            }
         } catch {
             continue
+        }
+        if ('System.Security.Cryptography.Pkcs.SignedCms' -as [type]) {
+            return
         }
     }
     throw 'Could not load System.Security.Cryptography.Pkcs.SignedCms to inspect PE Authenticode digest algorithms.'
