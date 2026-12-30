@@ -61,11 +61,8 @@ fn main() {
                 .join("target")
                 .join(&profile)
                 .join(format!("bot{ext}"));
-            let copied = if fs::metadata(&built_bot).is_ok_and(|m| m.is_file() && m.len() > 0) {
-                fs::copy(&built_bot, &sidecar).is_ok()
-            } else {
-                false
-            };
+            let copied = fs::metadata(&built_bot).is_ok_and(|m| m.is_file() && m.len() > 0)
+                && fs::copy(&built_bot, &sidecar).is_ok();
             if !copied && !sidecar.exists() {
                 let _ = fs::write(&sidecar, []);
             }
