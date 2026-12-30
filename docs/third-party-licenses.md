@@ -11,13 +11,13 @@ Regenerate with `python scripts/license_report.py` and verify in CI with
 
 ## Summary
 
-- Rust external crates: **945**
+- Rust external crates: **948**
 - Desktop UI production npm packages: **24**
 
 | Licence expression | Packages |
 | --- | ---: |
-| `MIT OR Apache-2.0` | 444 |
-| `MIT` | 228 |
+| `MIT OR Apache-2.0` | 446 |
+| `MIT` | 229 |
 | `Apache-2.0 OR MIT` | 98 |
 | `MIT/Apache-2.0` | 43 |
 | `Zlib OR Apache-2.0 OR MIT` | 21 |
@@ -669,9 +669,9 @@ Packages whose effective licence requires an entry in `THIRD_PARTY_NOTICES.md`:
 | `rmcp` | `3.12.0` | `Apache-2.0` | [https://github.com/modelcontextprotocol/rust-sdk/](https://github.com/modelcontextprotocol/rust-sdk/) |
 | `roff` | `1.1.1` | `MIT OR Apache-2.0` | [https://github.com/rust-cli/roff-rs](https://github.com/rust-cli/roff-rs) |
 | `roxmltree` | `0.21.2` | `MIT OR Apache-2.0` | [https://github.com/RazrFalcon/roxmltree](https://github.com/RazrFalcon/roxmltree) |
-| `rquickjs` | `0.14.0` | `MIT` | [https://github.com/DelSkayn/rquickjs.git](https://github.com/DelSkayn/rquickjs.git) |
-| `rquickjs-core` | `0.14.0` | `MIT` | [https://github.com/DelSkayn/rquickjs.git](https://github.com/DelSkayn/rquickjs.git) |
-| `rquickjs-sys` | `0.14.0` | `MIT` | [https://github.com/DelSkayn/rquickjs.git](https://github.com/DelSkayn/rquickjs.git) |
+| `rquickjs` | `0.15.0` | `MIT` | [https://github.com/DelSkayn/rquickjs.git](https://github.com/DelSkayn/rquickjs.git) |
+| `rquickjs-core` | `0.15.0` | `MIT` | [https://github.com/DelSkayn/rquickjs.git](https://github.com/DelSkayn/rquickjs.git) |
+| `rquickjs-sys` | `0.15.0` | `MIT` | [https://github.com/DelSkayn/rquickjs.git](https://github.com/DelSkayn/rquickjs.git) |
 | `rten` | `0.26.0` | `MIT OR Apache-2.0` | [https://github.com/robertknight/rten](https://github.com/robertknight/rten) |
 | `rten-base` | `0.26.0` | `MIT OR Apache-2.0` | [https://github.com/robertknight/rten](https://github.com/robertknight/rten) |
 | `rten-gemm` | `0.26.0` | `MIT OR Apache-2.0` | [https://github.com/robertknight/rten](https://github.com/robertknight/rten) |
@@ -937,6 +937,7 @@ Packages whose effective licence requires an entry in `THIRD_PARTY_NOTICES.md`:
 | `windows-implement` | `0.60.2` | `MIT OR Apache-2.0` | [https://github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |
 | `windows-interface` | `0.59.3` | `MIT OR Apache-2.0` | [https://github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |
 | `windows-link` | `0.1.3` | `MIT OR Apache-2.0` | [https://github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |
+| `windows-link` | `0.101.0` | `MIT OR Apache-2.0` | [https://github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |
 | `windows-link` | `0.2.1` | `MIT OR Apache-2.0` | [https://github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |
 | `windows-numerics` | `0.2.0` | `MIT OR Apache-2.0` | [https://github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |
 | `windows-numerics` | `0.3.1` | `MIT OR Apache-2.0` | [https://github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |
@@ -945,6 +946,7 @@ Packages whose effective licence requires an entry in `THIRD_PARTY_NOTICES.md`:
 | `windows-result` | `0.4.1` | `MIT OR Apache-2.0` | [https://github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |
 | `windows-strings` | `0.4.2` | `MIT OR Apache-2.0` | [https://github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |
 | `windows-strings` | `0.5.1` | `MIT OR Apache-2.0` | [https://github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |
+| `windows-sys` | `0.101.0` | `MIT OR Apache-2.0` | [https://github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |
 | `windows-sys` | `0.45.0` | `MIT OR Apache-2.0` | [https://github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |
 | `windows-sys` | `0.48.0` | `MIT OR Apache-2.0` | [https://github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |
 | `windows-sys` | `0.52.0` | `MIT OR Apache-2.0` | [https://github.com/microsoft/windows-rs](https://github.com/microsoft/windows-rs) |
@@ -1016,16 +1018,16 @@ Packages whose effective licence requires an entry in `THIRD_PARTY_NOTICES.md`:
 | `yoke` | `0.8.4` | `Unicode-3.0` | [https://github.com/unicode-org/icu4x](https://github.com/unicode-org/icu4x) |
 | `yoke-derive` | `0.8.4` | `Unicode-3.0` | [https://github.com/unicode-org/icu4x](https://github.com/unicode-org/icu4x) |
 | `zbus` | `4.4.0` | `MIT` | [https://github.com/dbus2/zbus/](https://github.com/dbus2/zbus/) |
-| `zbus` | `5.19.0` | `MIT` | [https://github.com/z-galaxy/zbus/](https://github.com/z-galaxy/zbus/) |
-| `zbus` | `6.5.0` | `MIT` | [https://github.com/z-galaxy/zbus/](https://github.com/z-galaxy/zbus/) |
+| `zbus` | `5.19.2` | `MIT` | [https://github.com/z-galaxy/zbus/](https://github.com/z-galaxy/zbus/) |
+| `zbus` | `6.11.0` | `MIT` | [https://github.com/z-galaxy/zbus/](https://github.com/z-galaxy/zbus/) |
 | `zbus-lockstep` | `0.5.2` | `MIT` | [https://github.com/luukvanderduim/zbus-lockstep](https://github.com/luukvanderduim/zbus-lockstep) |
 | `zbus-lockstep-macros` | `0.5.2` | `MIT` | [https://github.com/luukvanderduim/zbus-lockstep](https://github.com/luukvanderduim/zbus-lockstep) |
 | `zbus_macros` | `4.4.0` | `MIT` | [https://github.com/dbus2/zbus/](https://github.com/dbus2/zbus/) |
-| `zbus_macros` | `5.19.0` | `MIT` | [https://github.com/z-galaxy/zbus/](https://github.com/z-galaxy/zbus/) |
-| `zbus_macros` | `6.5.0` | `MIT` | [https://github.com/z-galaxy/zbus/](https://github.com/z-galaxy/zbus/) |
+| `zbus_macros` | `5.19.2` | `MIT` | [https://github.com/z-galaxy/zbus/](https://github.com/z-galaxy/zbus/) |
+| `zbus_macros` | `6.11.0` | `MIT` | [https://github.com/z-galaxy/zbus/](https://github.com/z-galaxy/zbus/) |
 | `zbus_names` | `3.0.0` | `MIT` | [https://github.com/dbus2/zbus/](https://github.com/dbus2/zbus/) |
 | `zbus_names` | `4.3.5` | `MIT` | [https://github.com/z-galaxy/zbus/](https://github.com/z-galaxy/zbus/) |
-| `zbus_utils` | `6.1.0` | `MIT` | [https://github.com/z-galaxy/zbus/](https://github.com/z-galaxy/zbus/) |
+| `zbus_utils` | `6.2.1` | `MIT` | [https://github.com/z-galaxy/zbus/](https://github.com/z-galaxy/zbus/) |
 | `zbus_xml` | `5.2.1` | `MIT` | [https://github.com/z-galaxy/zbus/](https://github.com/z-galaxy/zbus/) |
 | `zcheapstr` | `1.4.0` | `MIT` | [https://github.com/z-galaxy/zcheapstr/](https://github.com/z-galaxy/zcheapstr/) |
 | `zerocopy` | `0.8.66` | `BSD-2-Clause OR Apache-2.0 OR MIT` | [https://github.com/google/zerocopy](https://github.com/google/zerocopy) |
@@ -1040,16 +1042,17 @@ Packages whose effective licence requires an entry in `THIRD_PARTY_NOTICES.md`:
 | `zip` | `9.8.2` | `MIT` | [https://github.com/zip-rs/zip2](https://github.com/zip-rs/zip2) |
 | `zlib-rs` | `0.6.9` | `Zlib` | [https://github.com/trifectatechfoundation/zlib-rs](https://github.com/trifectatechfoundation/zlib-rs) |
 | `zmij` | `1.0.23` | `MIT` | [https://github.com/dtolnay/zmij](https://github.com/dtolnay/zmij) |
+| `zocket` | `0.3.0` | `MIT` | [https://github.com/z-galaxy/zocket](https://github.com/z-galaxy/zocket) |
 | `zopfli` | `0.8.4` | `Apache-2.0` | [https://github.com/zopfli-rs/zopfli](https://github.com/zopfli-rs/zopfli) |
-| `zruntime` | `0.2.4` | `MIT` | [https://github.com/z-galaxy/zruntime](https://github.com/z-galaxy/zruntime) |
+| `zruntime` | `0.3.1` | `MIT` | [https://github.com/z-galaxy/zruntime](https://github.com/z-galaxy/zruntime) |
 | `zune-core` | `0.5.3` | `MIT OR Apache-2.0 OR Zlib` | [https://github.com/etemesi254/zune-image](https://github.com/etemesi254/zune-image) |
 | `zune-jpeg` | `0.5.15` | `MIT OR Apache-2.0 OR Zlib` | [https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg](https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpeg) |
 | `zvariant` | `4.2.0` | `MIT` | [https://github.com/dbus2/zbus/](https://github.com/dbus2/zbus/) |
-| `zvariant` | `5.15.1` | `MIT` | [https://github.com/z-galaxy/zbus/](https://github.com/z-galaxy/zbus/) |
+| `zvariant` | `5.15.2` | `MIT` | [https://github.com/z-galaxy/zbus/](https://github.com/z-galaxy/zbus/) |
 | `zvariant_derive` | `4.2.0` | `MIT` | [https://github.com/dbus2/zbus/](https://github.com/dbus2/zbus/) |
 | `zvariant_derive` | `5.15.1` | `MIT` | [https://github.com/z-galaxy/zbus/](https://github.com/z-galaxy/zbus/) |
 | `zvariant_utils` | `2.1.0` | `MIT` | [https://github.com/dbus2/zbus/](https://github.com/dbus2/zbus/) |
-| `zvariant_utils` | `4.2.0` | `MIT` | [https://github.com/z-galaxy/zbus/](https://github.com/z-galaxy/zbus/) |
+| `zvariant_utils` | `4.2.1` | `MIT` | [https://github.com/z-galaxy/zbus/](https://github.com/z-galaxy/zbus/) |
 
 ## Desktop UI production dependencies
 

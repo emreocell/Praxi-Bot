@@ -184,6 +184,23 @@ async fn memory_bomb_is_stopped() {
 }
 
 #[tokio::test]
+async fn memory_bomb_in_a_queued_job_is_stopped() {
+    let limits = Limits {
+        memory_bytes: 8 * 1024 * 1024,
+        ..limits()
+    };
+    let code = "return await Promise.resolve().then(() => { \
+                const a = []; while (true) { a.push('x'.repeat(100000) + a.length); } });";
+    let err = ScriptRuntime::run(code, Arc::new(FakeHost), limits)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, ScriptError::MemoryLimitExceeded { .. }),
+        "{err:?}"
+    );
+}
+
+#[tokio::test]
 async fn huge_single_allocation_is_stopped() {
     let limits = Limits {
         memory_bytes: 8 * 1024 * 1024,

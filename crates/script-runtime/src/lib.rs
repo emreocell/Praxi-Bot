@@ -49,7 +49,7 @@ use parking_lot::Mutex;
 use rquickjs::context::intrinsic;
 use rquickjs::function::Async;
 use rquickjs::{
-    AsyncContext, AsyncRuntime, Ctx, Error as QjsError, Function, Object, Promise, Value,
+    AsyncContext, AsyncRuntime, Ctx, Error as QjsError, Function, JobError, Object, Promise, Value,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
@@ -583,6 +583,12 @@ impl ScriptRuntime {
         let oom = || ScriptError::MemoryLimitExceeded {
             limit_bytes: limits.memory_bytes,
         };
+        // A queued job that failed outright (not a rejected promise) ends the run: the
+        // script may have been waiting on the promise that job would have settled.
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(job) => Err(job_failure(&ctx, &job).await),
+        };
         let result_json = match outcome {
             Ok(s) => s,
             Err(Failure::Js(e)) if is_oom(&e.message) => return Err(oom()),
@@ -684,17 +690,28 @@ async fn execute(ctx: &Ctx<'_>, source: &str, state: &Arc<RunState>) -> Result<S
 fn classify(ctx: &Ctx<'_>, err: QjsError) -> Failure {
     match err {
         QjsError::Allocation => Failure::Oom,
-        QjsError::Exception => {
-            let thrown = ctx.catch();
-            let described = describe_exception(&thrown);
-            if thrown.is_null() || thrown.is_undefined() {
-                Failure::NullThrown(described)
-            } else {
-                Failure::Js(described)
-            }
-        }
+        QjsError::Exception => classify_thrown(&ctx.catch()),
         other => Failure::Internal(other.to_string()),
     }
+}
+
+/// The [`Failure`] for a value the script threw.
+fn classify_thrown(thrown: &Value<'_>) -> Failure {
+    let described = describe_exception(thrown);
+    if thrown.is_null() || thrown.is_undefined() {
+        Failure::NullThrown(described)
+    } else {
+        Failure::Js(described)
+    }
+}
+
+/// The [`Failure`] behind a failed queued job, read back from the runtime.
+async fn job_failure(ctx: &AsyncContext, job: &JobError) -> Failure {
+    ctx.with(|ctx| match job.into_value(&ctx) {
+        Ok(thrown) => classify_thrown(&thrown),
+        Err(e) => classify(&ctx, e),
+    })
+    .await
 }
 
 fn describe_exception(value: &Value<'_>) -> JsError {
