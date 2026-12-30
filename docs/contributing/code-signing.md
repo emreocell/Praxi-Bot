@@ -115,8 +115,9 @@ not check a `signCommand` into `tauri.conf.json`:
   **two-batch** flow:
   1. *Batch 1:* submit the compiled `bot-desktop.exe` and `bot-<triple>.exe` (plus any extracted
      uninstaller if signed outside NSIS) as a single signing batch and download the signed binaries.
-  2. *Bundle:* run `tauri bundle --bundles nsis` **without** `signCommand` to pack the signed
-     binaries into `*-setup.exe`.
+  2. *Bundle:* run `tauri bundle --bundles nsis --no-binary-patching` **without** `signCommand` to
+     pack the signed binaries into `*-setup.exe`. By default the bundler rewrites `bot-desktop.exe`
+     to record the bundle type, which would invalidate the Batch 1 signature.
   3. *Batch 2:* submit `*-setup.exe` for signing, download the signed installer, then run smoke
      tests, strict `verify-windows-signing.ps1`, updater minisign signing, `SHA256SUMS.txt`, and
      attestation.

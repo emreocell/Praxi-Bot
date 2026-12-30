@@ -294,11 +294,23 @@ class CodesignWorkflowPolicyTests(unittest.TestCase):
         self.assertIn("if: always() && env.PRAXI_REHEARSAL_CERT_THUMBPRINT != ''", cleanup)
         self.assertIn("Remove-Item", cleanup)
 
-        self.assertIn("scripts/release/verify-windows-signing.ps1", smoke)
-        self.assertIn("-AllowUntrustedRoot", smoke)
-        self.assertIn("-ExpectedThumbprint $env:PRAXI_REHEARSAL_CERT_THUMBPRINT", smoke)
-        self.assertIn("-ExpectUnsigned", smoke)
         self.assertIn("uninstall*.exe", smoke)
+
+        # Every shipped executable is checked, in both modes.
+        targets = smoke.split("$signedTargets = @(", 1)[1].split("\n          )\n", 1)[0]
+        for target in ("$installer.FullName", '"bot-desktop.exe"', "$sidecar.FullName", "$un.FullName"):
+            self.assertIn(target, targets)
+        modes = smoke.split("if ($env:PRAXI_CODESIGN_MODE -eq 'rehearsal') {", 1)[1]
+        rehearsal, off = modes.split("} elseif ($env:PRAXI_CODESIGN_MODE -eq 'off') {", 1)
+        off = off.split("} else {", 1)[0]
+        for branch in (rehearsal, off):
+            self.assertIn("scripts/release/verify-windows-signing.ps1", branch)
+            self.assertIn("@signedTargets", branch)
+        self.assertIn("-AllowUntrustedRoot", rehearsal)
+        self.assertIn("-ExpectedThumbprint $env:PRAXI_REHEARSAL_CERT_THUMBPRINT", rehearsal)
+        self.assertNotIn("-ExpectUnsigned", rehearsal)
+        self.assertIn("-ExpectUnsigned", off)
+        self.assertNotIn("-AllowUntrustedRoot", off)
 
     def test_arm64_workflow_has_no_codesigning_changes(self):
         arm = ARM64_WORKFLOW.read_text(encoding="utf-8")
@@ -403,7 +415,8 @@ class SignWindowsScriptTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.dir = Path(self.tmp.name)
+        # The GitHub Windows runner's TEMP is an 8.3 short path (RUNNER~1); the scripts report long paths.
+        self.dir = Path(self.tmp.name).resolve()
         self.dummy = self.dir / "sample.exe"
         self.dummy.write_bytes(b"MZdummy")
         self.signtool_log = self.dir / "signtool.log"
@@ -526,7 +539,7 @@ class VerifyWindowsSigningScriptTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.dir = Path(self.tmp.name)
+        self.dir = Path(self.tmp.name).resolve()
 
     def run_verify(self, *args):
         return subprocess.run(
