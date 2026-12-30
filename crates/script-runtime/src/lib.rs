@@ -543,8 +543,18 @@ impl ScriptRuntime {
         // same line numbers as the submitted source.
         let source = format!("(async () => {{{code}\n}})()");
         let work = {
-            let state = Arc::clone(&state);
-            ctx.async_with(async move |ctx| execute(&ctx, &source, &state).await)
+            let (ctx, state) = (&ctx, Arc::clone(&state));
+            async move {
+                let run = ctx.async_with(async move |ctx| execute(&ctx, &source, &state).await);
+                match run.await {
+                    Ok(outcome) => outcome,
+                    // A queued job that failed outright (not a rejected promise) ends the run:
+                    // the script may have been waiting on the promise that job would have
+                    // settled. Its error is read in here because that can run the script's own
+                    // getters, which the limits below must cover.
+                    Err(job) => Err(job_failure(ctx, &job).await),
+                }
+            }
         };
         // The compute clock runs while this future is polled (JavaScript runs
         // inside the poll) and stops between polls (the script is awaiting).
@@ -582,12 +592,6 @@ impl ScriptRuntime {
         }
         let oom = || ScriptError::MemoryLimitExceeded {
             limit_bytes: limits.memory_bytes,
-        };
-        // A queued job that failed outright (not a rejected promise) ends the run: the
-        // script may have been waiting on the promise that job would have settled.
-        let outcome = match outcome {
-            Ok(outcome) => outcome,
-            Err(job) => Err(job_failure(&ctx, &job).await),
         };
         let result_json = match outcome {
             Ok(s) => s,
