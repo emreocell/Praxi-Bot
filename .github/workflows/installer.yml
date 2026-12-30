@@ -12,7 +12,11 @@ on:
       - "scripts/release/collect_sbom.py"
       - "scripts/release/verify-windows.ps1"
       - "scripts/release/update_manifest.py"
+      - "scripts/release/windows_codesign.py"
+      - "scripts/release/sign-windows.ps1"
+      - "scripts/release/verify-windows-signing.ps1"
       - "scripts/tests/test_windows_release.py"
+      - "scripts/tests/test_windows_codesign.py"
       - "scripts/tests/test_windows_arm64.py"
       - "scripts/tests/test_update_manifest.py"
       - ".github/workflows/installer.yml"
@@ -24,7 +28,7 @@ on:
     - cron: "0 4 * * 1" # weekly, Mondays 04:00 UTC
 
 # Nothing is granted by default. Each job asks for exactly what it needs:
-#   windows-installer  contents: read                                   (builds; holds the signing secrets)
+#   windows-installer  contents: read                                   (builds; holds the updater secret on tags; no code-signing secrets)
 #   attest             contents: read, id-token: write, attestations: write   (no secrets, no build)
 #   attach-to-release  contents: write                                  (no checkout, no build, no secrets)
 permissions: {}
@@ -59,7 +63,11 @@ jobs:
 
       - name: Check the release supply-chain policy (pinned actions, job permissions, SBOM, verifier)
         shell: pwsh
-        run: python -B -m unittest discover -s scripts/tests -p test_windows_release.py -v
+        run: |
+          python -B -m unittest discover -s scripts/tests -p test_windows_release.py -v
+          if ($LASTEXITCODE -ne 0) { throw "test_windows_release.py failed" }
+          python -B -m unittest discover -s scripts/tests -p test_windows_codesign.py -v
+          if ($LASTEXITCODE -ne 0) { throw "test_windows_codesign.py failed" }
 
       - name: Check the branded installer assets are current
         shell: pwsh
@@ -112,6 +120,27 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "tauri.conf.json is not ready for a signed release (see the message above)" }
           "PRAXI_UPDATER_MODE=$mode" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 
+      # Windows Authenticode code signing (docs/contributing/code-signing.md).
+      # Tag builds default to unsigned (`off`) while WINDOWS_CODE_SIGNING is unset or 'false', and
+      # fail closed if WINDOWS_CODE_SIGNING is 'true' before a signing provider is wired in a
+      # dedicated tag-only job behind a protected environment. Non-tag runs (PRs, weekly, manual
+      # branch runs) rehearse the split build/bundle/verify pipeline with an ephemeral self-signed
+      # certificate and never touch real signing credentials.
+      - name: Check the Windows code-signing configuration and mode
+        shell: pwsh
+        env:
+          WINDOWS_CODE_SIGNING: ${{ vars.WINDOWS_CODE_SIGNING }}
+        run: |
+          python -B scripts/release/windows_codesign.py check-config --config apps/desktop/tauri.conf.json
+          if ($LASTEXITCODE -ne 0) { throw "tauri.conf.json failed Windows code-signing policy check" }
+          python -B scripts/release/windows_codesign.py resolve `
+            "--ref-type=$env:GITHUB_REF_TYPE" `
+            "--event-name=$env:GITHUB_EVENT_NAME" `
+            "--enabled=$env:WINDOWS_CODE_SIGNING" `
+            "--github-env=$env:GITHUB_ENV" `
+            "--summary=$env:GITHUB_STEP_SUMMARY"
+          if ($LASTEXITCODE -ne 0) { throw "Windows code-signing mode check failed (see message above)" }
+
       # rust-toolchain.toml pins channel = "stable" (+ rustfmt, clippy); rustup
       # honours it automatically once this installs stable.
       - name: Install Rust toolchain
@@ -148,7 +177,7 @@ jobs:
       # (npm packages the UI needs at runtime, from pnpm-lock.yaml). Generated before the long
       # build so a broken SBOM fails fast. Published with the release; see docs/guide/verify-download.md.
       - name: Install cargo-cyclonedx
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         with:
           tool: cargo-cyclonedx@0.5.10
 
@@ -179,28 +208,10 @@ jobs:
           Copy-Item "target/release/bot.exe" "apps/desktop/binaries/bot-$triple.exe" -Force
           if ((Get-Item "apps/desktop/binaries/bot-$triple.exe").Length -le 0) { throw "sidecar is empty" }
 
-      # DISABLED until a code-signing certificate exists. To enable: add the
-      # secrets below, set `if: true`, and make sure the thumbprint is applied
-      # (e.g. via bundle.windows.certificateThumbprint or a signCommand).
-      - name: Import signing certificate (disabled, no certificate yet)
-        # Turns on when the owner sets the repo variable WINDOWS_CODE_SIGNING to 'true'.
-        if: ${{ vars.WINDOWS_CODE_SIGNING == 'true' }}
-        shell: pwsh
-        env:
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
-        run: |
-          $pfx = Join-Path $env:RUNNER_TEMP "cert.pfx"
-          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
-          $pw = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
-          $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $pw
-          Remove-Item $pfx
-          "WINDOWS_CERTIFICATE_THUMBPRINT=$($cert.Thumbprint)" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-
-      # The installer is built WITHOUT the signing key: the private key is only given to the signing
-      # step below, never to the build scripts of the dependencies. The app trusts the public key in
-      # tauri.conf.json; a rehearsal build trusts its throwaway key instead.
-      - name: Build installer
+      # The desktop binary is built WITHOUT any updater or code-signing credentials: private keys
+      # never enter build scripts or Cargo/pnpm dependencies. The app trusts the updater public key
+      # in tauri.conf.json; a rehearsal build trusts its throwaway key instead.
+      - name: Build desktop binary
         shell: pwsh
         run: |
           # Keep the prerelease suffix in the app version and signed update metadata.
@@ -214,7 +225,73 @@ jobs:
           }
           $desktopConfigPath = Join-Path $env:RUNNER_TEMP 'praxi-desktop-build.json'
           $desktopConfig | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $desktopConfigPath -Encoding utf8
-          pnpm build:desktop --config $desktopConfigPath
+          pnpm build:desktop --no-bundle --config $desktopConfigPath
+          if ($LASTEXITCODE -ne 0) { throw "desktop build failed with exit code $LASTEXITCODE" }
+
+      - name: Create a throwaway code-signing certificate (rehearsal, not a release)
+        if: env.PRAXI_CODESIGN_MODE == 'rehearsal'
+        shell: pwsh
+        run: |
+          $cert = New-SelfSignedCertificate `
+            -Type CodeSigningCert `
+            -Subject 'CN=Praxi-Bot Rehearsal (UNTRUSTED)' `
+            -CertStoreLocation 'Cert:\CurrentUser\My' `
+            -KeyAlgorithm RSA `
+            -KeyLength 2048 `
+            -HashAlgorithm SHA256 `
+            -NotAfter (Get-Date).AddDays(1)
+          $logPath = Join-Path $env:RUNNER_TEMP 'codesign-rehearsal.log'
+          "PRAXI_REHEARSAL_CERT_THUMBPRINT=$($cert.Thumbprint)" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "PRAXI_CODESIGN_LOG=$logPath" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          Write-Host "::notice::Rehearsal: created ephemeral self-signed certificate $($cert.Thumbprint) (untrusted, not a release certificate)."
+
+      # Bundles the already-built desktop binary and sidecar into the NSIS installer.
+      # No signCommand is checked into tauri.conf.json: rehearsal injects a temporary runtime
+      # overlay; production signing is not wired yet (and an asynchronous batch provider such as
+      # SignPath may sign outside signCommand altogether). See docs/contributing/code-signing.md.
+      - name: Bundle NSIS installer
+        shell: pwsh
+        run: |
+          $bundleConfig = @{}
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $bundleConfig.version = $env:GITHUB_REF_NAME.Substring(1)
+          }
+          if ($env:PRAXI_CODESIGN_MODE -eq 'rehearsal') {
+            $signScript = ((Resolve-Path -LiteralPath 'scripts/release/sign-windows.ps1').Path) -replace '\\', '/'
+            # Sign the staged sidecar explicitly before bundling so both the attested standalone
+            # bot-<triple>.exe and the installed bot.exe carry the signature even if a bundler
+            # version skips externalBin entries.
+            $stagedSidecar = Get-ChildItem 'apps/desktop/binaries' -Filter 'bot-*.exe' | Select-Object -First 1
+            if (-not $stagedSidecar) { throw 'No staged bot sidecar found in apps/desktop/binaries' }
+            & pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $signScript -Mode rehearsal $stagedSidecar.FullName
+            if ($LASTEXITCODE -ne 0) { throw "sidecar rehearsal signing failed with exit code $LASTEXITCODE" }
+            $bundleConfig.bundle = @{
+              windows = @{
+                signCommand = @{
+                  cmd  = 'pwsh'
+                  args = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $signScript, '-Mode', 'rehearsal', '%1')
+                }
+              }
+            }
+          }
+          $bundleConfigPath = Join-Path $env:RUNNER_TEMP 'praxi-desktop-bundle.json'
+          $bundleConfig | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $bundleConfigPath -Encoding utf8
+          pnpm exec tauri bundle --bundles nsis --config $bundleConfigPath
+          if ($LASTEXITCODE -ne 0) { throw "NSIS bundling failed with exit code $LASTEXITCODE" }
+          if ($env:PRAXI_CODESIGN_LOG -and (Test-Path -LiteralPath $env:PRAXI_CODESIGN_LOG)) {
+            Write-Host "Rehearsal signCommand invocations:"
+            Get-Content -LiteralPath $env:PRAXI_CODESIGN_LOG | ForEach-Object { Write-Host "  $_" }
+          }
+
+      - name: Remove throwaway code-signing certificate (rehearsal cleanup)
+        if: always() && env.PRAXI_REHEARSAL_CERT_THUMBPRINT != ''
+        shell: pwsh
+        run: |
+          $certPath = "Cert:\CurrentUser\My\$($env:PRAXI_REHEARSAL_CERT_THUMBPRINT)"
+          if (Test-Path -LiteralPath $certPath) {
+            Remove-Item -LiteralPath $certPath -Force
+            Write-Host "Removed ephemeral rehearsal certificate $($env:PRAXI_REHEARSAL_CERT_THUMBPRINT)."
+          }
 
       - name: Smoke test installer
         shell: pwsh
@@ -250,7 +327,32 @@ jobs:
           if ($builtHash -ne $installedHash) { throw "the installed sidecar differs from the built sidecar" }
 
           $un = Get-ChildItem $dest -Filter "uninstall*.exe" | Select-Object -First 1
-          if ($un) { Start-Process -FilePath $un.FullName -ArgumentList "/S" -Wait }
+          if (-not $un) { throw "uninstall.exe missing from install dir" }
+
+          $signedTargets = @(
+            $installer.FullName,
+            (Join-Path $dest "bot-desktop.exe"),
+            $sidecar.FullName,
+            $un.FullName
+          )
+          if ($env:PRAXI_CODESIGN_MODE -eq 'rehearsal') {
+            & pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ./scripts/release/verify-windows-signing.ps1 `
+              -AllowUntrustedRoot `
+              -AllowNoTimestamp `
+              -ExpectedThumbprint $env:PRAXI_REHEARSAL_CERT_THUMBPRINT `
+              -ExpectedSubject 'CN=Praxi-Bot Rehearsal (UNTRUSTED)' `
+              @signedTargets
+            if ($LASTEXITCODE -ne 0) { throw "rehearsal Authenticode verification failed with exit code $LASTEXITCODE" }
+          } elseif ($env:PRAXI_CODESIGN_MODE -eq 'off') {
+            & pwsh -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ./scripts/release/verify-windows-signing.ps1 `
+              -ExpectUnsigned `
+              @signedTargets
+            if ($LASTEXITCODE -ne 0) { throw "unsigned release verification failed with exit code $LASTEXITCODE" }
+          } else {
+            throw "Unexpected PRAXI_CODESIGN_MODE '$($env:PRAXI_CODESIGN_MODE)' during installer smoke test"
+          }
+
+          Start-Process -FilePath $un.FullName -ArgumentList "/S" -Wait
 
       # The "for everyone" install (the Advanced options choice) uses /ALLUSERS when run silently. The
       # runner is an administrator, so this checks the machine-wide registration and its removal.
@@ -336,6 +438,7 @@ jobs:
           # What this build ran on, so that someone who wants to rebuild knows the inputs.
           # (Tool versions are not pinned: see "Can I rebuild it myself?" in docs/guide/verify-download.md.)
           $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { '(not a tag build)' }
+          $codesignNote = if ($env:PRAXI_CODESIGN_MODE -eq 'rehearsal') { 'rehearsal (ephemeral self-signed, untrusted)' } else { 'off (unsigned)' }
           $info = @(
             "Praxi-Bot Windows build",
             "release tag : $tag",
@@ -343,6 +446,7 @@ jobs:
             "commit      : $env:GITHUB_SHA",
             "workflow run: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID",
             "runner image: $env:ImageOS $env:ImageVersion",
+            "code-signing: $codesignNote",
             "rustc       : $(rustc -V)",
             "cargo       : $(cargo -V)",
             "node        : $(node -v)",

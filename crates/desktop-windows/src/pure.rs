@@ -1223,7 +1223,7 @@ mod key_properties {
             }
         }
 
-        /// F1 through F24 map to Win32 VK_F1..=VK_F24 (0x70..=0x87), and out-of-range numbers are rejected.
+        /// F1 through F24 map to Win32 `VK_F1..=VK_F24` (0x70..=0x87), and out-of-range numbers are rejected.
         #[test]
         fn function_key_range(
             prefix in select(&['f', 'F'][..]),
@@ -1239,7 +1239,7 @@ mod key_properties {
             prop_assert_eq!(parse_key(&input), None, "input: {:?}", input);
         }
 
-        /// ASCII letters map to VK_A..=VK_Z (0x41..=0x5A) and digits map to VK_0..=VK_9 (0x30..=0x39).
+        /// ASCII letters map to `VK_A..=VK_Z` (0x41..=0x5A) and digits map to `VK_0..=VK_9` (0x30..=0x39).
         #[test]
         fn ascii_letters_and_digits(letter in b'a'..=b'z', digit in b'0'..=b'9') {
             let vk_letter = 0x41 + u16::from(letter - b'a');

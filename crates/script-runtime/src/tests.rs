@@ -184,6 +184,40 @@ async fn memory_bomb_is_stopped() {
 }
 
 #[tokio::test]
+async fn memory_bomb_in_a_queued_job_is_stopped() {
+    let limits = Limits {
+        memory_bytes: 8 * 1024 * 1024,
+        ..limits()
+    };
+    let code = "return await Promise.resolve().then(() => { \
+                const a = []; while (true) { a.push('x'.repeat(100000) + a.length); } });";
+    let err = ScriptRuntime::run(code, Arc::new(FakeHost), limits)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, ScriptError::MemoryLimitExceeded { .. }),
+        "{err:?}"
+    );
+}
+
+#[tokio::test]
+async fn reading_the_error_of_a_failed_job_spends_the_compute_budget() {
+    let limits = Limits {
+        cpu_timeout: Duration::from_millis(300),
+        total_timeout: Duration::from_secs(5),
+        ..Limits::default()
+    };
+    let started = Instant::now();
+    let code = "queueMicrotask(() => { throw { get message() { while (true) {} } }; }); \
+                await new Promise(() => {});";
+    let err = ScriptRuntime::run(code, Arc::new(FakeHost), limits)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ScriptError::CpuTimeout(_)), "{err:?}");
+    assert!(started.elapsed() < Duration::from_secs(4));
+}
+
+#[tokio::test]
 async fn huge_single_allocation_is_stopped() {
     let limits = Limits {
         memory_bytes: 8 * 1024 * 1024,

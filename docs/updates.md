@@ -84,6 +84,9 @@ build. If you want GitHub to enforce that as well, store the secret in an enviro
 4. Add `environment: <name>` to the signing job. That job also runs for pull requests and the weekly
    build, which the tag-only environment would block, so the signing has to be split into its own
    tag-only job first. This is not done yet: until then keep the secret as a repository secret.
+   The same tag-only protected-environment job prerequisite applies before adding any real Windows
+   Authenticode code-signing credentials (see
+   [Windows code signing](contributing/code-signing.md#before-adding-any-real-signing-credential)).
 
 Replacing the public key later is possible (`-Replace`) but only makes sense together with a
 release that every install can still verify, because installed copies only trust the key they were

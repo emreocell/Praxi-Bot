@@ -88,16 +88,17 @@ class InstallerWorkflowPolicy(unittest.TestCase):
 
     @unittest.skipUnless(PWSH, "PowerShell (pwsh) is not installed")
     def test_preview_build_keeps_the_full_release_version_for_signed_updates(self):
-        script = self.step_script("Build installer")
+        script = self.step_script("Build desktop binary")
         # Exercise the actual workflow script, replacing only the expensive build command.
         stub = """
 function pnpm {
     param([Parameter(ValueFromRemainingArguments=$true)][string[]]$BuildArgs)
-    if ($BuildArgs.Count -ne 3 -or $BuildArgs[0] -ne 'build:desktop' -or $BuildArgs[1] -ne '--config') {
-        throw 'Expected desktop build with a configuration file'
+    if ($BuildArgs.Count -ne 4 -or $BuildArgs[0] -ne 'build:desktop' -or $BuildArgs[1] -ne '--no-bundle' -or $BuildArgs[2] -ne '--config') {
+        throw 'Expected desktop build with --no-bundle and a configuration file'
     }
-    $config = Get-Content -Raw -LiteralPath $BuildArgs[2] | ConvertFrom-Json
+    $config = Get-Content -Raw -LiteralPath $BuildArgs[3] | ConvertFrom-Json
     Write-Output ('CONFIG=' + ($config | ConvertTo-Json -Compress -Depth 4))
+    $global:LASTEXITCODE = 0
 }
 """
         with tempfile.TemporaryDirectory() as tmp:
@@ -108,15 +109,20 @@ function pnpm {
             self.assertEqual(config["version"], "0.1.0-alpha.2")
             # A release build trusts the public key of tauri.conf.json, never one handed in at build time.
             self.assertNotIn("plugins", config)
+            self.assertNotIn("bundle", config)
 
     @unittest.skipUnless(PWSH, "PowerShell (pwsh) is not installed")
     def test_a_rehearsal_build_trusts_only_its_throwaway_key(self):
-        script = self.step_script("Build installer")
+        script = self.step_script("Build desktop binary")
         stub = """
 function pnpm {
     param([Parameter(ValueFromRemainingArguments=$true)][string[]]$BuildArgs)
-    $config = Get-Content -Raw -LiteralPath $BuildArgs[2] | ConvertFrom-Json
+    if ($BuildArgs.Count -ne 4 -or $BuildArgs[0] -ne 'build:desktop' -or $BuildArgs[1] -ne '--no-bundle' -or $BuildArgs[2] -ne '--config') {
+        throw 'Expected desktop build with --no-bundle and a configuration file'
+    }
+    $config = Get-Content -Raw -LiteralPath $BuildArgs[3] | ConvertFrom-Json
     Write-Output ('CONFIG=' + ($config | ConvertTo-Json -Compress -Depth 4))
+    $global:LASTEXITCODE = 0
 }
 """
         with tempfile.TemporaryDirectory() as tmp:
@@ -129,12 +135,16 @@ function pnpm {
             config = json.loads(next(line[7:] for line in result.stdout.splitlines() if line.startswith("CONFIG=")))
             self.assertEqual(config["plugins"]["updater"]["pubkey"], FIXTURES["pub_b"])
             self.assertNotIn("version", config)
+            self.assertNotIn("bundle", config)
 
     def test_the_build_never_sees_the_signing_key_and_real_secrets_are_for_tags_only(self):
-        build = self.step_text("Build installer")
+        build = self.step_text("Build desktop binary")
         self.assertNotIn("secrets.", build)
         self.assertNotIn("TAURI_SIGNING", build)
+        self.assertNotIn("signCommand", build)
+        self.assertNotIn("PRAXI_REHEARSAL_CERT", build)
         self.assertNotIn("createUpdaterArtifacts", self.text)
+        self.assertNotIn("WINDOWS_CERTIFICATE", self.text)
         for name in ("Sign the installer and write the update feed (latest.json)",):
             step = self.step_text(name)
             for secret in ("TAURI_SIGNING_PRIVATE_KEY", "TAURI_SIGNING_PRIVATE_KEY_PASSWORD"):
@@ -144,12 +154,15 @@ function pnpm {
         self.assertIn("secrets.TAURI_SIGNING_PRIVATE_KEY != ''", early)
         self.assertEqual(
             set(re.findall(r"secrets\.([A-Z_]+)", self.text)),
-            {"TAURI_SIGNING_PRIVATE_KEY", "TAURI_SIGNING_PRIVATE_KEY_PASSWORD",
-             "WINDOWS_CERTIFICATE", "WINDOWS_CERTIFICATE_PASSWORD"},
+            {"TAURI_SIGNING_PRIVATE_KEY", "TAURI_SIGNING_PRIVATE_KEY_PASSWORD"},
         )
 
     def test_the_updater_check_runs_before_the_long_build_and_the_signing_step_can_be_skipped(self):
-        self.assertLess(self.text.index("Check the updater configuration"), self.text.index("- name: Build installer"))
+        self.assertLess(self.text.index("Check the updater configuration"), self.text.index("- name: Build desktop binary"))
+        self.assertLess(
+            self.text.index("Check the Windows code-signing configuration and mode"),
+            self.text.index("- name: Build desktop binary"),
+        )
         sign = self.step_text("Sign the installer and write the update feed (latest.json)")
         self.assertIn("if: env.PRAXI_UPDATER_MODE != 'off'", sign)
         # The release files are assembled with or without the feed.

@@ -316,7 +316,7 @@ fn check_entity_ids(v: &Value, what: &str) -> Result<(), HaError> {
     match v {
         Value::Null => Ok(()),
         Value::String(s) if one(s) => Ok(()),
-        Value::Array(a) if a.iter().all(|e| e.as_str().is_some_and(&one)) => Ok(()),
+        Value::Array(a) if a.iter().all(|e| e.as_str().is_some_and(one)) => Ok(()),
         _ => Err(bad()),
     }
 }

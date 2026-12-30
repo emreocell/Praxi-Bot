@@ -562,12 +562,11 @@ fn shell_payload(program: &str, args: &[String]) -> Option<String> {
             arg.starts_with('-') && !arg.starts_with("--") && arg.contains('c')
         } else if program == "cmd" {
             arg.eq_ignore_ascii_case("/c") || arg.eq_ignore_ascii_case("/k")
-        } else if POWERSHELL_HOSTS.contains(&program) {
-            arg.len() >= 2
+        } else {
+            POWERSHELL_HOSTS.contains(&program)
+                && arg.len() >= 2
                 && arg.starts_with('-')
                 && "command".starts_with(&arg[1..].to_ascii_lowercase())
-        } else {
-            false
         }
     };
     let idx = args.iter().position(|a| runs_command(a))?;

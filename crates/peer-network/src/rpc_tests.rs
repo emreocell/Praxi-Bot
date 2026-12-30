@@ -1,6 +1,6 @@
 //! Hermetic RPC regression tests: in-memory streams and paused Tokio time.
 
-use std::pin::Pin;
+use std::pin::{Pin, pin};
 use std::sync::atomic::{AtomicU32, AtomicUsize};
 use std::task::{Context, Poll, Waker};
 
@@ -267,7 +267,7 @@ async fn server_uses_one_deadline_for_read_handle_and_nonreading_peer() {
     };
     let (stream, mut remote) = memory_stream(1024);
     let (stream, admission) = admit(stream, &local, &global).unwrap();
-    let mut work = Box::pin(handle_stream(
+    let mut work = pin!(handle_stream(
         stream,
         &peer,
         &handler,
@@ -311,7 +311,7 @@ async fn server_delivery_ack_also_has_a_deadline() {
     .await
     .unwrap();
     let (stream, admission) = admit(stream, &local, &global).unwrap();
-    let mut work = Box::pin(handle_stream(
+    let mut work = pin!(handle_stream(
         stream,
         &peer,
         &handler,
@@ -341,7 +341,7 @@ async fn method_caps_reject_before_the_handler() {
     .await
     .unwrap();
     let (stream, admission) = admit(stream, &local, &global).unwrap();
-    let mut work = Box::pin(handle_stream(
+    let mut work = pin!(handle_stream(
         stream,
         &peer,
         &handler,
@@ -389,7 +389,7 @@ async fn client_deadline_includes_connection_lock_dial_and_open() {
     let guard = connection_lock.lock().await;
     let phases = AtomicUsize::new(0);
     let cancel = CancellationToken::new();
-    let mut work = Box::pin(exchange(
+    let mut work = pin!(exchange(
         request("test", Value::Null),
         deadline(Duration::from_secs(10)).unwrap(),
         &cancel,
@@ -429,7 +429,7 @@ async fn cancellation_interrupts_connection_wait_without_writing() {
     let connection_lock = Mutex::new(());
     let _guard = connection_lock.lock().await;
     let cancel = CancellationToken::new();
-    let mut work = Box::pin(exchange(
+    let mut work = pin!(exchange(
         request("test", Value::Null),
         deadline(Duration::from_secs(10)).unwrap(),
         &cancel,
@@ -452,7 +452,7 @@ async fn nonreading_peer_times_out_and_both_halves_are_reset() {
     // Capacity one stalls during the four-byte header, before response read.
     let (send, recv, remote) = memory_halves(1);
     let cancel = CancellationToken::new();
-    let mut work = Box::pin(exchange(
+    let mut work = pin!(exchange(
         request("test", Value::Null),
         deadline(Duration::from_secs(10)).unwrap(),
         &cancel,
@@ -497,7 +497,7 @@ async fn cancellation_and_dropping_call_reset_both_halves() {
 async fn response_read_uses_time_remaining_after_open() {
     let (send, recv, remote) = memory_halves(1024);
     let cancel = CancellationToken::new();
-    let mut work = Box::pin(exchange(
+    let mut work = pin!(exchange(
         request("test", Value::Null),
         deadline(Duration::from_secs(10)).unwrap(),
         &cancel,
