@@ -115,7 +115,7 @@ pub fn forecast_usd(status: &SpendStatus, now_ms: i64) -> Option<f64> {
     let elapsed = (now_ms - status.month_start_ms) as f64;
     let total = (status.month_end_ms - status.month_start_ms) as f64;
     (elapsed >= MIN_FORECAST_ELAPSED_MS as f64 && total > 0.0 && status.spent_usd > 0.0)
-        .then(|| status.spent_usd / elapsed * total)
+        .then_some(status.spent_usd / elapsed * total)
 }
 
 /// Month-to-date spend of `user` from the usage ledger.
