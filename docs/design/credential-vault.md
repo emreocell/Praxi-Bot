@@ -4,6 +4,16 @@ Status: **proposed**, not agreed. Tracks
 [#218](https://github.com/emreocell/Praxi-Bot/issues/218).
 Checked against `main` at `1bcf56ddb65d1fbc591d6ec5f5a696e08835e9a7`.
 
+Decision record: on 31 Dec 2026 the maintainer agreed the #219 first
+tranche as three separate PRs, subject to the decisions recorded in
+sections 3.1, 3.2, 3.3, 4 and 5.2 (questions 1, 4, 6 and 7 in
+part; question 4 is only the no-silent-widening constraint),
+from the maintainer's #219 comment of 31 Dec 2026.
+That is not blanket approval of every proposal in this document. The
+maintainer will review this RFC update and the Windows storage PR
+before approving the later implementation slices, so the status above
+stays **proposed**, not agreed, until that review is done.
+
 Related: [secret-request.md](secret-request.md),
 [threat-model.md](threat-model.md),
 [secret-detection.md](secret-detection.md), [security
@@ -291,6 +301,13 @@ TOTP is part of a login, not a separate kind. `other` stays for compatibility,
 but the Rust/OpenAPI schema descriptions (and any UI copy) should stop
 suggesting it for payment card data or PINs.
 
+First tranche (#219, decided 31 Dec 2026): `login`, `api_key` and `note`,
+plus `other` for compatibility. Owner-created TOTP and SSH stay outside
+that tranche. An unsupported `ssh_key` entry must be refused rather than
+partially implemented, and the new entry types stay unavailable in MCP
+server mode until #220 has the relevant canary coverage. The `ssh_key`
+row above is future design only, not first-tranche scope.
+
 Once `note` and `ssh_key` exist, kind becomes a security property. The daemon
 must
 check it in every read path, not only in the UI.
@@ -315,14 +332,20 @@ The existing `note` metadata field remains a plaintext owner comment. The UI
 must
 say so and must not present it as a secure note.
 
+Username visibility is decided for the first tranche: a username is shown
+to an authorised bot by default, with an explicit per-entry
+**username is secret** setting. A secret-marked username is secret
+material (above) and must never appear in model-visible outputs or logs.
+
 ### 3.3 Storage format
 
-Proposed metadata version 3:
+Metadata version 3 is decided for the first tranche. Proposed shape:
 
 ```text
 Entry {
   kind
   payload_version        # absent or 0 = existing raw value
+  entry_id               # opaque, immutable; section 3.7
   site_name, login_id?, owner_comment
   origins[], programs[], bot_ids[]
   mode                   # ask | remembered
@@ -331,18 +354,43 @@ Entry {
 }
 
 Grant {
-  id, entry, bot_id, origin, kind
+  id, entry, bot_id, verified_origin_or_program, kind
   created_at_ms, expires_at_ms?
 }
 ```
 
 - Existing raw values stay readable. The daemon uses `payload_version` and
 never
-  guesses the format from the value.
+  guesses the format from the value. Payload versions are explicit.
 - A typed entry is one versioned payload, so its fields change together.
 - Until migrated, a TOTP seed stays under `fill/__totp/<name>`.
-- Unknown kinds, payload versions and metadata versions fail closed.
+- Unknown kinds, payload versions and metadata versions are rejected and
+  fail closed.
 - Size limits are checked against the active backend before any write.
+- An empty `bot_ids` list means no bot has access.
+- Ask-every-time is the default. A remembered approval must be scoped to
+  one specific bot, entry, verified origin or program, and an expiry. It
+  must not bypass the additional approval required after untrusted
+  content, and existing standing grants must not silently widen to other
+  bots.
+- That expiry is required on any remembered approval, including one stored
+  as a browser-origin Grant. `expires_at_ms` stays optional in the Grant
+  shape only so that this decision does not invent an expiry for a
+  standing grant that already exists. Question 4 still chooses what
+  happens to those. A program as
+  `verified_origin_or_program` is not settled while section 5.1 item 6
+  and section 1.3 keep desktop programs off standing grants.
+
+Windows storage is decided for the first tranche and comes first, before
+typed entries: a randomly generated 256-bit key protected by Windows
+Credential Manager, with vault values in a separate versioned encrypted
+file (not `secrets.enc`), owner-only permissions and durable atomic
+replacement. A missing key, an invalid file or a decryption failure must
+fail closed without replacing the vault with an empty one. The actual
+Praxi backend must be validated end to end with generated values,
+including migration, interrupted writes, key loss and rollback, before
+moving on to typed entries; the direct Win32 probe in section 1.8 alone
+is not sufficient.
 
 ### 3.4 Migration and rollback
 
@@ -558,18 +606,19 @@ identifier.
 
 | Issue | What this design settles | Decision still needed |
 |---|---|---|
-| [#219](https://github.com/emreocell/Praxi-Bot/issues/219) entry types | Kinds, secret fields, versioned payload, migration, bot-scoped grants | Windows storage for large values; username visibility; whether SSH is in the first release |
+| [#219](https://github.com/emreocell/Praxi-Bot/issues/219) entry types | Three-PR first tranche decided 31 Dec 2026: (1) Windows storage (random 256-bit Credential Manager key, separate versioned encrypted file, fail closed, end-to-end backend validation), (2) metadata v3 with `login`/`api_key`/`note` plus `other`, explicit payload versions, username shown by default with a per-entry secret setting, (3) per-entry rules (empty `bot_ids` means nobody, ask-every-time default, remembered approval scoped to bot, entry, verified origin/program and expiry, never bypassing the extra approval after untrusted content). TOTP and SSH are outside the tranche, `ssh_key` is refused, and new types stay out of MCP server mode until the #220 canary exists | Maintainer review of this RFC update and of the Windows storage PR before the later slices are approved; remaining trade-offs in section 5.4 |
 | [#222](https://github.com/emreocell/Praxi-Bot/issues/222) audit log | Two linked records, opaque `entry_id` (including new `fill_secret.*` and `fill_grant.*` management records alongside metadata v3, historical rows untouched), fail-closed writes, bounded refusal aggregation with crash-loss and overflow handling, verified program IDs (no paths, args, window titles or basename-only trust), local-owner-only vault audit read/export initially (preserving remote host admin access to non-vault audit records, excluding vault metadata, returning `403` on explicit vault queries and preventing indirect metadata leaks via counts, pagination, verify or other read paths), indefinite first-release retention in `audit_log`, proposed `vault` filters | Formal #218 RFC review and agreement before implementation (no remaining #222 design open questions; archive or rotation only after measuring real growth) |
 | [#223](https://github.com/emreocell/Praxi-Bot/issues/223) role-based autofill | Use sequence, places, leak channels, refusal when masking is impossible | Tool shape; desktop screenshot policy; whether TOTP is a later step |
 | [#224](https://github.com/emreocell/Praxi-Bot/issues/224) import and export | Safe defaults, encrypted-only export, restore rules | First formats; KeePass dependency; relationship to `bot backup` |
 
 Notes for each issue:
 
-- **#219** should start with `login`, `api_key` and `note`. Owner-created TOTP
-can
-  reuse the existing code. SSH should be separate because it needs an agent,
-remote
-  verification and a Windows design.
+- **#219** first tranche is the three separate, reviewable PRs above, in
+  that order, each with migration, failure and leakage tests. Owner-created
+  TOTP can reuse the existing code later. SSH should be separate because it
+  needs an agent, remote verification and a Windows design. The later
+  slices are not approved until the maintainer has reviewed this RFC
+  update and the Windows storage PR.
 - **#222** reuses `audit_log` and extends the audit routes and viewer with a
   `vault` filter rather than adding a second log. No implementation starts
   before the #218 RFC is reviewed and agreed; once agreed, #222 lands in two
@@ -586,9 +635,13 @@ masking.
 
 Suggested order:
 
-1. Fix the Windows size limit. The direct Win32 probe is done; end-to-end
-   validation through Praxi and the replacement backend remains.
-2. Add metadata version 3 and typed entries.
+1. Fix the Windows size limit (#219 slice 1). The direct Win32 probe is
+   done; end-to-end validation through the actual Praxi backend, including
+   migration, interrupted writes, key loss and rollback, is part of that
+   PR and must pass before typed entries.
+2. Add metadata version 3 and typed entries (#219 slice 2), then per-entry
+   rules (#219 slice 3), once the maintainer has reviewed this RFC update
+   and the Windows storage PR.
 3. Add the vault audit records, filters, local-owner access control and tests
    (#222 slice 1), followed by the Vault activity UI screen (#222 slice 2),
    once the #218 RFC is reviewed and agreed.
@@ -604,11 +657,18 @@ Suggested order:
 1. Evolve fill secrets. Do not create a second vault.
 2. Never return TOTP codes to the model, even as a per-entry option.
 3. Keep payment cards out of scope and remove card wording from `other`.
-4. Show the username to an allowed bot by default, with a "username is secret"
-option.
-5. Bind each remembered choice to one bot, entry and origin, with an optional
-expiry.
-6. Keep desktop programs and TOTP on ask-every-time.
+4. Show the username to an authorised bot by default, with a
+   "username is secret" option. Decided for #219 (31 Dec 2026); a
+   secret-marked username must never appear in model-visible outputs or
+   logs.
+5. Bind each remembered choice to one bot, entry and verified origin or
+   program, with an expiry. Decided for #219 (31 Dec 2026); it must not
+   bypass the additional approval required after untrusted content.
+6. TOTP is outside this tranche (section 3.1), so this item does not
+   decide it. Desktop programs are not reconciled: section 1.3 says they
+   never have standing grants, while item 5 records a remembered approval
+   for a verified program. Do not implement that program scope until the
+   maintainer says which rule wins (section 5.4).
 7. Refuse `fill/` names in `bot secrets set` and `delete`, or route those
 commands
    through the vault service.
@@ -617,21 +677,30 @@ commands
 
 ### 5.2 Open questions for the maintainer
 
-The recommendations below are proposals, not agreed decisions. The validation
-tests are proposed and have not been run for this document. Tests named in full
-already exist on `main`.
+The recommendations below are proposals, not agreed decisions, except where
+a question records a maintainer decision for the #219 first tranche
+(31 Dec 2026, questions 1, 4, 6 and 7 in part). Question 4 is only the
+no-silent-widening constraint; its mechanism stays open. Those decisions
+do not settle the other questions. The maintainer will review this RFC
+update and the Windows storage PR before approving the later #219
+slices. The validation tests are proposed and
+have not been run for this document. Tests named in full already exist on
+`main`.
 
-1. **Windows storage:** split large values across credentials, or keep a
-random key
-   in Credential Manager and encrypt the vault in a file?
-   - **Recommended:** on Windows, keep a random 256-bit key in Credential
-     Manager and encrypt vault values in one versioned file. The size limit
-     in section 1.8 is confirmed by the direct Win32 probe; end-to-end
-     validation through Praxi and the replacement backend remains. The file
-     must not be called `secrets.enc`, because `auto` mode would select it as
-     the main store. It needs owner-only permissions and a synced, atomic
-     replace. If the key is missing or decryption fails, refuse use and never
-     start a new empty vault over the old file.
+1. **Windows storage (decided for #219, 31 Dec 2026):** keep a random key
+   in Credential Manager and encrypt the vault in a file; do not split
+   large values across credentials.
+   - **Decision:** on Windows, use a randomly generated 256-bit key
+     protected by Credential Manager and encrypt vault values in one
+     separate versioned file. The size limit in section 1.8 is confirmed by
+     the direct Win32 probe, but that probe alone is not sufficient: the
+     actual Praxi backend must be validated end to end with generated
+     values, including migration, interrupted writes, key loss and
+     rollback, before typed entries. The file must not be called
+     `secrets.enc`, because `auto` mode would select it as the main store.
+     It needs owner-only permissions and durable atomic replacement. A
+     missing key, an invalid file or a decryption failure must fail closed
+     and never start a new empty vault over the old file.
    - **Security trade-offs:** a copied file is unreadable without the key, each
      write is all-or-nothing, and vault names no longer fill the shared name
      index. In return, one key protects every entry, losing it loses the vault,
@@ -643,12 +712,15 @@ random key
      worse; lowering the vault limit to fit one credential, because long keys
      and notes would be refused and the index would still overflow; an
      unencrypted file.
-   - **Proposed validation:** on Windows with generated values, repeat the
-     direct-probe cases end to end through Praxi and the replacement backend:
+   - **Required validation (Windows storage PR):** on Windows with
+     generated values, repeat the direct-probe cases end to end through the
+     actual Praxi backend and the replacement storage:
      a 2,560-byte credential, a value just over that, a large `__index__`
      entry and a 64 KiB vault value. Stop the process at each write step and
      confirm that either the old or the new value survives intact. Remove the
-     key and confirm that use is refused and the file is unchanged. Migrate
+     key and confirm that use is refused and the file is unchanged. Confirm
+     the same refusal, with the file unchanged, for an invalid or truncated
+     file and for a decryption failure. Migrate
      existing values and confirm that each old copy is deleted only after the
      new one has been read back and the rollback window has ended. Roll back
      both before and after that deletion, and confirm that the older build can
@@ -761,7 +833,10 @@ release?
      refused, and that a canary registered before the pause is still masked.
 4. **Existing grants:** ask the owner to renew them, or bind each one to the
 bots
-   allowed at migration time?
+   allowed at migration time? The #219 decision settles only the
+   constraint: existing standing grants must not silently widen to other
+   bots, and migrations must never broaden access. Which mechanism below
+   meets that constraint is still open.
    - **Recommended:** ask the owner to renew them. Migration makes old grants
      inactive, so the affected entries return to ask-every-time. In `Full` mode
      that holds only once question 9 is settled as recommended: until then the
@@ -804,9 +879,11 @@ differs
      showing that a missing confirmation, a paused vault and a failed audit
      write each return no value; that TOTP seeds and SSH keys are refused; and
      that a revealed canary reaches no log, event or audit row.
-6. **SSH:** first release or a separate RFC?
-   - **Recommended:** a separate RFC. Until it is agreed, refuse the `ssh_key`
-     kind everywhere.
+6. **SSH (decided for the #219 first tranche, 31 Dec 2026):** a separate
+   RFC, outside the first tranche.
+   - **Decision:** keep SSH outside the first tranche and refuse
+     unsupported `ssh_key` entries rather than partially implementing them,
+     until the separate RFC is agreed.
    - **Security trade-offs:** the first release stays smaller and adds no
      signing path before remote host checks and the Windows agent are designed.
      Owners keep using their current SSH agent. Some may store a private key as
@@ -816,12 +893,17 @@ differs
      because it collects high-value keys that nothing can use safely; typing a
      key into a terminal or writing it to a temporary file, because sections
      3.1 and 6 forbid these; signing without checking the remote host.
-   - **Proposed validation:** in the first release, confirm that the API
-     refuses `ssh_key`, that import skips and counts SSH items, and that a
-     stored record of that kind fails closed. The RFC should require tests that
-     each signature is tied to a named key and a verified host, that a changed
-     host key is refused, and that the private key reaches no canary channel.
-7. **MCP server mode:** `mcp:computer` already exports `browser_fill`,
+   - **Required validation (first tranche):** confirm that the API refuses
+     `ssh_key` and that a stored record of that kind fails closed.
+   - **Proposed validation (import, #224):** confirm that import skips and
+     counts SSH items.
+   - **Proposed validation (separate SSH RFC):** tests that each signature
+     is tied to a named key and a verified host, that a changed host key is
+     refused, and that the private key reaches no canary channel.
+7. **MCP server mode (decided in part for #219, 31 Dec 2026):** the new
+   entry types stay unavailable in MCP server mode until #220 has the
+   relevant canary coverage. Whether existing vault fills stay allowed
+   there is still open. `mcp:computer` already exports `browser_fill`,
    `desktop_type` and `desktop_set_value` (asking via an owner card because
    external runs cannot use standing grants). Should vault fills stay allowed
    there with an owner card, or be refused in MCP server mode?
@@ -902,6 +984,51 @@ vault
 | Offer plaintext export | It creates an unprotected copy of the whole vault |
 | Add a second secret store | Two sets of rules, migrations and leak paths |
 
+### 5.4 Remaining trade-offs from the #219 decisions
+
+Recording the decisions above does not settle these points. They stay open
+for the maintainer's review of this update and of each slice PR:
+
+- **Key loss and replay:** losing the Credential Manager key loses the
+  vault, and nothing yet detects an older copy of the encrypted file being
+  put back. Key rotation, re-keying and any recovery path are unspecified,
+  and encrypted export (#224) does not exist yet, so there is no second
+  copy to fall back on.
+- **One key, whole vault:** one key protects every entry and each write is
+  all-or-nothing. That is simpler than splitting values across
+  credentials, but a single key or file failure affects every entry.
+- **Metadata exposure:** entry names, origins, programs and bot IDs stay in
+  plaintext metadata. Owner-only metadata permissions (section 5.1,
+  item 8) are still a recommendation, not a #219 decision.
+- **Username default:** showing usernames to authorised bots by default is
+  usable but exposes an identifier the owner may not expect to be visible.
+  The per-entry secret setting only helps owners who find and set it, and
+  every model-visible output and log path must honour it.
+- **Remembered approvals:** expiry length and renewal are unspecified.
+  Section 3.7 already defines a verified program for audit place
+  (platform-verified identity; a basename does not establish trust).
+  Whether a remembered approval uses that definition is not decided.
+  Section 5.1 item 6 and section 1.3 still keep desktop programs off
+  standing grants, which is stricter than item 5; one of the two must
+  give. Do not treat `expires_at_ms` as required on every Grant; that
+  would decide question 4 for existing grants.
+- **Grants and Full mode:** how existing grants migrate (question 4) and
+  whether `Full` mode may waive cards (question 9) are still open, and
+  both interact with the ask-every-time default.
+- **Deferred types:** with TOTP and SSH outside the tranche, owners may
+  store seeds or private keys as `other` or in a login password field,
+  where the kind rules cannot protect them. The UI warning in question 6
+  matters more, not less.
+- **MCP gap:** keeping new types out of MCP server mode until the #220
+  canary exists is safer, but may push owners to paste values into an
+  external agent in the meantime.
+- **Platform split:** Windows gets the new backend first. Other platforms
+  keep today's keychain behaviour and limits, so size limits and failure
+  modes differ by platform until they are aligned.
+- **Migration window:** rollback needs old copies to stay readable until
+  the owner ends the window (section 3.4), so migration temporarily keeps
+  two readable copies and must propagate changes and deletions to both.
+
 ## 6. Security notes
 
 Plaintext must never reach these places:
@@ -935,9 +1062,14 @@ public issue.
 ## Acceptance checklist
 
 - [ ] The maintainer has answered section 5.2, or explicitly deferred each
-question.
-- [ ] Agreement is recorded in #218.
+question. Questions 1, 6 and 7 (in part), and the question 4
+no-silent-widening constraint, are decided for the #219 first tranche.
+Question 4's mechanism, and every other question, remain open.
+- [ ] Agreement is recorded in #218. The #219 decisions are recorded in
+this update, pending the maintainer's review of it.
 - [ ] #219, #222, #223 and #224 match the agreed names, schema and scope.
 - [ ] Every in-scope leak channel maps to a test or tracked gap in #220.
 - [ ] The Windows size limit has an agreed fix and end-to-end backend
-  validation. The direct Win32 probe is done.
+  validation. The fix is agreed for #219 and the direct Win32 probe is
+  done; end-to-end validation through the actual Praxi backend remains
+  part of the Windows storage PR.
