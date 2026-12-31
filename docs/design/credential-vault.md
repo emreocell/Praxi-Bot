@@ -330,9 +330,13 @@ for
 The
    owner may be offered a merge.
 5. Version 2 metadata is saved before version 3 is written.
-6. An older build refuses newer metadata, so rollback means restoring the
-saved
-   file. Entries created after the upgrade are then unavailable.
+6. An older build refuses newer metadata, so rollback means restoring the saved
+   file. Entries created after the upgrade are then unavailable. If a migration
+   also moves values to a new backend, restoring the metadata is not enough: the
+   old copies must stay readable by the older build until the owner ends the
+   rollback window, or be written back to the old store first. Changing or
+   deleting an entry during that window must also delete its old copy, so that a
+   rollback never brings back a deleted or replaced value.
 7. Any new field that affects security requires a metadata version bump. An
 older
    build of the same version could otherwise drop it when saving.
@@ -535,7 +539,11 @@ random key
      confirm that either the old or the new value survives intact. Remove the
      key and confirm that use is refused and the file is unchanged. Migrate
      existing values and confirm that each old copy is deleted only after the
-     new one has been read back.
+     new one has been read back and the rollback window has ended. Roll back
+     both before and after that deletion, and confirm that the older build can
+     read every migrated value, after a write-back in the second case. Delete
+     one entry and change another before rolling back, and confirm that neither
+     old value is readable.
 2. **Audit retention:** keep vault records indefinitely, or use a separate
 table
    with a fixed retention period?
@@ -583,7 +591,9 @@ release?
 bots
    allowed at migration time?
    - **Recommended:** ask the owner to renew them. Migration makes old grants
-     inactive, so the affected entries return to ask-every-time. One review
+     inactive, so the affected entries return to ask-every-time. In `Full` mode
+     that holds only once question 9 is settled as recommended: until then the
+     current lane can still turn the ask into an allow (section 1.3). One review
      screen lists each entry, origin and currently allowed bot, and each choice
      creates a new grant for one bot.
    - **Security trade-offs:** no bot keeps a standing permission the owner did
@@ -596,9 +606,10 @@ bots
      without notice.
    - **Proposed validation:** migrate version 2 metadata with grants on entries
      that allow no bots, one bot and several bots. Confirm that no old grant is
-     honoured and every affected use asks. Renew for one bot and confirm that
-     the others, and a bot added later, still ask. Restore the saved version 2
-     file and confirm that an older build can read it.
+     honoured and every affected use asks, including in `Full` mode once
+     question 9 is implemented. Renew for one bot and confirm that the others,
+     and a bot added later, still ask. Restore the saved version 2 file and
+     confirm that an older build can read it.
 5. **Reveal:** is the existing local-owner reveal a permanent feature? It
 differs
    from the original write-only description.
