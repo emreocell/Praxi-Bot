@@ -136,10 +136,17 @@ reason; there is no partial load and no permissive fallback:
   is captured into a bounded, redacted host log buffer (never exposed directly
   to models).
 - **Working directory and environment:** The child starts with `cwd` set to its
-  plugin-private data directory (`<data_dir>/plugins/<id>/data`), never the
-  user's home directory or the daemon data root. The child environment is
-  scrubbed to a minimal OS allowlist (no inherited API keys, bearer tokens,
-  proxy credentials, or `x-praxi-owner-key`).
+  plugin-private data directory (`<data_dir>/plugin-data/<id>/`), never the
+  user's home directory or the daemon data root. Mutable plugin data lives
+  **outside** the fingerprinted installed tree (`<data_dir>/plugins/<id>/`),
+  outside `.txn/` staging/previous trees, and outside the tree fingerprint:
+  writing data never changes the installed-tree hash, and install, update,
+  rollback, and transaction cleanup must never rename, replace, or delete
+  `<data_dir>/plugin-data/<id>/`. A `data/` directory inside a plugin package
+  is ordinary fingerprinted package content, never the writable data
+  directory. The child environment is scrubbed to a minimal OS allowlist (no
+  inherited API keys, bearer tokens, proxy credentials, or
+  `x-praxi-owner-key`).
 - **Supervision:** One supervisor owns each plugin process. Start, health
   check, and graceful shutdown (RPC `shutdown` request with bounded grace
   timeout, followed by forced termination and descendant reaping) are handled by
@@ -253,14 +260,25 @@ A channel plugin is **untrusted transport**:
   the host must independently verify **per-event proof** that the plugin can
   transport but cannot forge or assert:
   - **Bound to the paired account:** verified directly by the host against key
-    material or a trust anchor held by the host (for example, an asymmetric
-    signature from a key bound to the paired user during pairing, or a
+    material or a trust anchor held by the host, where the account-to-key
+    binding itself was authenticated independently of the plugin through a
+    host-held trust anchor the plugin cannot observe or supply (for example, a
+    key the owner provisions or pins out of band on a trusted surface, or a
     provider-signed event envelope verified against a host-pinned provider
-    public key or host-only webhook secret not held by the plugin).
+    public key or host-only webhook secret not held by the plugin). A key
+    registered or accepted through a relayed one-time pairing invite/code does
+    **not** qualify: a plugin that relays the invite can observe it and could
+    register its own key, so relayed pairing may bind a sender-ID claim for
+    allowlist purposes but never establishes cryptographic per-event proof.
   - **Bound to the event content:** covers the canonical event payload (sender
-    identity, chat/target scope, event kind, and message body or approval
-    callback payload/card ID) so a valid proof cannot be spliced onto altered
-    text or a different action.
+    identity, chat/target scope, event kind, message body or approval
+    callback payload/card ID, and the `forwarded` and `edited` flags) so a
+    valid proof cannot be spliced onto altered text, a different action, or a
+    message whose origin or edit status changed. The host must derive
+    `forwarded` and `edited` from that authenticated data; plugin-supplied
+    flags alone must never clear either flag. An event whose flags cannot be
+    authenticated must not be classified as a paired-human action or reach
+    command dispatch as the paired user's own unedited words.
   - **Replay-resistant:** bound to a host-tracked monotonic sequence number,
     single-use host challenge/nonce, or bounded timestamp plus seen-event ID
     cache so replaying a previously authentic event is rejected.
@@ -269,7 +287,8 @@ A channel plugin is **untrusted transport**:
   as **plugin-originated / untrusted**, never as paired-human channel actions.
   Note that the current `IncomingMessage` contract in
   `crates/channel-api/src/lib.rs` supplies the sender through the adapter
-  without an independent event-proof field or host verifier; extending
+  without an independent event-proof field or host verifier (and its
+  `forwarded` / `edited` flags are adapter-supplied); extending
   `channel-api` and the plugin RPC contract to carry an explicit event-proof
   envelope and verifying it in the host bridge is therefore a prerequisite
   before *any* channel plugin event may be classified as a paired-human
@@ -381,11 +400,15 @@ Plugin installation reuses the proven staged-preview and lockfile model in
 
 1. **Sources in v1:** Local directory and pinned Git repository (exact commit
    hash via `GitPin`) only. No marketplace or remote index in v1.
-2. **Stage and validate:** Copy or clone the source into a private temporary
-   staging directory. Reject symlinks, special files, oversized trees, invalid
-   manifests, or entry points escaping the plugin root. Compute a SHA-256
-   content hash over the entire staged tree (including `plugin.toml` and the
-   entry executable).
+2. **Stage and validate:** Before creating any staging directory, write the
+   pending transaction record described in item 4 (`phase = "staging"`,
+   `target_hash = null`); only then copy or clone the source into
+   `.txn/<id>.staging`. Reject symlinks, special files, oversized trees,
+   invalid manifests, or entry points escaping the plugin root. Compute a
+   SHA-256 content hash over the entire staged tree (including `plugin.toml`
+   and the entry executable). An interruption during staging or owner preview
+   is therefore always recoverable from the record (item 4) instead of leaving
+   an unrecorded staging tree that would refuse load of the existing plugin.
 3. **Preview and risk report:** Present the owner with a structured report
    before anything is installed or executed:
    - `plugin.id`, `version`, `kind`, `api_version`, and provenance (`source` /
@@ -410,19 +433,42 @@ Plugin installation reuses the proven staged-preview and lockfile model in
      existing installed tree in `.txn/<id>.prev` until the lockfile commit
      completes, and persist a pending transaction record `.txn/<id>.json`
      (single-file temp-write, fsync, and rename) containing `plugin_id`,
-     `operation` (`install` or `update`), `target_hash`, and `prev_hash`
-     (`null` on first install).
-   - **Commit order:** (a) write and fsync `.txn/<id>.json`; (b) on update,
-     rename active `<id>` to `.txn/<id>.prev`, then rename `.txn/<id>.staging`
-     to `<id>` (on first install with no old tree, rename `.txn/<id>.staging`
-     to `<id>`); (c) commit `plugins.lock.json` with `hash = target_hash` via a
-     single-file temp-write, fsync, and rename; (d) clean up `.txn/<id>.prev`
-     (if present), any leftover `.txn/<id>.staging`, and `.txn/<id>.json`.
+     `operation` (`install` or `update`), `phase` (`staging` or `commit`),
+     `target_hash` (`null` until the owner accepts the preview fingerprint),
+     and `prev_hash` (`null` on first install). The record is written and
+     fsynced **before** `.txn/<id>.staging` is created, so no interruption
+     point creates a staged tree without a record. Mutable plugin data
+     (`<data_dir>/plugin-data/<id>/`, Section 4.1) is outside the plugins root
+     trees entirely: no transaction step renames or deletes it, and cleanup of
+     `.txn/<id>.prev` can never delete it.
+   - **Commit order:** (a) write and fsync `.txn/<id>.json` with
+     `phase = "staging"` and `target_hash = null` (temp-write, fsync, rename,
+     then fsync the `.txn/` directory so the record itself is durable), then
+     create `.txn/<id>.staging`, stage, hash, and preview; on
+     fingerprint-bound acceptance, re-verify the staged tree and update the
+     record to `phase = "commit"` with `target_hash` set by the same
+     temp-write, fsync, rename, and directory-fsync sequence, before any
+     rename; (b) on
+     update, rename active `<id>` to `.txn/<id>.prev`, then rename
+     `.txn/<id>.staging` to `<id>` (on first install with no old tree, rename
+     `.txn/<id>.staging` to `<id>`); (c) commit `plugins.lock.json` with
+     `hash = target_hash` via a single-file temp-write, fsync, and rename;
+     (d) clean up `.txn/<id>.prev` (if present), any leftover
+     `.txn/<id>.staging`, and finally `.txn/<id>.json` — the record is always
+     removed last, in cleanup and in every recovery branch, so an interruption
+     during cleanup still leaves a record recovery can reconcile.
    - **Startup recovery (before loading or spawning any plugin):** Reconcile
      any `.txn/<id>.json`, `.txn/<id>.prev`, or `.txn/<id>.staging` against
      `plugins.lock.json`:
-     - *Interrupted before rename* (lockfile still holds `prev_hash`, or has no
-       entry on first install; `<id>` is untouched or absent on first install,
+     - *Interrupted during staging or preview* (`phase = "staging"`,
+       `target_hash = null`, lockfile still holds `prev_hash` or has no entry
+       on first install, `<id>` untouched and matching `prev_hash` on update or
+       absent on first install, no `.txn/<id>.prev`): roll back by removing
+       `.txn/<id>.staging` (if present — it may not have been created yet) and
+       `.txn/<id>.json`; the existing plugin then loads normally, and a first
+       install simply remains uninstalled. Plugin data is untouched.
+     - *Interrupted before rename* (`phase = "commit"`, lockfile still holds
+       `prev_hash`, or has no entry on first install; `<id>` is untouched or absent on first install,
        no `.txn/<id>.prev`): roll back by removing `.txn/<id>.staging` (if
        present) and `.txn/<id>.json` (verifying `<id>` matches `prev_hash` on
        update).
@@ -445,8 +491,10 @@ Plugin installation reuses the proven staged-preview and lockfile model in
        present), and `.txn/<id>.json`.
      - *Ambiguous or inconsistent state* (for example, malformed
        `.txn/<id>.json`, stray `.txn/<id>.prev`/`.txn/<id>.staging` with no
-       pending record, missing `.txn/<id>.prev` when rollback is required, or
-       any hash disagreement with `plugins.lock.json`): **fail closed** —
+       pending record, a `phase = "staging"` record with a `.txn/<id>.prev`
+       present (no rename may have started), missing `.txn/<id>.prev` when
+       rollback is required, or any hash disagreement with
+       `plugins.lock.json`): **fail closed** —
        refuse to load the plugin and record a diagnostic rather than guessing.
        Recovery must never spawn a tree whose SHA-256 hash does not match
        `plugins.lock.json`.
@@ -464,7 +512,8 @@ Plugin installation reuses the proven staged-preview and lockfile model in
    code.
 7. **Uninstall:** Stop and kill the supervised process and its process tree,
    remove the plugin directory and lockfile entry, and either retain or delete
-   the plugin-private `data` directory only according to explicit owner choice.
+   the plugin-private data directory (`<data_dir>/plugin-data/<id>/`) only
+   according to explicit owner choice. Update and rollback never delete it.
 
 ## 8. Compatibility, versioning, testing, and Deliverable 2 prototype
 
@@ -499,7 +548,11 @@ network, no real credentials):
    `ChannelPluginBridge`. Assert both `message_editing` and `inline_buttons`
    capability flags explicitly *before* calling
    `channel_api::conformance::assert_transport` (which otherwise skips message
-   editing and callback acknowledgement), ensuring receive, send, edit
+   editing and callback acknowledgement), and require at least one expected
+   receive event (`assert!(!expected.is_empty())` or equivalent) before the
+   call, since the helper only polls the receive stream inside its loop over
+   `expected` and an empty fixture would pass without receiving anything.
+   This ensures receive, send, edit
    preserving message id, and callback acknowledgement are all exercised, plus
    single-write host-side outbound redaction verification.
 4. **Denied-capability test (acceptance centrepiece):** Configure the fake
@@ -513,19 +566,29 @@ network, no real credentials):
    replayed earlier valid proof or a proof spliced onto altered message or
    callback content) is **not** authorised as a paired human
    (`InitiatorKind::Channel`) and is classified as plugin-originated /
-   untrusted (and cannot satisfy a human approval card); that a plugin cannot
-   claim `Human` authority or self-approve a pending approval card; and that
+   untrusted (and cannot satisfy a human approval card); that flipping
+   `forwarded` or `edited` to `false` on an otherwise validly proved event,
+   or supplying those flags without authenticated proof, is likewise not
+   authorised as the paired user's own unedited words and does not reach
+   command dispatch; that a plugin which relays a one-time pairing invite and
+   registers its own key cannot thereby mint paired-human proof; that a
+   plugin cannot claim `Human` authority or self-approve a pending approval card; and that
    any plugin-originated action is forced to approve-once-only (never
    auto-approved).
 6. **Supervision and crash tests:** Start, stop, forced crash (channel marked
    down, daemon unaffected, bounded restart/backoff), and verification that no
    orphan child process survives shutdown.
 7. **Install/update recovery and integrity tests:** Simulate interruption at
-   each transaction point (before rename, mid-swap, after rename before
-   lockfile write, after lockfile write before cleanup, and interrupted first
-   install with no old tree) and prove deterministic startup recovery (rollback
-   before lockfile commit, roll-forward cleanup after lockfile commit). Prove
-   that tampered trees and ambiguous recovery states (such as a malformed
+   each transaction point (after the `phase = "staging"` record but before the
+   staging directory exists, during staging/preview before any commit record,
+   before rename, mid-swap, after rename before lockfile write, after lockfile
+   write before cleanup, and interrupted first install with no old tree) and
+   prove deterministic startup recovery (the pre-update plugin loads again
+   after a staging/preview interruption; rollback before lockfile commit;
+   roll-forward cleanup after lockfile commit). Prove a sentinel file in
+   `<data_dir>/plugin-data/<id>/` survives update, rollback, and `.prev`
+   cleanup byte-for-byte and that writing it does not change the installed
+   tree fingerprint. Prove that tampered trees and ambiguous recovery states (such as a malformed
    pending record, stray `.prev`/`.staging` without a pending record, or any
    hash mismatch against `plugins.lock.json`) refuse load with a diagnostic and
    never spawn the plugin.
