@@ -121,6 +121,20 @@ cannot.
 | `GET /v1/audit/export` | Owner; redacted CSV or JSON, up to 10,000 rows |
 | `GET /v1/audit/verify` | Owner; checks append-only triggers and ID gaps; the log is not hash-chained |
 
+Today the three `/v1/audit*` routes accept any `Owner` caller (including a
+remote host administrator desktop). Under the proposed #222 rules (pending #218
+review), reading or exporting vault audit metadata across `GET /v1/audit`,
+`GET /v1/audit/export` and any other audit read or stream path must be
+restricted initially to the local owner at this computer (`actor.local` and
+`admin_desktop_never`, matching reveal and vault export), excluding bots,
+token-only clients, ordinary paired devices and remote host administrator
+desktops. Remote host administrator desktops keep existing access to non-vault
+audit records, with all vault-related metadata excluded from remote queries
+and exports; explicit vault queries (such as `kind=vault` or vault-filtered
+queries) must return `403`. Counts, pagination, `GET /v1/audit/verify`
+responses (aggregate integrity and ID-gap status only) and other read or
+stream paths must not indirectly expose restricted vault metadata.
+
 ### 1.6 Audit
 
 Management changes, reveals and secret-request submissions write an audit
@@ -211,12 +225,23 @@ so
 |---|---|
 | **Daemon** | The only component that resolves a value for use. It checks bot, place, approval and audit. |
 | **Desktop UI** | Trusted for owner input and deliberate reveal. It must not store values. JavaScript strings cannot be reliably wiped. |
-| **Host administrator desktop** | Treated as owner for vault management on a host (`peer.rs`), but blocked from `POST /v1/fill-secrets/reveal` (`admin_desktop_never` + `actor.local`). Vault export must stay local-only like reveal. |
+| **Host administrator desktop** | Treated as owner for vault management on a host (`peer.rs`), but blocked from `POST /v1/fill-secrets/reveal` (`admin_desktop_never` + `actor.local`). Vault export and (initially, pending #218 review) vault audit metadata reads and exports must stay local-owner-only like reveal; remote host admin access to non-vault audit records is preserved with vault metadata excluded and explicit vault queries returning `403`. |
 | **CLI providers** | Treated as model context. Values must not enter prompts, arguments, environment variables or tool results. |
 | **MCP and tools** | Untrusted for values. Only reviewed built-in tools may receive a value, inside the daemon. MCP configuration cannot reference `fill/`. |
 | **Model context** | May receive an entry name, kind, allowed places and a result code. Never a value. |
 | **OS secret backend** | Trusted to protect data at rest within the OS account's limits. |
 | **Destination site or program** | Receives the value by design. Praxi cannot control what it does next. |
+
+Initially (pending #218 review), reading or exporting vault audit metadata
+across `GET /v1/audit`, `GET /v1/audit/export` and any other audit read or
+stream path is restricted to the local owner at this computer (`actor.local`
+and `admin_desktop_never`). Bots, token-only clients, ordinary paired devices
+and remote host administrator desktops cannot read or export vault audit
+metadata. Remote host administrator desktops keep existing access to non-vault
+audit records, with all vault-related metadata excluded from remote queries
+and exports and explicit vault queries returning `403`. Counts, pagination,
+`/v1/audit/verify` responses and other read paths must not indirectly expose
+restricted vault metadata.
 
 ### 2.4 Leak channels
 
@@ -378,44 +403,123 @@ program, lock state, approval and both audit records).
 
 ### 3.7 Audit events
 
-A use needs two linked records because the log is append-only:
+Vault uses share the existing append-only `audit_log` store (keeping the
+no-update and `audit_log_no_delete` triggers intact). Every execution path —
+interactive runs, standing grants, MCP server mode (`mcp:computer`) and
+workflow replay — must emit through the same vault audit path. A use needs two
+linked records because the log is append-only:
 
 | Event | When |
 |---|---|
 | `vault.use_authorized` | Before the value is read; a failed write blocks the use |
-| `vault.use_finished` | After delivery, with outcome `used` or `failed` |
-| `vault.use_refused` | A rule or the owner refused; no value was read |
+| `vault.use_finished` | After delivery, linked by `use_id`, with outcome `used` or `failed` |
+| `vault.use_refused` | First refusal per key in a run (rule, check, unknown/invalid name or owner denial); written immediately; no value read |
+| `vault.use_refused_summary` | Append-only periodic and run-end / clean-shutdown flush for repeated identical refusals in one run |
+| `vault.use_refused_overflow` | Written immediately when the per-run distinct-key cap first trips; later suppressed repeats flush append-only on the same bounds |
 
-Fields: `use_id`, bot ID, run ID, entry name, field kind, tool, exact origin or
-program identity, authority (`card`, grant ID, or a Full-mode policy waiver),
-outcome and reason code.
+Fields (strict allow-list): `use_id`, UTC timestamp (`first_at` and `last_at`
+on summary and overflow rows), `bot_id`, `run_id`, opaque `entry_id`
+(immutable identifier generated in #219 metadata version 3, never derived from
+user text), `field_kind` (fixed enum), `tool`, `place`, `authority` (`card`,
+grant ID, or a Full-mode policy waiver), `outcome` (fixed enum) and
+`reason_code` (fixed closed-set code), plus bounded summary/overflow counters
+(`count`, `suppressed_count`, `distinct_key_cap` and optional crash-gap flag
+`counts_may_be_incomplete`).
 
 The waiver value covers fills that `Full` mode allows without a card. Today
 those are recorded as `approval.auto_allowed`, usually with reason
 `mode.full.policy`, or `mode.full.own_signup` for some fills of a bot's own
 sign-up accounts.
 
-Update `kind_of` in `crates/daemon-api/src/audit_routes.rs` so `vault.*`,
-`fill_secret.*` and `fill_grant.*` match a consistent category (or dedicated
-`vault` filter) before generic substring checks such as `update` and
-`authorized`; otherwise `vault.use_authorized` falls under `approval` while
-`vault.use_finished` and `vault.use_refused` fall under `other`. A new `vault`
-filter must also be added to `KINDS` in that file and to the `kind` description
-of the audit API query.
+Opaque entry identifiers: store `entry_id` under the key `entry_id`, not
+`secret`, so the audit redactor preserves the opaque ID. Never persist
+user-chosen or sensitive entry names in `audit_log`. The viewer must resolve
+the display label from live vault metadata at read time, and render a
+non-identifying placeholder plus the opaque `entry_id` when an entry has been
+deleted. Unknown or invalid-name refusals must record the fixed sentinel `none`
+and a fixed closed-set `reason_code`, never echoing raw model input.
+Model-facing refusals stay uniform across unknown and disallowed entries (no
+existence oracle; see gap 5 in section 1.8), while the local-owner-only audit
+row records the specific closed-set `reason_code`.
 
-Never record a value, code, username, URL path, query, page title or raw
-error.
-Use the key `entry`, not `secret`, so the viewer does not redact the name.
+Place and verified program identity: for web fills, `place` must record the
+exact origin only (`scheme://host[:port]`). For desktop fills, `place` must
+record only an opaque verified program identifier backed by platform-verified
+identity (such as publisher or code-signature with executable hash, or an
+OS-verified app ID registered in entry metadata). A basename alone must not
+establish trust and is never logged.
 
-If the daemon stops between the two records, the viewer shows "outcome
-unknown". If
-only the final write fails, the delivery cannot be undone. The run must report
-the
-audit failure and stop further vault use.
+Never record secret values, usernames, TOTP seeds or generated codes,
+user-chosen entry names, URL path, query or fragment, page title or content,
+program filesystem paths, command-line arguments, window titles, raw errors or
+raw invalid model input anywhere in audit rows, API responses or exports.
 
-Repeated identical refusals in one run may be combined into a count.
+Proposed filter changes (not yet implemented): update `kind_of` in
+`crates/daemon-api/src/audit_routes.rs` so `vault.*`, `fill_secret.*`,
+`fill_grant.*` and legacy `secret.standing_grant_used` match `vault` ahead of
+generic substring checks such as `update` and `authorized`; otherwise
+`vault.use_authorized` falls under `approval` while `vault.use_finished` and
+`vault.use_refused` fall under `other`. Add `vault` to `KINDS` in that file and
+to the `kind` query parameter description in the OpenAPI schema, and add
+optional `entry_id` and `outcome` query parameters on `GET /v1/audit`.
+
+Fail-closed writes and interrupted runs: every audit write failure must fail
+closed. If writing `vault.use_authorized` fails, the daemon must not read the
+value and must return a fixed refusal. If writing `vault.use_finished` fails
+after delivery, delivery cannot be undone; the daemon must visibly surface the
+audit failure to the local owner and block all further vault use for the rest
+of that run. If writing `vault.use_refused`, `vault.use_refused_summary` or
+`vault.use_refused_overflow` fails, the refusal still stands, the audit failure
+must be visibly surfaced to the local owner, and all further vault use for the
+rest of that run must be blocked so probing cannot continue unrecorded. While
+audit storage remains unhealthy, any subsequent run also fails closed at
+`vault.use_authorized`. If the daemon stops or crashes between
+`vault.use_authorized` and `vault.use_finished`, the orphaned authorised row
+must never be hidden or dropped; the API and viewer must display it explicitly
+as `outcome unknown`.
+
+Bounded refusal aggregation, crash-loss visibility and overflow (no `UPDATE`):
+the first refusal per distinct key
+`(bot_id, entry_id_or_sentinel, place, reason_code)` in a run must write a
+full `vault.use_refused` row immediately, so a crash can never erase the fact
+that a refusal occurred for that key.
+Subsequent identical refusals in the same run increment an in-memory counter
+and flush as append-only `vault.use_refused_summary` rows on small count and
+time bounds (for example, 25 repeats or 10 seconds) and on run end or clean
+daemon shutdown. Because in-memory counts accumulated since the last flush are
+lost on an unclean shutdown or crash, the daemon must flag interrupted runs
+that did not complete a clean run-end flush, and the viewer must visibly mark
+those runs' repeat counts as possibly incomplete, never exact. A fixed per-run
+cap on distinct refusal keys (for example, 64) limits flooding growth: when the
+cap first trips, the daemon must write an append-only
+`vault.use_refused_overflow` row immediately rather than waiting for the
+repeat-flush bound, and further suppressed repeats flush as additional
+append-only `vault.use_refused_overflow` rows on the same count, time and
+run-end bounds. A crash after the cap trips still leaves that first overflow
+row, with only the unflushed suppressed delta disclosed as possibly incomplete.
+The viewer must highlight overflow, and enforcement still refuses every
+attempt.
+
+Access control and export hygiene: initially (pending #218 review), reading or
+exporting vault audit metadata across `GET /v1/audit`, `GET /v1/audit/export`
+and any other audit read or stream path is restricted to the local owner
+(`actor.local` and `admin_desktop_never`), excluding bots, token-only clients,
+ordinary paired devices and remote host administrator desktops. Remote host
+administrator desktops keep existing access to non-vault audit records, with
+all vault-related metadata excluded from remote queries and exports, and
+explicit vault queries (such as `kind=vault` or vault-filtered queries)
+returning `403`. Counts, pagination, `/v1/audit/verify` responses and other
+read paths must not indirectly expose restricted vault metadata.
+`GET /v1/audit/export` keeps spreadsheet formula-prefix escaping (`csv_escape`)
+and exports opaque `entry_id`s rather than user-chosen entry names. Because
+origins, bot IDs and timestamps remain sensitive operational metadata, exports
+must be treated as sensitive and the UI and security guide should warn owners
+accordingly.
 
 Management events keep their current names and "no record, no change" rule.
+New `fill_secret.*` and `fill_grant.*` management audit records must migrate
+to opaque `entry_id` values alongside metadata version 3; historical pre-v3
+records remain untouched to preserve append-only integrity.
 
 ### 3.8 Import and export constraints
 
@@ -455,7 +559,7 @@ identifier.
 | Issue | What this design settles | Decision still needed |
 |---|---|---|
 | [#219](https://github.com/emreocell/Praxi-Bot/issues/219) entry types | Kinds, secret fields, versioned payload, migration, bot-scoped grants | Windows storage for large values; username visibility; whether SSH is in the first release |
-| [#222](https://github.com/emreocell/Praxi-Bot/issues/222) audit log | Two linked records, fields, fail-closed rule, reuse of `/v1/audit` | Retention, given that `audit_log` cannot delete rows |
+| [#222](https://github.com/emreocell/Praxi-Bot/issues/222) audit log | Two linked records, opaque `entry_id` (including new `fill_secret.*` and `fill_grant.*` management records alongside metadata v3, historical rows untouched), fail-closed writes, bounded refusal aggregation with crash-loss and overflow handling, verified program IDs (no paths, args, window titles or basename-only trust), local-owner-only vault audit read/export initially (preserving remote host admin access to non-vault audit records, excluding vault metadata, returning `403` on explicit vault queries and preventing indirect metadata leaks via counts, pagination, verify or other read paths), indefinite first-release retention in `audit_log`, proposed `vault` filters | Formal #218 RFC review and agreement before implementation (no remaining #222 design open questions; archive or rotation only after measuring real growth) |
 | [#223](https://github.com/emreocell/Praxi-Bot/issues/223) role-based autofill | Use sequence, places, leak channels, refusal when masking is impossible | Tool shape; desktop screenshot policy; whether TOTP is a later step |
 | [#224](https://github.com/emreocell/Praxi-Bot/issues/224) import and export | Safe defaults, encrypted-only export, restore rules | First formats; KeePass dependency; relationship to `bot backup` |
 
@@ -466,9 +570,14 @@ can
   reuse the existing code. SSH should be separate because it needs an agent,
 remote
   verification and a Windows design.
-- **#222** should extend the current audit viewer with a vault filter. A
-second log
-  and route are not needed unless retention requires them.
+- **#222** reuses `audit_log` and extends the audit routes and viewer with a
+  `vault` filter rather than adding a second log. No implementation starts
+  before the #218 RFC is reviewed and agreed; once agreed, #222 lands in two
+  slices: (1) audit records (including `entry_id` on new `fill_secret.*` and
+  `fill_grant.*` rows), bounded refusal aggregation and overflow, `vault`
+  filters, local-owner-only vault audit access control (with non-vault remote
+  admin access preserved) and validation tests first; (2) the Vault activity
+  UI screen (coordinating with #221) after.
 - **#223** can reuse existing sensitive-field detection and the browser
 capture
   block. It still needs username roles, a multi-step login and desktop
@@ -480,7 +589,9 @@ Suggested order:
 1. Fix the Windows size limit. The direct Win32 probe is done; end-to-end
    validation through Praxi and the replacement backend remains.
 2. Add metadata version 3 and typed entries.
-3. Add the vault audit records.
+3. Add the vault audit records, filters, local-owner access control and tests
+   (#222 slice 1), followed by the Vault activity UI screen (#222 slice 2),
+   once the #218 RFC is reviewed and agreed.
 4. Add owner-created TOTP and harden CSV import.
 5. Add role-based autofill.
 6. Add encrypted export and more import formats.
@@ -547,23 +658,84 @@ random key
 2. **Audit retention:** keep vault records indefinitely, or use a separate
 table
    with a fixed retention period?
-   - **Recommended:** keep vault records in the existing `audit_log`, with no
-     automatic deletion, in the first release. Review this once real growth has
-     been measured. Tell the owner that deleting an entry does not delete its
-     history.
-   - **Security trade-offs:** there is one log to protect, and nobody can use a
-     retention rule to hide misuse. The log keeps growing, and entry names,
-     origins and bot IDs stay readable after an entry is deleted.
+   - **Recommended:** keep vault records indefinitely in the existing
+     append-only `audit_log`, with no automatic deletion, as the first-release
+     option (preserving `audit_log_no_delete`, `/v1/audit/verify` ID-gap
+     checks and compatibility with hash-chaining work in #1098). Measure real
+     storage growth and query latency before deciding whether a later release
+     needs archive or rotation. Tell the owner that deleting an entry does not
+     erase its historical audit metadata. Persist opaque `entry_id` values
+     rather than user-chosen entry names (section 3.7), and migrate new
+     `fill_secret.*` and `fill_grant.*` management audit records to opaque
+     `entry_id` values alongside metadata version 3 while leaving historical
+     records untouched to preserve append-only integrity. Keep vault audit
+     metadata local-owner-only initially across all read and export paths
+     pending #218 RFC review: preserve existing remote host administrator
+     desktop access to non-vault audit records while excluding all
+     vault-related metadata from remote queries and exports, return `403` on
+     explicit vault queries, and ensure counts, pagination, `/v1/audit/verify`
+     responses and other read paths cannot indirectly expose restricted vault
+     metadata.
+   - **Security and privacy trade-offs:** there is one append-only log to
+     protect, and nobody can use a retention rule to hide misuse. In return,
+     the log grows monotonically over time (bounded refusal aggregation and the
+     per-run distinct-key overflow cap limit pathological flooding growth), and
+     metadata (`timestamp`, `bot_id`, `run_id`, opaque `entry_id`, exact web
+     origin or opaque verified program ID, `outcome` and `reason_code`)
+     persists on disk after an entry is deleted. Storing opaque `entry_id`s
+     instead of user-chosen entry names — and prohibiting URL paths, queries,
+     fragments, page titles, program paths, arguments and window titles —
+     reduces long-term privacy exposure while keeping forensic traceability.
    - **Rejected alternatives:** a separate table with fixed retention, because
      it needs its own viewer, export and integrity check and could discard the
      evidence of a compromise found late; removing the delete trigger so rows
      can be pruned, because that weakens every audit record; recording failures
      only, because a successful misuse would leave no trace.
-   - **Proposed validation:** confirm that updating or deleting a vault row
-     fails and that `/v1/audit/verify` still passes. Write a large generated
-     batch and measure database size and viewer speed. Repeat one refused call
-     many times in a run and confirm that the number of rows stays bounded.
-     Scan every vault row for the canary value.
+   - **Proposed validation:**
+     - *Leak and redaction canaries:* confirm that generated canary secret
+       values, usernames, TOTP seeds and codes, URL paths, queries and
+       fragments, page titles, program filesystem paths, command-line
+       arguments, window titles, user-chosen entry names and raw invalid model
+       input appear in zero audit rows, API responses or CSV/JSON exports;
+       confirm CSV formula-prefix escaping (`csv_escape`).
+     - *Write failures, crash handling and `outcome unknown`:* confirm that a
+       failed `vault.use_authorized` write blocks reading the value with a
+       fixed refusal; that a failed `vault.use_finished`, `vault.use_refused`,
+       `vault.use_refused_summary` or `vault.use_refused_overflow` write
+       visibly surfaces an audit failure to the local owner and blocks further
+       vault use for the rest of the run; that an orphaned
+       `vault.use_authorized` row displays `outcome unknown`; that a simulated
+       crash mid-refusal-buffer retains the immediately written first refusal
+       row and marks the interrupted run's repeat counts as possibly
+       incomplete; and that a simulated crash after the distinct-key cap trips
+       still retains the immediately written `vault.use_refused_overflow` row.
+     - *Refusal flooding, overflow and integrity:* confirm that repeated
+       identical refusals coalesce into bounded append-only
+       `vault.use_refused_summary` rows without `UPDATE`; that cycling distinct
+       targets or names trips the per-run cap and emits visible
+       `vault.use_refused_overflow` rows while still refusing every attempt;
+       that updating or deleting a vault row fails (`audit_log_no_delete` and
+       no-update triggers) and `/v1/audit/verify` still passes; and write a
+       large generated batch to measure database size and viewer speed.
+     - *Local-owner-only access control:* confirm that bots, token-only
+       clients, ordinary paired devices and remote host administrator desktops
+       cannot read or export vault audit metadata across `GET /v1/audit`,
+       `GET /v1/audit/export` or any other read or stream path, and that the
+       local owner succeeds; confirm that remote host administrator desktops
+       keep existing access to non-vault audit records with all vault-related
+       metadata excluded from remote queries and exports, that explicit vault
+       queries return `403`, and that counts, pagination, `/v1/audit/verify`
+       responses and other read paths do not indirectly expose restricted vault
+       metadata.
+     - *Filters, UI and schema:* verify `kind=vault` (covering `vault.*`,
+       `fill_secret.*`, `fill_grant.*` and legacy `secret.standing_grant_used`),
+       `entry_id`, `outcome` and time filters; new `fill_secret.*` and
+       `fill_grant.*` management audit records writing opaque `entry_id` values
+       alongside metadata version 3 with historical pre-v3 rows untouched; live
+       display-label resolution and deleted-entry non-identifying placeholder
+       plus opaque-ID fallback; `outcome unknown`, audit-failure, crash-gap and
+       overflow UI states; mock mode, EN/TR i18n, accessibility, OpenAPI
+       snapshot and generated UI schema.
 3. **Vault lock:** is an owner "pause vault" control needed in the first
 release?
    - **Recommended:** yes. Include a simple pause as a policy stop, and do not
@@ -736,7 +908,7 @@ Plaintext must never reach these places:
 
 | Place | Rule |
 |---|---|
-| **Logs** | Log names and fixed codes only. Never log request bodies, raw backend errors or parsed import rows. |
+| **Logs** | Log opaque entry IDs in `audit_log` (never user-chosen entry names, program paths, arguments, window titles or raw invalid model input) and fixed codes only. Never log request bodies, raw backend errors or parsed import rows. |
 | **Chat** | Never ask for a secret in chat. Use the secure request form. Channel notices contain a link only. |
 | **Model context** | Never include values, codes or seeds in prompts, tool input, tool results, snapshots or images. |
 | **Temporary files** | Never write plaintext to a temporary file. Encrypt before the first disk write. |
