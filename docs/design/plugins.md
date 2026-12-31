@@ -34,11 +34,14 @@ This RFC proposes:
   capabilities, or newer `api_version` values refuse to load. Effective
   authority is always the intersection of manifest ceiling, bot policy, and the
   per-call permission engine.
-- **Strict authority separation.** Paired human messages arriving through a
-  channel plugin remain channel-transport actions (verified by the host bridge,
-  never trusted on the plugin's word). Any plugin-originated action never
-  inherits human authority, never auto-approves, and gets no standing grants in
-  v1.
+- **Strict authority separation.** Paired human messages and approval callbacks
+  arriving through a channel plugin qualify as channel-transport actions only
+  when the host independently verifies per-event proof bound to the paired
+  account and event content with replay protection (never on a plugin-supplied
+  sender ID alone). Any channel plugin event lacking such proof — and any
+  plugin-originated action — is treated as plugin-originated / untrusted, never
+  inherits human or paired-channel authority, never auto-approves, and gets no
+  standing grants in v1.
 - **Honest isolation boundaries.** Native out-of-process execution provides
   fault isolation and clean lifecycle management, **not** a security sandbox on
   its own without enforceable OS containment. Platform limits and brokered
@@ -191,8 +194,9 @@ is needed (including the local fake-channel prototype).
   2. **Private-address / SSRF blocking:** Redirects and DNS resolutions pointing
      to loopback, link-local, or private/RFC 1918 addresses are refused unless
      explicitly configured for a local test fixture.
-  3. **Outbound secret redaction:** Payloads pass through Praxi's redactor before
-     leaving the host.
+  3. **Outbound secret redaction:** Each outbound payload passes through Praxi's
+     single-input redactor (`crates/secret-store/src/redact.rs`) before leaving
+     the host (subject to the per-write redaction limit in Section 5.2).
 - **Honest enforcement limit:** Until OS-level network confinement removes
   direct socket access from the child process (forcing all egress through the
   host broker or a no-network sandbox), a native plugin can bypass the broker
@@ -238,11 +242,38 @@ permission checks still apply at the bridge.*
 
 A channel plugin is **untrusted transport**:
 
-- **Pairing and identity verification stay in the host.** The host owns
+- **Pairing and per-event authentication stay in the host.** The host owns
   one-time pairing invites, brute-force lockout (`crates/channel-api/src/pairing.rs`),
-  and durable paired-user storage. Sender identifiers and message bodies
-  supplied by the plugin are untrusted until matched against a host-verified
-  paired account.
+  and durable paired-user storage. A sender identifier supplied by the adapter
+  or plugin is only a **claim**, not proof: a compromised plugin can attach or
+  replay a stored paired sender ID onto a message or approval callback it
+  fabricated itself, so matching that ID against host storage does not prove
+  the paired user sent the event. To classify an inbound event (message or
+  approval callback) as a paired-human channel action (`InitiatorKind::Channel`),
+  the host must independently verify **per-event proof** that the plugin can
+  transport but cannot forge or assert:
+  - **Bound to the paired account:** verified directly by the host against key
+    material or a trust anchor held by the host (for example, an asymmetric
+    signature from a key bound to the paired user during pairing, or a
+    provider-signed event envelope verified against a host-pinned provider
+    public key or host-only webhook secret not held by the plugin).
+  - **Bound to the event content:** covers the canonical event payload (sender
+    identity, chat/target scope, event kind, and message body or approval
+    callback payload/card ID) so a valid proof cannot be spliced onto altered
+    text or a different action.
+  - **Replay-resistant:** bound to a host-tracked monotonic sequence number,
+    single-use host challenge/nonce, or bounded timestamp plus seen-event ID
+    cache so replaying a previously authentic event is rejected.
+  Where a channel protocol or plugin cannot provide such host-verifiable proof,
+  its events — **messages and approval callbacks alike** — must be classified
+  as **plugin-originated / untrusted**, never as paired-human channel actions.
+  Note that the current `IncomingMessage` contract in
+  `crates/channel-api/src/lib.rs` supplies the sender through the adapter
+  without an independent event-proof field or host verifier; extending
+  `channel-api` and the plugin RPC contract to carry an explicit event-proof
+  envelope and verifying it in the host bridge is therefore a prerequisite
+  before *any* channel plugin event may be classified as a paired-human
+  `InitiatorKind::Channel` action.
 - **A plugin cannot assert owner identity or approve its own request.** A
   plugin cannot mint a pairing, cannot mark a message as `InitiatorKind::Human`,
   and can **never** approve a request it originated (approvals for
@@ -252,20 +283,40 @@ A channel plugin is **untrusted transport**:
   never routed back through the requesting plugin). Be explicit about the
   transport limit too: if an ordinary chat approval card is rendered through a
   channel plugin, that plugin sees the outgoing `callback_data` and could spoof
-  a button press on a card it relayed; therefore channel-plugin callbacks are
-  never treated as owner-key authority, and high-trust/money/plugin-self
-  approvals must not be satisfied solely over an untrusted channel plugin.
-- **Outbound redaction happens in the host bridge.** Even though built-in
-  adapters redact before sending, the host's `ChannelPluginBridge` redacts
-  outgoing text and callback acknowledgements *before* writing them to the
-  plugin's `stdin`, so registered secrets never cross into the plugin process.
+  a button press on a card it relayed. Without host-verifiable per-event proof
+  on the callback itself (bound to the paired account, card/action payload, and
+  replay protection), a channel-plugin callback is classified as
+  plugin-originated / untrusted and cannot satisfy *any* human approval card;
+  even with per-event proof, channel-plugin callbacks are never treated as
+  owner-key authority, and high-trust/money/plugin-self approvals must not be
+  satisfied solely over an untrusted channel plugin.
+- **Outbound redaction happens in the host bridge — with a single-write limit.**
+  Even though built-in adapters redact before sending, the host's
+  `ChannelPluginBridge` runs Praxi's redactor
+  (`crates/secret-store/src/redact.rs`) on each outgoing text payload and
+  callback acknowledgement *before* writing it to the plugin's `stdin`.
+  However, `crates/secret-store/src/redact.rs` matches registered secrets within
+  a **single text input**. Per-message / per-write redaction is therefore only a
+  defence-in-depth guard against accidental whole-secret leakage in one write;
+  it **cannot** prevent reconstruction across multiple writes (for example,
+  secret fragments split across separate messages or streaming edits combining
+  into a registered secret, or encoded/transformed outputs), and this RFC does
+  **not** claim that registered secrets can never cross into the plugin process.
+  Consequently, the host must keep secret values out of model-visible and
+  plugin-bound streams at the source (never interpolating raw secrets into
+  prompts, tool outputs, error strings, or channel payloads, and never handing
+  vault values to plugins ahead of an agreed `#218` amendment). Any stronger
+  cross-write guarantee would require future stateful cross-write controls —
+  such as rolling-window stream inspection across chunked writes and edits or
+  taint-tracked secret isolation blocking untrusted egress before formatting —
+  none of which exist today or are claimed by this RFC.
 
 This creates a hard split between two distinct classes of action:
 
 | Action class | Trigger | Initiator & authority | Standing grants in v1 |
 | --- | --- | --- | --- |
-| **Paired human action via channel plugin** | A host-verified paired user sends a message or presses a verified approval callback arriving through the channel transport. | Runs as `InitiatorKind::Channel` (never `Human`). Subject to existing channel policy, taint gates, and owner-only restrictions (`pc_*`, `ask_bot`, `mission_create` remain denied). | Follows existing channel approval rules (detailed cards never offer standing grants per `crates/channel-api/src/approval.rs`). |
-| **Plugin-originated action** | Any action initiated by the plugin itself (not a verified paired human turn — e.g., an autonomous plugin event, host capability request, or future non-channel plugin action). | **Never inherits human or channel authority.** Forced `Decision::ask()` (never auto-approves, even on Full policy). Approval card names `<plugin.id>@<plugin.version>`. | **None (`ApprovalScope::Once` only)**, matching `ExternalAgent` today. |
+| **Paired human action via channel plugin** | An inbound message or approval callback whose host-verifiable per-event proof (bound to the paired account and event content, with replay protection) passes host verification (requires the `IncomingMessage` / RPC proof extension). | Runs as `InitiatorKind::Channel` (never `Human`). Subject to existing channel policy, taint gates, and owner-only restrictions (`pc_*`, `ask_bot`, `mission_create` remain denied). | Follows existing channel approval rules (detailed cards never offer standing grants per `crates/channel-api/src/approval.rs`). |
+| **Plugin-originated / untrusted action** | Any action initiated by the plugin itself, or any inbound message or approval callback from a channel plugin without valid host-verifiable per-event proof (including channels that cannot supply proof, spoofed/replayed sender IDs, autonomous plugin events, or host capability requests). | **Never inherits human or paired-channel authority.** Forced `Decision::ask()` (never auto-approves, even on Full policy). Approval card names `<plugin.id>@<plugin.version>`. Cannot satisfy human approval cards. | **None (`ApprovalScope::Once` only)**, matching `ExternalAgent` today. |
 
 ### 5.3 Dedicated `InitiatorKind::Plugin` vs. reusing `InitiatorKind::ExternalAgent`
 
@@ -297,10 +348,13 @@ the exact `is_external_initiator` safety floor as `ExternalAgent` (with
 compile-time exhaustive matching and mirrored guard tests so no path can
 accidentally treat `Plugin` like `Human` or `Channel`). If the maintainer
 prefers zero protocol-schema churn during the initial fake-channel prototype
-(which does not expose autonomous plugin-originated agent runs yet), the
-prototype can stay strictly within `Channel` transport + denied-capability
-enforcement and land `InitiatorKind::Plugin` when plugin-originated runs are
-introduced.
+(which stays self-contained in `crates/plugin-host` and does not wire plugin
+events into daemon agent runs yet), the prototype can keep `InitiatorKind`
+unchanged while exercising the transport bridge, per-event proof rejection of
+unproven events, and denied-capability enforcement, and land
+`InitiatorKind::Plugin` before any unproven plugin event can trigger a daemon
+run (and the `IncomingMessage` proof extension before any channel-plugin event
+can be classified as a paired-human `Channel` action).
 
 ## 6. Secrets and dependency on `#218` (credential vault)
 
@@ -341,18 +395,68 @@ Plugin installation reuses the proven staged-preview and lockfile model in
      a plain warning that native plugins run as local processes with the
      platform's documented isolation limits.
    - Overall tree fingerprint.
-4. **Fingerprint-bound acceptance:** Commit is atomic (temp-dir copy, hash
-   re-verification, rename, atomic lockfile write) and succeeds **only** when
-   the owner passes back the exact preview fingerprint. Unlike low-risk
-   markdown skills, executable plugins do **not** offer a `trust_local` bypass.
-   When daemon API routes are added later, every plugin install/update/uninstall
-   route belongs in `OWNER_ROUTES`.
+4. **Fingerprint-bound acceptance and recoverable commit:** Acceptance succeeds
+   **only** when the owner passes back the exact preview fingerprint and the
+   host re-verifies the staged tree hash against it. Unlike low-risk markdown
+   skills, executable plugins do **not** offer a `trust_local` bypass. When
+   daemon API routes are added later, every plugin install/update/uninstall
+   route belongs in `OWNER_ROUTES`. Because replacing the plugin directory tree
+   and updating `plugins.lock.json` are separate filesystem operations (not a
+   single atomic commit across tree and lockfile), installation and update use
+   a recoverable transaction under the plugins root:
+   - **Transaction state:** Under a host-reserved `.txn/` directory on the same
+     filesystem under the plugins root (avoiding collision with reverse-DNS
+     plugin IDs), keep the staged tree in `.txn/<id>.staging`, retain any
+     existing installed tree in `.txn/<id>.prev` until the lockfile commit
+     completes, and persist a pending transaction record `.txn/<id>.json`
+     (single-file temp-write, fsync, and rename) containing `plugin_id`,
+     `operation` (`install` or `update`), `target_hash`, and `prev_hash`
+     (`null` on first install).
+   - **Commit order:** (a) write and fsync `.txn/<id>.json`; (b) on update,
+     rename active `<id>` to `.txn/<id>.prev`, then rename `.txn/<id>.staging`
+     to `<id>` (on first install with no old tree, rename `.txn/<id>.staging`
+     to `<id>`); (c) commit `plugins.lock.json` with `hash = target_hash` via a
+     single-file temp-write, fsync, and rename; (d) clean up `.txn/<id>.prev`
+     (if present), any leftover `.txn/<id>.staging`, and `.txn/<id>.json`.
+   - **Startup recovery (before loading or spawning any plugin):** Reconcile
+     any `.txn/<id>.json`, `.txn/<id>.prev`, or `.txn/<id>.staging` against
+     `plugins.lock.json`:
+     - *Interrupted before rename* (lockfile still holds `prev_hash`, or has no
+       entry on first install; `<id>` is untouched or absent on first install,
+       no `.txn/<id>.prev`): roll back by removing `.txn/<id>.staging` (if
+       present) and `.txn/<id>.json` (verifying `<id>` matches `prev_hash` on
+       update).
+     - *Interrupted mid-swap on update* (lockfile holds `prev_hash`, `<id>` is
+       absent, `.txn/<id>.prev` matches `prev_hash`): roll back by renaming
+       `.txn/<id>.prev` back to `<id>`, then removing `.txn/<id>.staging` (if
+       present) and `.txn/<id>.json`.
+     - *Interrupted after rename, before lockfile write* (lockfile still holds
+       `prev_hash`, or has no entry on first install, while `<id>` holds
+       `target_hash`): do **not** promote the uncommitted tree. On update,
+       first verify `.txn/<id>.prev` hashes to `prev_hash` and `<id>` hashes to
+       `target_hash`, then remove uncommitted `<id>`, rename `.txn/<id>.prev`
+       back to `<id>`, and remove `.txn/<id>.json`. On first install (no old
+       tree and no lockfile entry), verify `<id>` hashes to `target_hash`, then
+       remove uncommitted `<id>` and `.txn/<id>.json`, leaving the plugin
+       uninstalled.
+     - *Interrupted after lockfile write, before cleanup* (lockfile holds
+       `target_hash` and `<id>` hashes to `target_hash`): roll forward by
+       removing `.txn/<id>.prev` (if present), `.txn/<id>.staging` (if
+       present), and `.txn/<id>.json`.
+     - *Ambiguous or inconsistent state* (for example, malformed
+       `.txn/<id>.json`, stray `.txn/<id>.prev`/`.txn/<id>.staging` with no
+       pending record, missing `.txn/<id>.prev` when rollback is required, or
+       any hash disagreement with `plugins.lock.json`): **fail closed** —
+       refuse to load the plugin and record a diagnostic rather than guessing.
+       Recovery must never spawn a tree whose SHA-256 hash does not match
+       `plugins.lock.json`.
 5. **Lockfile (`plugins.lock.json`):** Mirrors `skills.lock.json` (`LOCK_VERSION
    = 1`): schema `version`, `plugin_id`, `version`, `api_version`, `source`,
-   `pin`, `hash` (tree SHA-256), `risk`, `installed_at`, `updated_at`. Atomic
-   writes; newer lockfile schema versions fail closed on load. At startup, the
-   host verifies the installed tree hash matches the lockfile before spawning
-   the plugin (refusing tampered trees).
+   `pin`, `hash` (tree SHA-256), `risk`, `installed_at`, `updated_at`.
+   Single-file writes use temp-file + fsync + rename; newer lockfile schema
+   versions fail closed on load. At startup, after running transaction recovery
+   (item 4), the host verifies the installed tree hash matches the lockfile
+   before spawning the plugin (refusing tampered or unrecovered trees).
 6. **Updates always re-ask:** Any update that changes the tree fingerprint
    requires a fresh preview and explicit fingerprint acceptance — **even if the
    declared capabilities narrowed**. Because native binaries are not fully
@@ -389,21 +493,42 @@ network, no real credentials):
 2. **Handshake and framing tests:** Verify `initialize` / `api_version`
    negotiation, rejection of non-JSON stdout noise, malformed JSON-RPC refusal,
    oversized frame rejection, and clean `shutdown`.
-3. **Channel transport conformance:** Run `channel_api::conformance::assert_transport`
-   through `ChannelPluginBridge` (receive, send, edit preserving message id,
-   callback acknowledgement) plus host-side outbound redaction verification.
+3. **Channel transport conformance:** Configure the fake-channel fixture with
+   `messaging = ["receive", "send", "edit", "callbacks"]` so it advertises both
+   `message_editing` and `inline_buttons` capabilities through
+   `ChannelPluginBridge`. Assert both `message_editing` and `inline_buttons`
+   capability flags explicitly *before* calling
+   `channel_api::conformance::assert_transport` (which otherwise skips message
+   editing and callback acknowledgement), ensuring receive, send, edit
+   preserving message id, and callback acknowledgement are all exercised, plus
+   single-write host-side outbound redaction verification.
 4. **Denied-capability test (acceptance centrepiece):** Configure the fake
    channel with a narrow manifest (for example, `messaging = ["receive"]` only,
    `network = []`, `secrets = []`). Have the plugin attempt an undeclared
    `send`, an undeclared egress host, and an undeclared secret slot; prove each
    is refused by the host and audit-logged even when bot policy is permissive.
 5. **Untrusted-transport and authority tests:** Prove that a message from an
-   unpaired sender is not authorised, that a plugin cannot claim `Human`
-   authority or self-approve a pending approval card, and that any
-   plugin-originated action is forced to approve-once-only (never auto-approved).
+   unpaired sender is not authorised; that a spoofed or replayed paired sender
+   ID arriving without valid host-verifiable per-event proof (including a
+   replayed earlier valid proof or a proof spliced onto altered message or
+   callback content) is **not** authorised as a paired human
+   (`InitiatorKind::Channel`) and is classified as plugin-originated /
+   untrusted (and cannot satisfy a human approval card); that a plugin cannot
+   claim `Human` authority or self-approve a pending approval card; and that
+   any plugin-originated action is forced to approve-once-only (never
+   auto-approved).
 6. **Supervision and crash tests:** Start, stop, forced crash (channel marked
    down, daemon unaffected, bounded restart/backoff), and verification that no
    orphan child process survives shutdown.
+7. **Install/update recovery and integrity tests:** Simulate interruption at
+   each transaction point (before rename, mid-swap, after rename before
+   lockfile write, after lockfile write before cleanup, and interrupted first
+   install with no old tree) and prove deterministic startup recovery (rollback
+   before lockfile commit, roll-forward cleanup after lockfile commit). Prove
+   that tampered trees and ambiguous recovery states (such as a malformed
+   pending record, stray `.prev`/`.staging` without a pending record, or any
+   hash mismatch against `plugins.lock.json`) refuse load with a diagnostic and
+   never spawn the plugin.
 
 ### 8.3 Deliverable 2 prototype slice (fake channel, no parallel tool system)
 
@@ -417,10 +542,12 @@ end-to-end slice inside `crates/plugin-host`:
   - Supervised stdio JSON-RPC host process runner with framing/size caps and
     graceful/forced teardown.
   - `ChannelPluginBridge` implementing `channel_api::Channel` with capability
-    ceiling enforcement, audit hooks, and host-side redaction.
+    ceiling enforcement, audit hooks, and per-write host-side redaction.
   - An offline **fake-channel** test binary/fixture speaking the v1 channel
-    stdio protocol with `network = []` and `secrets = []` (no real credentials,
-    no tool-registry exposure).
+    stdio protocol with `network = []` and `secrets = []` (advertising
+    `message_editing` and `inline_buttons` in transport conformance runs, and
+    run with a narrowed manifest in denied-capability tests; no real
+    credentials, no tool-registry exposure).
 - Acceptance verification: `cargo test -p plugin-host` (default and with
   `--features experimental-plugin-host`) and `clippy` pass cleanly. Wiring
   plugin management routes into `daemon-api` or desktop UI remains a separate
@@ -465,11 +592,14 @@ end-to-end slice inside `crates/plugin-host`:
 
 ## 10. Open questions for maintainer review
 
-1. **Initiator enum timing:** Confirm dedicated `InitiatorKind::Plugin`
-   (recommended, sharing the `is_external_initiator` safety floor) vs. keeping
-   `InitiatorKind` unchanged during the Deliverable 2 fake-channel prototype
-   and adding `InitiatorKind::Plugin` when plugin-originated autonomous runs
-   are wired.
+1. **Initiator enum timing and event-proof contract:** Confirm dedicated
+   `InitiatorKind::Plugin` (recommended, sharing the `is_external_initiator`
+   safety floor) vs. keeping `InitiatorKind` unchanged during the offline
+   Deliverable 2 `crates/plugin-host` prototype and adding
+   `InitiatorKind::Plugin` before any unproven plugin event can trigger a
+   daemon run; and confirm the `IncomingMessage` / RPC per-event proof envelope
+   design required before any channel plugin event may be classified as a
+   paired-human `InitiatorKind::Channel` action.
 2. **Brokered egress scope in Deliverable 2:** Confirm that the fake-channel
    prototype validates the manifest host-allowlist check and denied-host refusal
    against an offline/local stub (`network = []` by default) while deferring
