@@ -1411,16 +1411,16 @@
     },
     "approval": {
       "always": "Sempre",
-      "alwaysTool": "Sempre allow for this bot (this tool)",
+      "alwaysTool": "Sempre permitir para este bot (esta ferramenta)",
       "app": {
-        "arguments": "Mostrar all arguments ({{count}} characters)",
-        "footer": "Via Composio. Aprovar only this action with all arguments shown above."
+        "arguments": "Mostrar todos os argumentos ({{count}} caracteres)",
+        "footer": "Via Composio. Aprove apenas esta ação com todos os argumentos mostrados acima."
       },
       "batch": {
-        "allowSelected": "Allow selected ({{count}})",
-        "denyAll": "Negar all",
+        "allowSelected": "Permitir {{count}} selecionados",
+        "denyAll": "Negar todos",
         "repeated": "×{{count}}",
-        "select": "Tudoow: {{name}}",
+        "select": "Permitir: {{name}}",
         "title": "{{count}} approvals needed"
       },
       "bot": {
@@ -1446,8 +1446,8 @@
       "commandShortened": "Command shortened: only the first {{shown}} characters are shown.",
       "compact": {
         "allow": "Allow",
-        "alwaysSite": "Sempre allow",
-        "alwaysTool": "Sempre allow",
+        "alwaysSite": "Sempre permitir",
+        "alwaysTool": "Sempre permitir",
         "controlGrant": "Compartilhar screen & keyboard control",
         "deletePath": "Excluir {{path}}",
         "openSite": "Abrir {{site}}",
@@ -1464,8 +1464,8 @@
       "computer": "This action runs on {{kind}} \"{{name}}\" (id {{id}}).",
       "control": {
         "button": "This task: {{program}}",
-        "covers": "Praxi may type into {{program}} ({{path}}) for this task: text, a few editing keys (Enter, Tab, arrows, Esc, Ctrl+A/C/X/V/Z/Y/S/F) and values. Nãothing else.",
-        "offered": "Tudoow typing into {{program}} for this task only?",
+        "covers": "O Praxi pode digitar em {{program}} ({{path}}) para esta tarefa: texto, algumas teclas de edição (Enter, Tab, setas, Esc, Ctrl+A/C/X/V/Z/Y/S/F) e valores. Nada mais.",
+        "offered": "Permitir digitação em {{program}} só para esta tarefa?",
         "reason": {
           "browser": "This is a browser. Use the browser tools instead.",
           "chord": "These keys open a launcher or switch windows.",
@@ -1491,7 +1491,7 @@
       "egress": {
         "hidden": "{{hidden}} invisible characters are shown as <U+XXXX>",
         "host": "Destination: {{host}}",
-        "large": "This is too long to show in full on the small card ({{bytes}} bytes). Abrir the full text and scroll to the end before you approve.",
+        "large": "Isto é longo demais para mostrar inteiro no cartão pequeno ({{bytes}} bytes). Abra o texto completo e role até o fim antes de aprovar.",
         "payload": {
           "body": "Outgoing data (shown in full):",
           "query": "Outgoing query (shown in full):",
@@ -1533,15 +1533,15 @@
         "warningsTitle": "Check before sending"
       },
       "memory": {
-        "always": "Sempre allow {{target}} for this bot",
+        "always": "Sempre permitir {{target}} para este bot",
         "target": {
           "command": "“{{value}}” commands",
           "folder": "files in {{value}}",
           "origin": "the site {{value}}"
         },
-        "thisChat": "Tudoow {{target}} for this chat"
+        "thisChat": "Permitir {{target}} para esta conversa"
       },
-      "once": "Tudoow once",
+      "once": "Permitir uma vez",
       "plain": {
         "action": {
           "browser": "Abrir this page in the browser on {{where}}: {{url}}",
@@ -1622,9 +1622,9 @@
         "run": "Executa um comando",
         "send": "Envia algo para fora"
       },
-      "runTool": "Tudoow for this task",
+      "runTool": "Permitir para esta tarefa",
       "schedule": {
-        "allowed": "Tudoowed without asking: {{list}}.",
+        "allowed": "Permitido sem perguntar: {{list}}.",
         "level": {
           "ask_first": "asks before acting",
           "full": "everything allowed",
@@ -1703,7 +1703,7 @@
       "uploading": "Copiaring to the chat’s computer…"
     },
     "chain": {
-      "allowed": "Tudoowed by you",
+      "allowed": "Permitido por você",
       "approvedAt": "Aprovard · {{time}} into run",
       "deniedAt": "Denied · {{time}} into run",
       "details": "Detalhes",
@@ -1715,8 +1715,8 @@
         "ownerMission": "Full access, your mission — no question needed",
         "ownerSchedule": "Full access, your scheduled run — no question needed",
         "remembered": "Remembered choice",
-        "rememberedAlways": "Remembered: always allow {{what}}",
-        "rememberedCategory": "Remembered: always allow the {{what}} category",
+        "rememberedAlways": "Lembrado: sempre permitir {{what}}",
+        "rememberedCategory": "Lembrado: sempre permitir a categoria {{what}}",
         "rememberedChat": "Remembered for this chat: {{what}}",
         "rememberedTask": "Remembered for this task: {{what}}",
         "siteRule": "Your site rule allowed it",
@@ -2076,7 +2076,7 @@
         "running": "Hovering over something on a page"
       },
       "browser_open": {
-        "done": "Abrired a page",
+        "done": "Abriu uma página",
         "failed": "Didn't open a page",
         "running": "Abriring a page"
       },
@@ -2141,7 +2141,7 @@
         "running": "Pressing keys on the computer"
       },
       "desktop_launch": {
-        "done": "Abrired an app",
+        "done": "Abriu um app",
         "failed": "Didn't open an app",
         "running": "Abriring an app"
       },
@@ -2514,7 +2514,7 @@
     "alwaysRead": "Não perguntar antes de os bots de {{name}} verem a tela",
     "alwaysReadNote": "Caso contrário, você é perguntado uma vez por sessão. As janelas do próprio Praxi nunca aparecem.",
     "deny": "Negar",
-    "description": "Servers you paired can ask this computer to look at the screen and act on it, only when you allow it.",
+    "description": "Servidores que você pareou podem pedir para este computador olhar a tela e agir nela, só quando você permitir.",
     "details": "Exatamente",
     "enableAction": "Ativar tela e entrada",
     "enableHint": "Permitir que {{name}} veja e controle a tela deste PC. Ações de entrada ainda pedem sua aprovação.",
@@ -3767,7 +3767,7 @@
         "copy": "Copiar",
         "copyFailed": "Could not copy. Selecionar the text above and copy it by hand.",
         "failed": "Could not collect the information",
-        "intro": "Having a problem? Show what would be copied, read it, then paste it into a bug report. Keys, passwords, e-mail addresses and your user folder are masked, and no messages are included. Nãothing is sent anywhere.",
+        "intro": "Está com um problema? Mostre o que seria copiado, leia e depois cole no relatório de bug. Chaves, senhas, endereços de e-mail e sua pasta de usuário são mascarados, e nenhuma mensagem é incluída. Nada é enviado para lugar nenhum.",
         "loading": "Collecting the information…",
         "offline": "Nãot connected to the background service yet.",
         "previewLabel": "Diagnostic info preview",
@@ -4038,9 +4038,9 @@
     "brainHash": "Content SHA-256",
     "brainHint": "Read Markdown from this host’s shared brain folder. Bot writes create new source-labelled notes and require approval of the complete content.",
     "brainSources": "Aprovard sources",
-    "confirmConsent": "Tudoow this source",
+    "confirmConsent": "Permitir esta fonte",
     "confirmPath": "Use this path",
-    "confirmQuery": "Tudoow retrieval queries",
+    "confirmQuery": "Permitir consultas de recuperação",
     "confirmRemove": "Confirmar removal",
     "consentDescription": "The selected provider will receive text from this source, including future updates. This grant applies only to the destination and model below. Retrieval queries require separate permission.",
     "consentTitle": "Enviar “{{source}}” for embeddings?",
@@ -4074,7 +4074,7 @@
     "embeddings": "Use an embedding provider",
     "empty": "Não sources selected for this bot.",
     "fileSkipped": "Unreadable, protected or beyond an extraction limit. Other files continue indexing.",
-    "grantRemote": "Tudoow document embeddings",
+    "grantRemote": "Permitir embeddings de documentos",
     "html": "The saved content is HTML",
     "importHint": "Imported sources start disabled. Select and save the embedding provider again, then authorize sources and retrieval queries separately.",
     "indexed": "Processed {{count}} documents.",
@@ -4104,7 +4104,7 @@
     "positiveIntInvalid": "Enter a whole number of at least 1.",
     "provider": "Configurard provider",
     "queryConsentDescription": "The provider below will receive retrieval queries, which may contain private conversation context. This permission applies to this bot and this destination/model. Document text needs its own source permission.",
-    "queryConsentTitle": "Tudoow retrieval queries for this bot?",
+    "queryConsentTitle": "Permitir consultas de recuperação para este bot?",
     "queryHint": "Salvar the profile first and review its destination. Queries may contain private conversation context. Enabling document embeddings never grants query permission.",
     "quotaHint": "Each text input in a batch counts separately. These are your local limits, shared by providers using the same saved credential. Environment-only providers use their configured provider identity; separate credentials can still share a provider project quota.",
     "reauthorize": "Ativar and reauthorize",
@@ -5047,24 +5047,24 @@
   },
   "quickAsk": {
     "bot": "Bot",
-    "clipboardEmpty": "A área de transferência está vazia",
-    "clipboardOff": "Não foi possível ler a área de transferência",
+    "clipboardEmpty": "Nenhum texto útil na área de transferência (ou não foi possível ler).",
+    "clipboardOff": "A área de transferência só será usada se você clicar neste botão.",
     "close": "Fechar",
     "failed": "Não foi possível enviar",
-    "hints": "Enter envia · Shift+Enter quebra linha · Esc fecha",
+    "hints": "Enter envia · Esc fecha",
     "includeClipboard": "Incluir área de transferência",
     "needsYou": "Isso precisa da sua aprovação. Abra no app para decidir.",
     "noBots": "Nenhum bot para enviar. Crie um no app primeiro.",
-    "noService": "O Praxi-Bot ainda não está pronto: {{reason}}",
+    "noService": "Não foi possível conectar ao Praxi-Bot: {{reason}}",
     "openInApp": "Abrir no app",
     "placeholder": "Pergunte qualquer coisa…",
     "problem": {
       "in_use": "Another program already uses this shortcut. Pick another.",
       "invalid": "This shortcut is not valid. Example: Ctrl+Alt+Space.",
-      "needs_modifier": "Adicionar Ctrl or Alt to the shortcut, otherwise it would block normal typing.",
+      "needs_modifier": "Adicione Ctrl ou Alt ao atalho, senão ele bloquearia a digitação normal.",
       "reserved": "Windows and most apps already use this shortcut. Pick another.",
       "same_as_stop": "This is already your Parar shortcut. Pick another.",
-      "shift_only": "Shift alone is not enough. Adicionar Ctrl or Alt."
+      "shift_only": "Shift sozinho não basta. Adicione Ctrl ou Alt."
     },
     "send": "Enviar",
     "thinking": "Pensando…",
@@ -6926,7 +6926,7 @@
       "loginId": "Login / Email",
       "neverSentToModel": "Stored locally on this computer. Never sent to AI models or written to logs.",
       "noBots": "No bots yet. Create a bot first to grant it access.",
-      "noBotsGrantedWarning": "No bot has access to this item yet. Tick at least one bot below to allow filling.",
+      "noBotsGrantedWarning": "Nenhum bot tem acesso a este item ainda. Marque pelo menos um bot abaixo para permitir o preenchimento.",
       "note": "Note",
       "origins": "Websites (origins)",
       "password": "Password / Secret",
@@ -7050,7 +7050,7 @@
       "interrupt": "Interrupt",
       "micMuted": "Microfone muted",
       "micOn": "Microfone on",
-      "micTimeout": "The microphone did not respond. Tudoow the microphone prompt. In Windows Configurações → Privacy & security → Microphone, allow microphone access and desktop apps, then retry.",
+      "micTimeout": "O microfone não respondeu. Permita o pedido de microfone. No Windows, em Configurações → Privacidade e segurança → Microfone, permita o acesso ao microfone e aos apps da área de trabalho e tente de novo.",
       "mute": "Silenciar microphone",
       "noSpeech": "Não speech detected. Still listening.",
       "notConfigured": "Adicionar a Gemini key and select Gemini Live in Configurações → Geral → Voz dictation, or configure a Whisper-compatible service.",
@@ -7085,7 +7085,7 @@
     "dictateStop": "Parar and transcribe",
     "input": {
       "denied": {
-        "linux": "Abrir your system settings → Privacy (or Sound) and allow Praxi-Bot to use the microphone. If you use a Flatpak or Snap, allow the audio permission for it. Then restart Praxi-Bot and try again.",
+        "linux": "Abra as configurações do sistema → Privacidade (ou Som) e permita que o Praxi-Bot use o microfone. Se você usa Flatpak ou Snap, permita a permissão de áudio para ele. Depois reinicie o Praxi-Bot e tente de novo.",
         "mac": "Abrir System Configurações → Privacy & Security → Microphone and turn on Praxi-Bot. Then close and reopen Praxi-Bot and try again.",
         "windows": "Abrir Windows Configurações → Privacy & security → Microphone. Turn on Microphone access and Let desktop apps access your microphone. Then close and reopen Praxi-Bot and try again."
       },
@@ -7093,7 +7093,7 @@
       "description": "Escolher your microphone, check that it works, and decide how recording starts and stops.",
       "mic": {
         "default": "Sistema default",
-        "description": "Pick which microphone to use. The level bar moves when it hears you. Nãothing is recorded or sent during the test.",
+        "description": "Escolha qual microfone usar. A barra de nível se move quando ele ouvir você. Nada é gravado nem enviado durante o teste.",
         "test": "Testar microfone",
         "testing": "Listening for 5 segundos. Say something.",
         "title": "Microfone",
@@ -7194,7 +7194,7 @@
       "unavailable": "This version of Praxi-Bot was built without offline voice."
     },
     "micBusy": "The microphone is in use by another app. Fechar it and try again.",
-    "micDenied": "Tudoow microphone access for Praxi-Bot. In Windows Configurações → Privacy & security → Microphone, enable Microphone access and Let desktop apps access your microphone. Then restart Praxi-Bot and retry.",
+    "micDenied": "Permita o acesso ao microfone para o Praxi-Bot. No Windows, em Configurações → Privacidade e segurança → Microfone, ative o acesso ao microfone e Permitir que apps da área de trabalho acessem seu microfone. Depois reinicie o Praxi-Bot e tente de novo.",
     "micMissing": "Não microphone was found. Connect one and try again.",
     "notConfigured": "Dictation is not set up yet. Add a transcription service in Settings → General → Voice dictation.",
     "offlineDiagnostics": {
@@ -7252,7 +7252,7 @@
       "provider": "Provedor",
       "providerGemini": "Gemini Live",
       "providerLocal": "Ligado this computer (offline)",
-      "providerWhisper": "Whisper-compatible (AbrirAI / local)",
+      "providerWhisper": "Compatível com Whisper (OpenAI / local)",
       "reuseGemini": "Use my Gemini key from Bots & models",
       "reuseKey": "Use my matching key from Bots & models",
       "save": "Salvar",
