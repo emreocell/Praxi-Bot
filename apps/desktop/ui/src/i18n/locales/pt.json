@@ -1485,7 +1485,7 @@
         "risk": "Praxi may type things it has read into this app.",
         "stillAsks": "It asks again for other programs, launching, commands, scripts, dragging, file dialogs, password fields and any other key. Terminals, browsers, launchers and remote-desktop viewers are recognised by file name only, which is a heuristic: a renamed copy is not recognised. The permission ends with the task and is withdrawn after any stopped or failed send."
       },
-      "countdown": "Auto-deny in {{segundos}} s",
+      "countdown": "Negar automaticamente em {{seconds}} s",
       "decidedElsewhere": "Esta solicitação já foi resolvida ou expirou.",
       "deny": "Negar",
       "egress": {
@@ -1528,7 +1528,7 @@
           "guard_unreadable": "The mail guard could not read its saved {{list}}. The damaged file was set aside, not deleted, so opt-outs may be missing and nobody is checked against them.",
           "no_opt_out_line": "This e-mail would go out without the line that lets people opt out.",
           "opt_out_listed": "These people asked not to be written to: {{list}}.",
-          "same_recipient": "You already wrote to {{list}} in the last {{dias}} dias."
+          "same_recipient": "Você já escreveu para {{list}} nos últimos {{days}} dias."
         },
         "warningsTitle": "Check before sending"
       },
@@ -1734,7 +1734,7 @@
         "skipped": "Skipped: you wrote a new message",
         "stopped": "Pararped before finishing",
         "timeout": "Horad out",
-        "timeoutAfter": "Horad out after {{segundos}} s"
+        "timeoutAfter": "Tempo esgotado após {{seconds}} s"
       },
       "showAll": "Mostrar {{count}} more steps",
       "slow": "Taking longer than usual",
@@ -2469,7 +2469,7 @@
     "loading": "Carregando mensagens…",
     "menu": "Exportar",
     "messages": "Mensagens",
-    "previewClipped": "Prévia cortada. O export completo tem {{count}} mensagens.",
+    "previewClipped": "A prévia mostra só o começo. O arquivo contém tudo.",
     "previewLabel": "Prévia",
     "privacy": "Senhas, keys, private messages and your user folder are removed before anything is shown or saved. Attached files are not included.",
     "save": "Baixar",
@@ -5053,9 +5053,9 @@
     "failed": "Não foi possível enviar",
     "hints": "Enter envia · Shift+Enter quebra linha · Esc fecha",
     "includeClipboard": "Incluir área de transferência",
-    "needsYou": "{{name}} precisa de você. Abra o app para responder.",
+    "needsYou": "Isso precisa da sua aprovação. Abra no app para decidir.",
     "noBots": "Nenhum bot para enviar. Crie um no app primeiro.",
-    "noService": "Praxi não está rodando. Abra o app primeiro.",
+    "noService": "O Praxi-Bot ainda não está pronto: {{reason}}",
     "openInApp": "Abrir no app",
     "placeholder": "Pergunte qualquer coisa…",
     "problem": {
