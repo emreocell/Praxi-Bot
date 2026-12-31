@@ -334,7 +334,9 @@ The
    file. Entries created after the upgrade are then unavailable. If a migration
    also moves values to a new backend, restoring the metadata is not enough: the
    old copies must stay readable by the older build until the owner ends the
-   rollback window, or be written back to the old store first.
+   rollback window, or be written back to the old store first. Changing or
+   deleting an entry during that window must also delete its old copy, so that a
+   rollback never brings back a deleted or replaced value.
 7. Any new field that affects security requires a metadata version bump. An
 older
    build of the same version could otherwise drop it when saving.
@@ -539,7 +541,9 @@ random key
      existing values and confirm that each old copy is deleted only after the
      new one has been read back and the rollback window has ended. Roll back
      both before and after that deletion, and confirm that the older build can
-     read every migrated value, after a write-back in the second case.
+     read every migrated value, after a write-back in the second case. Delete
+     one entry and change another before rolling back, and confirm that neither
+     old value is readable.
 2. **Audit retention:** keep vault records indefinitely, or use a separate
 table
    with a fixed retention period?
