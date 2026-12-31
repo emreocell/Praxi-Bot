@@ -461,18 +461,20 @@ linked records because the log is append-only:
 |---|---|
 | `vault.use_authorized` | Before the value is read; a failed write blocks the use |
 | `vault.use_finished` | After delivery, linked by `use_id`, with outcome `used` or `failed` |
-| `vault.use_refused` | First refusal per key in a run (rule, check, unknown/invalid name or owner denial); written immediately; no value read |
-| `vault.use_refused_summary` | Append-only periodic and run-end / clean-shutdown flush for repeated identical refusals in one run |
-| `vault.use_refused_overflow` | Written immediately when the per-run distinct-key cap first trips; later suppressed repeats flush append-only on the same bounds |
+| `vault.use_refused` | First refusal for a distinct key admitted before the per-run cap (rule, check, unknown/invalid name or owner denial); written immediately; no value read. A distinct key first seen after the cap trips has no individual row |
+| `vault.use_refused_summary` | Append-only periodic and run-end / clean-shutdown flush for repeated identical refusals of a key that already has a `vault.use_refused` row in that run |
+| `vault.use_refused_overflow` | Written immediately when the per-run distinct-key cap first trips. Counts suppressed attempts and distinct suppressed keys (integers only; the keys are not written). Later suppressed attempts flush append-only on the same bounds |
 
 Fields (strict allow-list): `use_id`, UTC timestamp (`first_at` and `last_at`
 on summary and overflow rows), `bot_id`, `run_id`, opaque `entry_id`
 (immutable identifier generated in #219 metadata version 3, never derived from
 user text), `field_kind` (fixed enum), `tool`, `place`, `authority` (`card`,
 grant ID, or a Full-mode policy waiver), `outcome` (fixed enum) and
-`reason_code` (fixed closed-set code), plus bounded summary/overflow counters
-(`count`, `suppressed_count`, `distinct_key_cap` and optional crash-gap flag
-`counts_may_be_incomplete`).
+`reason_code` (fixed closed-set code), plus bounded summary/overflow
+counters (`count`, `suppressed_count`, `suppressed_distinct_keys`,
+`distinct_key_cap` and optional crash-gap flag `counts_may_be_incomplete`).
+An overflow row records those integers only and does not record the
+suppressed keys.
 
 The waiver value covers fills that `Full` mode allows without a card. Today
 those are recorded as `approval.auto_allowed`, usually with reason
@@ -480,12 +482,15 @@ those are recorded as `approval.auto_allowed`, usually with reason
 sign-up accounts.
 
 Opaque entry identifiers: store `entry_id` under the key `entry_id`, not
-`secret`, so the audit redactor preserves the opaque ID. Never persist
-user-chosen or sensitive entry names in `audit_log`. The viewer must resolve
-the display label from live vault metadata at read time, and render a
-non-identifying placeholder plus the opaque `entry_id` when an entry has been
-deleted. Unknown or invalid-name refusals must record the fixed sentinel `none`
-and a fixed closed-set `reason_code`, never echoing raw model input.
+`secret`, so the audit redactor preserves the opaque ID. Rows written from
+the metadata version 3 migration onward must not persist user-chosen or
+sensitive entry names. Historical pre-v3 rows stay as stored, including
+existing `fill_secret.create` names and origins (the management-record rule
+below). The viewer must resolve the display label from live vault metadata
+at read time, and render a non-identifying placeholder plus the opaque
+`entry_id` when an entry has been deleted or when the row has no live label.
+Unknown or invalid-name refusals must record the fixed sentinel `none` and a
+fixed closed-set `reason_code`, never echoing raw model input.
 Model-facing refusals stay uniform across unknown and disallowed entries (no
 existence oracle; see gap 5 in section 1.8), while the local-owner-only audit
 row records the specific closed-set `reason_code`.
@@ -497,19 +502,35 @@ identity (such as publisher or code-signature with executable hash, or an
 OS-verified app ID registered in entry metadata). A basename alone must not
 establish trust and is never logged.
 
-Never record secret values, usernames, TOTP seeds or generated codes,
-user-chosen entry names, URL path, query or fragment, page title or content,
-program filesystem paths, command-line arguments, window titles, raw errors or
-raw invalid model input anywhere in audit rows, API responses or exports.
+From the metadata version 3 migration onward, do not record secret values,
+usernames, TOTP seeds or generated codes, user-chosen entry names, URL path,
+query or fragment, page title or content, program filesystem paths,
+command-line arguments, window titles, raw errors or raw invalid model input
+in new audit rows. API responses and CSV/JSON exports must not return those
+fields. Historical pre-v3 rows are not rewritten to meet this rule. How reads
+and exports treat names and origins already stored on those rows is stated
+with the management-record rule below.
 
 Proposed filter changes (not yet implemented): update `kind_of` in
 `crates/daemon-api/src/audit_routes.rs` so `vault.*`, `fill_secret.*`,
-`fill_grant.*` and legacy `secret.standing_grant_used` match `vault` ahead of
-generic substring checks such as `update` and `authorized`; otherwise
-`vault.use_authorized` falls under `approval` while `vault.use_finished` and
-`vault.use_refused` fall under `other`. Add `vault` to `KINDS` in that file and
-to the `kind` query parameter description in the OpenAPI schema, and add
-optional `entry_id` and `outcome` query parameters on `GET /v1/audit`.
+`fill_grant.*`, `secret_request.*` and legacy `secret.standing_grant_used`
+match `vault` ahead of generic substring checks such as `update` and
+`authorized`. Otherwise `vault.use_authorized` falls under `approval` while
+`vault.use_finished` and `vault.use_refused` fall under `other`, and a
+`secret_request.*` action also falls under `other`. The existing actions,
+each with a `name` payload, are `secret_request.requested`,
+`secret_request.submit`, `secret_request.cancelled`,
+`secret_request.refused`, `secret_request.expired`,
+`secret_request.parked` and `secret_request.stored`.
+`secret_request.requested` and `secret_request.submit` also carry `origin`.
+Classifying the whole `secret_request.*` prefix, not only
+`secret_request.requested` and `secret_request.submit`, keeps every current
+`secret_request.*` row inside `kind=vault`. Leaving one of those actions as
+`other` would show its name, and for the two actions that carry `origin`
+that origin as well, to a remote host administrator desktop under the
+local-owner-only rule. Add `vault` to `KINDS` in that file and to the `kind`
+query parameter description in the OpenAPI schema, and add optional
+`entry_id` and `outcome` query parameters on `GET /v1/audit`.
 
 Fail-closed writes and interrupted runs: every audit write failure must fail
 closed. If writing `vault.use_authorized` fails, the daemon must not read the
@@ -527,26 +548,46 @@ must never be hidden or dropped; the API and viewer must display it explicitly
 as `outcome unknown`.
 
 Bounded refusal aggregation, crash-loss visibility and overflow (no `UPDATE`):
-the first refusal per distinct key
-`(bot_id, entry_id_or_sentinel, place, reason_code)` in a run must write a
-full `vault.use_refused` row immediately, so a crash can never erase the fact
-that a refusal occurred for that key.
-Subsequent identical refusals in the same run increment an in-memory counter
-and flush as append-only `vault.use_refused_summary` rows on small count and
-time bounds (for example, 25 repeats or 10 seconds) and on run end or clean
-daemon shutdown. Because in-memory counts accumulated since the last flush are
-lost on an unclean shutdown or crash, the daemon must flag interrupted runs
-that did not complete a clean run-end flush, and the viewer must visibly mark
-those runs' repeat counts as possibly incomplete, never exact. A fixed per-run
-cap on distinct refusal keys (for example, 64) limits flooding growth: when the
-cap first trips, the daemon must write an append-only
-`vault.use_refused_overflow` row immediately rather than waiting for the
-repeat-flush bound, and further suppressed repeats flush as additional
-append-only `vault.use_refused_overflow` rows on the same count, time and
-run-end bounds. A crash after the cap trips still leaves that first overflow
-row, with only the unflushed suppressed delta disclosed as possibly incomplete.
-The viewer must highlight overflow, and enforcement still refuses every
-attempt.
+a full `vault.use_refused` row is written only for a distinct key admitted
+before the per-run cap. The key is
+`(bot_id, entry_id_or_sentinel, place, reason_code)`. The cap (for example,
+64) is the maximum number of distinct keys in one run that receive that full
+row. A key within that maximum is admitted: its first refusal is written
+immediately, so a crash cannot erase the fact of the refusal for an admitted
+key. The next distinct key, the one that would exceed the cap, trips the cap,
+is not admitted, gets no individual row, and is represented only by
+append-only `vault.use_refused_overflow` aggregates. A distinct key first
+seen after the cap has already tripped is treated the same way.
+Subsequent identical refusals of an admitted key increment an
+in-memory counter and flush as append-only `vault.use_refused_summary`
+rows on small count and time bounds
+(for example, 25 repeats or 10 seconds) and on run end or clean daemon
+shutdown. Because in-memory counts accumulated since the last flush are lost
+on an unclean shutdown or crash, the daemon must flag interrupted runs that
+did not complete a clean run-end flush, and the viewer must visibly mark
+those runs' repeat counts as possibly incomplete, never exact. When the cap
+trips, the daemon must write an append-only `vault.use_refused_overflow` row
+immediately, rather than waiting for the repeat-flush bound. That first
+overflow row counts the tripping attempt. Further suppressed attempts (later
+attempts on keys that were not admitted, including repeats of those keys)
+flush as additional append-only `vault.use_refused_overflow` rows on the same
+count, time and run-end bounds. Each overflow row counts suppressed attempts
+(`suppressed_count`) and the number of distinct suppressed keys
+(`suppressed_distinct_keys`), each as the increase since the previous
+overflow row. Recognising a repeat uses process memory only, and the key is
+not written on the overflow row. That memory is bounded (for example, 1,024
+suppressed keys per run). Past the bound, attempts are still counted but new
+keys are not, and the viewer shows a distinct total that has reached the
+bound as "at least" that number.
+A crash after the cap trips still leaves that first
+overflow row. Only the unflushed delta (suppressed attempts not yet flushed,
+and distinct suppressed keys not yet included in a flushed count) is
+disclosed as possibly incomplete. Rows already written are never
+updated, so the API and viewer derive the `counts_may_be_incomplete` flag at
+read time for the summary and overflow rows of an interrupted run. The viewer
+must highlight overflow, show those counts, and mark an unflushed crash delta
+as possibly incomplete rather than exact. Enforcement still refuses every
+attempt, including an attempt that has no individual row.
 
 Access control and export hygiene: initially (pending #218 review), reading or
 exporting vault audit metadata across `GET /v1/audit`, `GET /v1/audit/export`
@@ -556,18 +597,29 @@ ordinary paired devices and remote host administrator desktops. Remote host
 administrator desktops keep existing access to non-vault audit records, with
 all vault-related metadata excluded from remote queries and exports, and
 explicit vault queries (such as `kind=vault` or vault-filtered queries)
-returning `403`. Counts, pagination, `/v1/audit/verify` responses and other
-read paths must not indirectly expose restricted vault metadata.
-`GET /v1/audit/export` keeps spreadsheet formula-prefix escaping (`csv_escape`)
-and exports opaque `entry_id`s rather than user-chosen entry names. Because
-origins, bot IDs and timestamps remain sensitive operational metadata, exports
-must be treated as sensitive and the UI and security guide should warn owners
-accordingly.
+returning `403`. The exclusion covers historical pre-v3 vault rows.
+It also covers every `secret_request.*` row, because `kind_of` classifies
+that prefix as `vault`. Counts, pagination, `/v1/audit/verify` responses
+and other read paths must not indirectly expose restricted vault metadata.
+`GET /v1/audit/export` keeps spreadsheet formula-prefix escaping (`csv_escape`).
+Exports carry opaque `entry_id` where the row has one. They do not carry
+user-chosen entry names or raw historical name or origin fields. Because
+exact places, bot IDs and timestamps remain sensitive operational metadata,
+exports must be treated as sensitive and the UI and security guide should
+warn owners accordingly.
 
 Management events keep their current names and "no record, no change" rule.
 New `fill_secret.*` and `fill_grant.*` management audit records must migrate
-to opaque `entry_id` values alongside metadata version 3; historical pre-v3
-records remain untouched to preserve append-only integrity.
+to opaque `entry_id` values alongside metadata version 3. Historical pre-v3
+records remain untouched to preserve append-only integrity, including
+existing `fill_secret.create` rows, which contain entry names and origins.
+Stored rows are not rewritten. API responses and CSV/JSON exports must not
+return those raw name or origin fields; redact or suppress them. The same
+applies to any program filesystem path stored on a historical row. The
+local-owner viewer may show only a live-resolved label or the
+non-identifying placeholder. An export carries opaque `entry_id` where the
+row has one, and no raw name. Remote host administrator desktops remain
+excluded from all vault metadata, including those historical rows.
 
 ### 3.8 Import and export constraints
 
@@ -736,11 +788,19 @@ table
      checks and compatibility with hash-chaining work in #1098). Measure real
      storage growth and query latency before deciding whether a later release
      needs archive or rotation. Tell the owner that deleting an entry does not
-     erase its historical audit metadata. Persist opaque `entry_id` values
-     rather than user-chosen entry names (section 3.7), and migrate new
-     `fill_secret.*` and `fill_grant.*` management audit records to opaque
-     `entry_id` values alongside metadata version 3 while leaving historical
-     records untouched to preserve append-only integrity. Keep vault audit
+     erase its historical audit metadata. For rows created from metadata
+     version 3 onward, persist opaque `entry_id` values rather than
+     user-chosen entry names (section 3.7). Migrate new `fill_secret.*` and
+     `fill_grant.*` management audit records to opaque `entry_id` values
+     alongside metadata version 3. Leave historical records untouched,
+     including existing `fill_secret.create` rows that contain entry names
+     and origins, to preserve append-only integrity. Do not return those raw
+     historical name or origin fields in API responses or CSV/JSON exports;
+     redact or suppress them. The local-owner viewer may show only a
+     live-resolved label or the non-identifying placeholder. An export
+     carries opaque `entry_id` where the row has one, and no raw name.
+     Remote host administrator desktops remain excluded from all vault
+     metadata, including historical rows. Keep vault audit
      metadata local-owner-only initially across all read and export paths
      pending #218 RFC review: preserve existing remote host administrator
      desktop access to non-vault audit records while excluding all
@@ -754,10 +814,14 @@ table
      per-run distinct-key overflow cap limit pathological flooding growth), and
      metadata (`timestamp`, `bot_id`, `run_id`, opaque `entry_id`, exact web
      origin or opaque verified program ID, `outcome` and `reason_code`)
-     persists on disk after an entry is deleted. Storing opaque `entry_id`s
-     instead of user-chosen entry names — and prohibiting URL paths, queries,
+     persists on disk after an entry is deleted. For rows created from
+     metadata version 3 onward, storing opaque `entry_id`s instead of
+     user-chosen entry names — and prohibiting URL paths, queries,
      fragments, page titles, program paths, arguments and window titles —
      reduces long-term privacy exposure while keeping forensic traceability.
+     Historical pre-v3 rows stay as stored. The reduction applies to new
+     rows and to what responses and exports return, not to a rewrite of
+     old rows.
    - **Rejected alternatives:** a separate table with fixed retention, because
      it needs its own viewer, export and integrity check and could discard the
      evidence of a compromise found late; removing the delete trigger so rows
@@ -767,9 +831,21 @@ table
      - *Leak and redaction canaries:* confirm that generated canary secret
        values, usernames, TOTP seeds and codes, URL paths, queries and
        fragments, page titles, program filesystem paths, command-line
-       arguments, window titles, user-chosen entry names and raw invalid model
-       input appear in zero audit rows, API responses or CSV/JSON exports;
-       confirm CSV formula-prefix escaping (`csv_escape`).
+       arguments, window titles and raw invalid model input appear in zero
+       audit rows created after the metadata version 3 migration, and in zero
+       audit API responses or CSV/JSON exports. User-chosen entry
+       names are scoped separately, because existing `fill_secret.create`
+       rows already store names and origins and historical rows stay
+       untouched. Confirm zero user-chosen entry names in rows created
+       after the metadata version 3 migration, and zero raw historical
+       names or origins in API responses or CSV/JSON exports. Confirm the
+       stored `fill_secret.create` rows are unchanged. Responses and
+       exports redact or suppress those raw fields. The local-owner viewer
+       may show only a live-resolved label or the non-identifying
+       placeholder. An export carries opaque `entry_id` where the row has
+       one, and no raw name. Confirm a remote host administrator desktop
+       remains excluded from all vault metadata, including those historical
+       rows. Confirm CSV formula-prefix escaping (`csv_escape`).
      - *Write failures, crash handling and `outcome unknown`:* confirm that a
        failed `vault.use_authorized` write blocks reading the value with a
        fixed refusal; that a failed `vault.use_finished`, `vault.use_refused`,
@@ -777,37 +853,59 @@ table
        visibly surfaces an audit failure to the local owner and blocks further
        vault use for the rest of the run; that an orphaned
        `vault.use_authorized` row displays `outcome unknown`; that a simulated
-       crash mid-refusal-buffer retains the immediately written first refusal
-       row and marks the interrupted run's repeat counts as possibly
-       incomplete; and that a simulated crash after the distinct-key cap trips
-       still retains the immediately written `vault.use_refused_overflow` row.
+       crash mid-refusal-buffer retains the immediately written
+       `vault.use_refused` row for a key admitted before the cap, and marks
+       the interrupted run's repeat counts as possibly incomplete; and that a
+       simulated crash after the distinct-key cap trips still retains the
+       immediately written `vault.use_refused_overflow` row, with only the
+       unflushed suppressed-attempt and suppressed-distinct-key delta
+       disclosed as possibly incomplete. Confirm that an admitted key keeps
+       its individual row and that a distinct key first seen after the cap
+       trips has no individual row.
      - *Refusal flooding, overflow and integrity:* confirm that repeated
-       identical refusals coalesce into bounded append-only
-       `vault.use_refused_summary` rows without `UPDATE`; that cycling distinct
-       targets or names trips the per-run cap and emits visible
-       `vault.use_refused_overflow` rows while still refusing every attempt;
-       that updating or deleting a vault row fails (`audit_log_no_delete` and
-       no-update triggers) and `/v1/audit/verify` still passes; and write a
-       large generated batch to measure database size and viewer speed.
+       identical refusals of a key admitted before the cap coalesce into
+       bounded append-only `vault.use_refused_summary` rows without `UPDATE`;
+       that cycling distinct targets or names writes individual
+       `vault.use_refused` rows only for keys admitted before the per-run
+       cap; that each distinct key first seen after the cap trips has no
+       individual row and is represented only by visible
+       `vault.use_refused_overflow` rows; that those rows count suppressed
+       attempts and distinct suppressed keys and do not store the keys; that
+       a crash after the cap trips keeps the first overflow row and discloses
+       only the unflushed delta as possibly incomplete; and that enforcement
+       still refuses every attempt; that updating or deleting a vault row
+       fails (`audit_log_no_delete` and no-update triggers) and
+       `/v1/audit/verify` still passes; and write a large generated batch to
+       measure database size and viewer speed.
      - *Local-owner-only access control:* confirm that bots, token-only
        clients, ordinary paired devices and remote host administrator desktops
        cannot read or export vault audit metadata across `GET /v1/audit`,
        `GET /v1/audit/export` or any other read or stream path, and that the
        local owner succeeds; confirm that remote host administrator desktops
        keep existing access to non-vault audit records with all vault-related
-       metadata excluded from remote queries and exports, that explicit vault
-       queries return `403`, and that counts, pagination, `/v1/audit/verify`
-       responses and other read paths do not indirectly expose restricted vault
-       metadata.
+       metadata, including historical rows, excluded from remote queries and
+       exports, that explicit vault queries return `403`, and that counts,
+       pagination, `/v1/audit/verify` responses and other read paths do not
+       indirectly expose restricted vault metadata.
      - *Filters, UI and schema:* verify `kind=vault` (covering `vault.*`,
-       `fill_secret.*`, `fill_grant.*` and legacy `secret.standing_grant_used`),
-       `entry_id`, `outcome` and time filters; new `fill_secret.*` and
-       `fill_grant.*` management audit records writing opaque `entry_id` values
-       alongside metadata version 3 with historical pre-v3 rows untouched; live
-       display-label resolution and deleted-entry non-identifying placeholder
-       plus opaque-ID fallback; `outcome unknown`, audit-failure, crash-gap and
-       overflow UI states; mock mode, EN/TR i18n, accessibility, OpenAPI
-       snapshot and generated UI schema.
+       `fill_secret.*`, `fill_grant.*`, `secret_request.*` and legacy
+       `secret.standing_grant_used`) ahead of generic substring checks.
+       For each existing `secret_request.*` type
+       (`secret_request.requested`, `secret_request.submit`,
+       `secret_request.cancelled`, `secret_request.refused`,
+       `secret_request.expired`, `secret_request.parked` and
+       `secret_request.stored`), confirm the row is included in `kind=vault`,
+       the local owner succeeds in reading it, and a remote host administrator
+       desktop is excluded: an explicit vault query returns `403`, and counts,
+       pagination, `/v1/audit/verify` and export do not leak it indirectly.
+       Also verify `entry_id`, `outcome` and time filters; new `fill_secret.*`
+       and `fill_grant.*` management audit records writing opaque `entry_id`
+       values alongside metadata version 3, with historical pre-v3 rows
+       untouched and their raw names and origins absent from responses and
+       exports; live display-label resolution and deleted-entry
+       non-identifying placeholder plus opaque-ID fallback; `outcome
+       unknown`, audit-failure, crash-gap and overflow UI states; mock mode,
+       EN/TR i18n, accessibility, OpenAPI snapshot and generated UI schema.
 3. **Vault lock:** is an owner "pause vault" control needed in the first
 release?
    - **Recommended:** yes. Include a simple pause as a policy stop, and do not
@@ -1035,7 +1133,7 @@ Plaintext must never reach these places:
 
 | Place | Rule |
 |---|---|
-| **Logs** | Log opaque entry IDs in `audit_log` (never user-chosen entry names, program paths, arguments, window titles or raw invalid model input) and fixed codes only. Never log request bodies, raw backend errors or parsed import rows. |
+| **Logs** | For rows created from the metadata version 3 migration onward, log opaque entry IDs in `audit_log` and fixed codes only, not user-chosen entry names, program paths, arguments, window titles or raw invalid model input. Historical pre-v3 rows stay untouched and may already contain names or origins; API responses and CSV/JSON exports must not return those raw fields (section 3.7). Never log request bodies, raw backend errors or parsed import rows. |
 | **Chat** | Never ask for a secret in chat. Use the secure request form. Channel notices contain a link only. |
 | **Model context** | Never include values, codes or seeds in prompts, tool input, tool results, snapshots or images. |
 | **Temporary files** | Never write plaintext to a temporary file. Encrypt before the first disk write. |
