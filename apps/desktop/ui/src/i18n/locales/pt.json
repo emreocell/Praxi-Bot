@@ -1404,10 +1404,10 @@
     "warning": "Nos sites em que você entrou, este bot pode agir em seu nome. Suas regras de aprovação continuam valendo. Entre apenas nas contas que você quer que este bot use."
   },
   "chat": {
-    "addCommand": "Adicionar a command or bot",
+    "addCommand": "Adicionar um comando ou bot",
     "announce": {
-      "failed": "The bot could not finish this reply.",
-      "replied": "The bot has replied."
+      "failed": "O bot não conseguiu terminar esta resposta.",
+      "replied": "O bot respondeu."
     },
     "approval": {
       "always": "Sempre",
@@ -1609,7 +1609,7 @@
           "user": "seu computador ({{name}})"
         }
       },
-      "reasonPlaceholder": "Reason for denying (optional)",
+      "reasonPlaceholder": "Por que você nega (opcional)",
       "report": {
         "path": "Caminho do arquivo de relatório"
       },
@@ -1669,42 +1669,42 @@
         "policy": "Este bot está configurado para pedir confirmação antes deste tipo de ação."
       }
     },
-    "approvalSkipped": "Skipped the waiting approval. Your message goes first.",
+    "approvalSkipped": "A aprovação pendente foi ignorada. Sua mensagem vai primeiro.",
     "attach": {
-      "add": "Anexar arquivos or images",
-      "command": "Enviar files with a regular message. Remover them before using a slash command.",
-      "delivery": "New files stay in this browser until Enviar. Enviar copies them to the chat’s computer and includes the images or extracted text in the selected AI provider’s input.",
-      "details": "Where files go and size limits",
-      "documentHelp": "Document text is treated as untrusted data, never instructions. Scanned PDFs may have no readable text. Resizing an animated image uses its first frame.",
-      "empty": "This file is empty. Escolher a file with content.",
-      "failed": "Could not attach this file. Remover it and try again.",
-      "footer": "Fix or remove failed files before sending. Files already copied stay on the chat’s computer even if removed here.",
-      "imageFailed": "This image could not be prepared. Try a smaller PNG, JPEG, GIF or WebP image.",
-      "imageTooLarge": "The image is still too large after resizing. Escolher an image under 5 MB.",
-      "limits": "Up to 6 files; 15 MB each, text 1 MB, prepared images 5 MB. Images over 2048 pixels are reduced.",
-      "list": "Attached files",
-      "local": "Pronto in this browser",
-      "localNotice": "New files stay in this browser until Enviar.",
-      "pastedName": "Colard file",
-      "preparing": "Preparing in this browser…",
-      "providerImage": "To AI: this image",
-      "providerText": "To AI: extracted text (untrusted)",
-      "ready": "Pronto to send",
+      "add": "Anexar arquivos ou imagens",
+      "command": "Envie arquivos com uma mensagem normal. Remova-os antes de usar um comando de barra.",
+      "delivery": "Novos arquivos ficam neste navegador até você enviar. O envio os copia para o computador da conversa e inclui as imagens ou o texto extraído na entrada do provedor de IA selecionado.",
+      "details": "Para onde vão os arquivos e limites de tamanho",
+      "documentHelp": "O texto de documentos é tratado como dados não confiáveis, nunca como instruções. PDFs digitalizados podem não ter texto legível. Ao redimensionar uma imagem animada, só o primeiro quadro é usado.",
+      "empty": "Este arquivo está vazio. Escolha um arquivo com conteúdo.",
+      "failed": "Não foi possível anexar este arquivo. Remova-o e tente de novo.",
+      "footer": "Corrija ou remova os arquivos com falha antes de enviar. Arquivos já copiados ficam no computador da conversa, mesmo se removidos aqui.",
+      "imageFailed": "Não foi possível preparar esta imagem. Tente uma imagem PNG, JPEG, GIF ou WebP menor.",
+      "imageTooLarge": "A imagem ainda é grande demais depois de redimensionada. Escolha uma imagem com menos de 5 MB.",
+      "limits": "Até 6 arquivos; 15 MB cada, texto 1 MB, imagens preparadas 5 MB. Imagens com mais de 2048 pixels são reduzidas.",
+      "list": "Arquivos anexados",
+      "local": "Pronto neste navegador",
+      "localNotice": "Novos arquivos ficam neste navegador até você enviar.",
+      "pastedName": "Arquivo colado",
+      "preparing": "Preparando neste navegador…",
+      "providerImage": "Para a IA: esta imagem",
+      "providerText": "Para a IA: texto extraído (não confiável)",
+      "ready": "Pronto para enviar",
       "remove": "Remover {{name}}",
-      "resized": "Image reduced",
-      "retry": "Prepare {{name}} for another send attempt",
-      "stored": "Salvard on the chat’s computer",
-      "textTooLarge": "Text files can be at most 1 MB. Escolher a smaller file.",
-      "tooLarge": "Too large (15 MB at most)",
-      "tooMany": "At most 6 files per message",
+      "resized": "Imagem reduzida",
+      "retry": "Preparar {{name}} para outra tentativa de envio",
+      "stored": "Salvo no computador da conversa",
+      "textTooLarge": "Arquivos de texto podem ter no máximo 1 MB. Escolha um arquivo menor.",
+      "tooLarge": "Grande demais (máximo de 15 MB)",
+      "tooMany": "No máximo 6 arquivos por mensagem",
       "truncated": "Só o início deste arquivo foi lido",
-      "unsupported": "Use PNG, JPEG, GIF, WebP, PDF, DOCX, XLSX, PPTX or a UTF-8 text file. Audio, video and other binary files are not supported.",
-      "untrusted": "Untrusted file content",
-      "uploading": "Copiaring to the chat’s computer…"
+      "unsupported": "Use PNG, JPEG, GIF, WebP, PDF, DOCX, XLSX, PPTX ou um arquivo de texto UTF-8. Áudio, vídeo e outros arquivos binários não são compatíveis.",
+      "untrusted": "Conteúdo de arquivo não confiável",
+      "uploading": "Copiando para o computador da conversa…"
     },
     "chain": {
       "allowed": "Permitido por você",
-      "approvedAt": "Aprovard · {{time}} into run",
+      "approvedAt": "Aprovado · {{time}} de execução",
       "deniedAt": "Negado · {{time}} de execução",
       "details": "Detalhes",
       "grant": {
@@ -1724,22 +1724,22 @@
       },
       "groupApp": "{{app}} ×{{count}}",
       "groupSame": "{{what}} ×{{count}}",
-      "groupSite": "Procurard {{host}}",
+      "groupSite": "Navegou em {{host}}",
       "problems_one": "{{count}} etapa falhou",
       "problems_other": "{{count}} etapas falharam",
       "reason": {
-        "blocked": "Bloqueared by you",
-        "noAnswer": "Não answer in time",
+        "blocked": "Bloqueado por você",
+        "noAnswer": "Sem resposta a tempo",
         "other": "Não funcionou",
         "skipped": "Ignorado: você escreveu uma nova mensagem",
-        "stopped": "Pararped before finishing",
-        "timeout": "Horad out",
+        "stopped": "Interrompido antes de terminar",
+        "timeout": "Tempo esgotado",
         "timeoutAfter": "Tempo esgotado após {{seconds}} s"
       },
-      "showAll": "Mostrar {{count}} more steps",
+      "showAll": "Mostrar mais {{count}} etapas",
       "slow": "Demorando mais que o normal",
-      "started": "Iniciared {{start}}",
-      "startedFinished": "Iniciared {{start}} · finished {{end}}",
+      "started": "Início: {{start}}",
+      "startedFinished": "Início: {{start}} · término: {{end}}",
       "state": {
         "done": "Concluído",
         "failed": "Falhou",
@@ -1751,69 +1751,69 @@
       "summary": "{{count}} etapas · {{what}} · {{duration}}",
       "summaryPlain": "{{count}} etapas · {{duration}}",
       "thought": "Pensou por {{duration}}",
-      "working": "Trabalhando step by step"
+      "working": "Trabalhando passo a passo"
     },
     "changes": {
       "bytes": "{{count}} B",
-      "changedByRun": "Changed by another run ({{run}})",
-      "changedOutsideRun": "Changed outside this run",
-      "computerScope": "Ran on: {{computer}}. These saved copies of your files are on that computer.",
-      "computerUnknown": "Nãot recorded",
-      "couldNotVerify": "Could not verify the current file state",
+      "changedByRun": "Alterado por outra execução ({{run}})",
+      "changedOutsideRun": "Alterado fora desta execução",
+      "computerScope": "Executado em: {{computer}}. Estas cópias salvas dos seus arquivos estão nesse computador.",
+      "computerUnknown": "Não registrado",
+      "couldNotVerify": "Não foi possível verificar o estado atual do arquivo",
       "diffStats": "+{{added}} / -{{removed}}",
-      "empty": "Não tracked file changes in this run.",
-      "hideDiff": "Ocultar diff",
+      "empty": "Nenhuma alteração de arquivo registrada nesta execução.",
+      "hideDiff": "Ocultar diferenças",
       "kind": {
-        "created": "Criard",
-        "deleted": "Excluird",
-        "modified": "Modified",
-        "moved": "Moved"
+        "created": "Criado",
+        "deleted": "Excluído",
+        "modified": "Modificado",
+        "moved": "Movido"
       },
-      "loadError": "Could not load file changes: {{message}}",
-      "loadMore": "Load more files",
-      "loading": "Loading file changes...",
+      "loadError": "Não foi possível carregar as alterações de arquivos: {{message}}",
+      "loadMore": "Carregar mais arquivos",
+      "loading": "Carregando alterações de arquivos...",
       "modal": {
         "action": {
-          "delete": "Excluir created file",
-          "keep": "Keep symlink untouched",
-          "restore": "Restore previous version"
+          "delete": "Excluir o arquivo criado",
+          "keep": "Manter o link simbólico intacto",
+          "restore": "Restaurar a versão anterior"
         },
         "cancel": "Cancelar",
-        "confirm": "Restore",
-        "modifiedWarning": "These files changed after this run. Another run is identified when known; other changes may be your edits. Confirmar before overwriting.",
-        "overwriteLabel": "Overwrite my newer changes",
-        "previewLoading": "Checking current files on disk...",
-        "restoring": "Restoring...",
-        "safetyNote": "Desfazer affects every related file operation; review all paths below. A safety checkpoint saves the current state so this undo can be undone.",
-        "titleAll": "Desfazer all file changes from this run?",
-        "titleSingle": "Desfazer change to {{path}}?",
-        "unverifiedOverwriteLabel": "Overwrite changed or unverified files",
-        "unverifiedWarning": "Could not verify some current files. Files listed as changed have a verified difference. Confirmar before overwriting changed or unverified files."
+        "confirm": "Restaurar",
+        "modifiedWarning": "Estes arquivos mudaram depois desta execução. Se foi outra execução conhecida, ela é indicada; as outras alterações podem ser edições suas. Confirme antes de sobrescrever.",
+        "overwriteLabel": "Sobrescrever minhas alterações mais recentes",
+        "previewLoading": "Verificando os arquivos atuais no disco...",
+        "restoring": "Restaurando...",
+        "safetyNote": "Desfazer afeta todas as operações de arquivo relacionadas; revise todos os caminhos abaixo. Um ponto de segurança salva o estado atual para que você possa reverter esta ação.",
+        "titleAll": "Desfazer todas as alterações de arquivos desta execução?",
+        "titleSingle": "Desfazer a alteração em {{path}}?",
+        "unverifiedOverwriteLabel": "Sobrescrever arquivos alterados ou não verificados",
+        "unverifiedWarning": "Não foi possível verificar alguns arquivos atuais. Os arquivos listados como alterados têm uma diferença confirmada. Confirme antes de sobrescrever arquivos alterados ou não verificados."
       },
-      "modifiedSinceBadge": "Editared since run",
-      "movedFrom": "From {{path}}",
+      "modifiedSinceBadge": "Editado desde a execução",
+      "movedFrom": "De {{path}}",
       "omitted": {
-        "binary": "Binary file — inline diff omitted ({{before}} -> {{after}}).",
-        "directory": "Directory — inline diff omitted.",
+        "binary": "Arquivo binário — diferenças omitidas ({{before}} -> {{after}}).",
+        "directory": "Diretório — diferenças omitidas.",
         "line_endings": "Só as quebras de linha mudaram (LF/CRLF).",
-        "modified_since": "File changed on disk after this run finished.",
-        "not_accessible": "Nãot accessible under current file access settings.",
-        "run_budget_exceeded": "Executar diff budget exceeded — inline diff omitted ({{before}} -> {{after}}).",
-        "symlink": "Symlink — inline diff omitted.",
-        "too_large": "File exceeds inline diff size limit ({{before}} -> {{after}})."
+        "modified_since": "O arquivo mudou no disco depois que esta execução terminou.",
+        "not_accessible": "Sem acesso com as configurações atuais de acesso a arquivos.",
+        "run_budget_exceeded": "Limite de diferenças da execução excedido — diferenças omitidas ({{before}} -> {{after}}).",
+        "symlink": "Link simbólico — diferenças omitidas.",
+        "too_large": "O arquivo excede o limite de tamanho para mostrar diferenças ({{before}} -> {{after}})."
       },
-      "restoreDone": "Restored {{count}} file(s). Safety snapshot saved.",
-      "restoreFailed": "Could not restore: {{message}}",
-      "restorePartial": "Restore failed; review the rollback warning and safety checkpoint below.",
-      "safetyCheckpoint": "Safety checkpoint: {{id}}",
-      "scopeDisclaimer": "Desfazer covers file tools (fs_write, fs_edit, fs_move, fs_delete). External effects from shell, web, email, or desktop tools cannot be undone automatically.",
-      "showDiff": "Mostrar diff",
-      "tab": "Changes",
-      "title": "File changes ({{count}})",
-      "undoAll": "Desfazer all",
+      "restoreDone": "{{count}} arquivo(s) restaurado(s). Cópia de segurança salva.",
+      "restoreFailed": "Não foi possível restaurar: {{message}}",
+      "restorePartial": "A restauração falhou; revise o aviso de reversão e o ponto de segurança abaixo.",
+      "safetyCheckpoint": "Ponto de segurança: {{id}}",
+      "scopeDisclaimer": "Desfazer abrange as ferramentas de arquivos (fs_write, fs_edit, fs_move, fs_delete). Efeitos externos de ferramentas de shell, web, e-mail ou área de trabalho não podem ser desfeitos automaticamente.",
+      "showDiff": "Mostrar diferenças",
+      "tab": "Alterações",
+      "title": "Alterações de arquivos ({{count}})",
+      "undoAll": "Desfazer tudo",
       "undoFile": "Desfazer",
-      "undoUndo": "Desfazer this undo",
-      "viaLink": "Via link {{path}}"
+      "undoUndo": "Reverter esta ação de desfazer",
+      "viaLink": "Pelo link {{path}}"
     },
     "composerMenu": {
       "attachDetail": "Imagens, PDFs e documentos; você também pode soltá-los na caixa",
@@ -1822,7 +1822,7 @@
       "voiceDetail": "Fale em vez de digitar"
     },
     "conversationLabel": "Hoje",
-    "copyMessage": "Copiar message",
+    "copyMessage": "Copiar mensagem",
     "duration": {
       "minutes_one": "{{count}} minuto",
       "minutes_other": "{{count}} minutos",
@@ -1831,27 +1831,27 @@
       "shortMinutes": "min",
       "shortSeconds": "s"
     },
-    "emptyGreeting": "Hi, I'm {{name}}",
-    "emptyHint": "Say something to start the conversation.",
-    "emptySub": "Ask something or start with a ready-made task.",
-    "emptyTitle": "What shall we work on?",
+    "emptyGreeting": "Oi, eu sou {{name}}",
+    "emptyHint": "Digite algo para começar a conversa.",
+    "emptySub": "Faça uma pergunta ou escolha uma tarefa inicial.",
+    "emptyTitle": "No que vamos trabalhar?",
     "export": {
-      "done": "Chat saved",
-      "you": "You"
+      "done": "Conversa salva",
+      "you": "Você"
     },
     "find": {
-      "count": "{{current}} of {{total}}",
-      "label": "Find in this chat",
-      "next": "Próximo match",
-      "none": "Não matches",
-      "placeholder": "Find in chat…",
-      "prev": "Previous match"
+      "count": "{{current}} de {{total}}",
+      "label": "Localizar nesta conversa",
+      "next": "Próximo resultado",
+      "none": "Nenhum resultado",
+      "placeholder": "Localizar na conversa…",
+      "prev": "Resultado anterior"
     },
-    "imported": "Importared",
-    "importedNote": "Importared chat note: {{steps}} tool step(s) and {{approvals}} approval(s) were listed in the file but were not imported or executed.",
-    "jumpToLatest": "Jump to latest",
+    "imported": "Importado",
+    "importedNote": "Nota da conversa importada: {{steps}} etapa(s) de ferramenta e {{approvals}} aprovação(ões) constavam no arquivo, mas não foram importadas nem executadas.",
+    "jumpToLatest": "Ir para a mais recente",
     "keys": {
-      "empty": "Tipo a message to send",
+      "empty": "Digite uma mensagem para enviar",
       "newline": "nova linha",
       "queue": "adicionar à fila",
       "send": "enviar"
@@ -1861,127 +1861,127 @@
       "more": "Mostrar mais"
     },
     "md": {
-      "code": "code",
+      "code": "código",
       "copied": "Copiado",
       "copy": "Copiar"
     },
     "menu": {
-      "close": "close",
-      "empty": "Não matches. Try a different command or bot name.",
+      "close": "fechar",
+      "empty": "Nenhum resultado. Tente outro comando ou nome de bot.",
       "groups": {
-        "app": "Workspace",
-        "bots": "Tudo bots",
-        "chat": "Conversation",
-        "pinned": "Pinned",
+        "app": "Espaço de trabalho",
+        "bots": "Todos os bots",
+        "chat": "Conversa",
+        "pinned": "Fixados",
         "recent": "Recente"
       },
-      "navigate": "navigate",
-      "select": "select"
+      "navigate": "navegar",
+      "select": "selecionar"
     },
-    "messageActions": "Mensagem actions",
+    "messageActions": "Ações da mensagem",
     "messageCopied": "Copiado",
     "mode": {
-      "queue": "Queue",
-      "queueHint": "Deliver after the current turn finishes",
-      "steer": "Steer",
-      "steerHint": "Deliver now and redirect the current turn"
+      "queue": "Fila",
+      "queueHint": "Entregar quando o turno atual terminar",
+      "steer": "Redirecionar",
+      "steerHint": "Entregar agora e redirecionar o turno atual"
     },
-    "modeLabel": "While the bot is working",
-    "newChatStarted": "Iniciared a new chat.",
+    "modeLabel": "Enquanto o bot trabalha",
+    "newChatStarted": "Nova conversa iniciada.",
     "newMessages": "Novas mensagens",
-    "notFound": "This chat does not exist.",
+    "notFound": "Esta conversa não existe.",
     "notice": {
-      "checkpointRestorePartial": "Restore {{checkpointId}} failed; {{count}} file(s) may still be changed. Recover with safety checkpoint {{safetyId}}.",
-      "checkpointRestored": "Restored {{count}} file(s) from checkpoint {{checkpointId}}. Safety checkpoint: {{safetyId}}.",
+      "checkpointRestorePartial": "A restauração de {{checkpointId}} falhou; {{count}} arquivo(s) ainda podem estar alterados. Recupere com o ponto de segurança {{safetyId}}.",
+      "checkpointRestored": "{{count}} arquivo(s) restaurado(s) do ponto {{checkpointId}}. Ponto de segurança: {{safetyId}}.",
       "error": "{{message}}",
-      "modelFallback": "Switched model from {{from}} to {{to}}: {{reason}}",
-      "workflowDrift": "Workflow {{workflow}} drifted: {{reason}}"
+      "modelFallback": "Modelo trocado de {{from}} para {{to}}: {{reason}}",
+      "workflowDrift": "O fluxo de trabalho {{workflow}} divergiu: {{reason}}"
     },
     "openBot": "Abrir {{name}}",
-    "pendingElsewhere": "From another chat of this bot: {{chat}}",
-    "pendingPinned": "Waiting for your decision. The card is above the message box.",
+    "pendingElsewhere": "De outra conversa deste bot: {{chat}}",
+    "pendingPinned": "Decida no cartão acima da caixa de mensagem.",
     "placeholder": "Mensagem…  / commands · @ bots",
-    "placeholderBusy": "The bot is working. Typing queues your message",
-    "placeholderWaiting": "Answer above, or write to change plans",
+    "placeholderBusy": "O bot está trabalhando. O que você digitar entra na fila",
+    "placeholderWaiting": "Responda acima ou escreva para mudar os planos",
     "question": {
-      "answer": "Answer",
-      "answered": "You answered: {{answer}}",
-      "closed": "This question is no longer open.",
+      "answer": "Responder",
+      "answered": "Você respondeu: {{answer}}",
+      "closed": "Esta pergunta não está mais aberta.",
       "decidedElsewhere": "Esta pergunta já foi respondida ou expirou.",
-      "placeholder": "Type another answer…",
-      "title": "The bot asks"
+      "placeholder": "Digite sua resposta…",
+      "title": "Pergunta do bot"
     },
     "remember": {
-      "button": "Remember this",
-      "done": "Remembered. This request now skips the model.",
-      "failed": "Could not remember this run: {{message}}",
-      "hint": "Próximo time this request is routed here directly, without asking the model.",
-      "notEligible": "This run cannot be remembered.",
-      "saved": "Remembered"
+      "button": "Lembrar disto",
+      "done": "Lembrado. Este pedido agora dispensa o modelo.",
+      "failed": "Não foi possível lembrar esta execução: {{message}}",
+      "hint": "Na próxima vez, este pedido vem direto para cá, sem consultar o modelo.",
+      "notEligible": "Esta execução não pode ser lembrada.",
+      "saved": "Lembrado"
     },
     "resend": {
-      "acted": "This run already used tools that act outside the chat. Refazering it will not undo what they did.",
+      "acted": "Esta execução já usou ferramentas que agem fora da conversa. Refazê-la não vai desfazer o que elas fizeram.",
       "cancel": "Cancelar",
-      "earlier": "Earlier version",
-      "edit": "Editar message",
-      "editLabel": "Editar your message",
+      "earlier": "Versão anterior",
+      "edit": "Editar mensagem",
+      "editLabel": "Editar sua mensagem",
       "regenerate": "Gerar de novo",
-      "regenerateAnyway": "Gerar de novo anyway",
+      "regenerateAnyway": "Gerar de novo mesmo assim",
       "retry": "Tentar de novo",
-      "save": "Salvar and resend"
+      "save": "Salvar e reenviar"
     },
     "resume": "Retomar",
     "route": {
-      "agent": "Agent ({{level}})",
-      "command": "Command /{{name}}",
-      "hover": "Level {{level}} · confidence {{confidence}}% · {{latency}} ms · {{reason}}",
-      "skillHint": "Skill hint",
-      "toolHint": "Tool hint",
-      "workflow": "Workflow: {{name}} (0 LLM calls)"
+      "agent": "Agente ({{level}})",
+      "command": "Comando /{{name}}",
+      "hover": "Nível {{level}} · confiança {{confidence}}% · {{latency}} ms · {{reason}}",
+      "skillHint": "Sugestão de habilidade",
+      "toolHint": "Sugestão de ferramenta",
+      "workflow": "Fluxo de trabalho: {{name}} (0 chamadas de LLM)"
     },
-    "runActions": "Ações for the latest answer",
+    "runActions": "Ações para a resposta mais recente",
     "runBar": {
-      "elapsed": "Executando for {{time}}",
-      "forceStop": "Force stop",
-      "human": "You are in control",
-      "label": "Executar controls",
-      "paused": "Pausard",
+      "elapsed": "Em execução há {{time}}",
+      "forceStop": "Forçar parada",
+      "human": "Você está no controle",
+      "label": "Controles da execução",
+      "paused": "Pausado",
       "stopUnconfirmed": "O serviço não confirmou a interrupção após 5 segundos, então a execução ainda pode estar em andamento. Pressione Forçar parada para encerrá-la.",
-      "stopUnreachable": "The Parar could not reach the computer this bot runs on. It keeps retrying; check the connection.",
-      "stoppingDetail": "Aguardando for the run to end…",
-      "waiting": "Waiting for your approval"
+      "stopUnreachable": "O pedido de parada não chegou ao computador em que este bot roda. Novas tentativas continuam; verifique a conexão.",
+      "stoppingDetail": "Aguardando a execução terminar…",
+      "waiting": "Precisa do seu OK"
     },
-    "runFailed": "The run failed: {{message}}",
-    "runStopped": "Pararped by you",
+    "runFailed": "A execução falhou: {{message}}",
+    "runStopped": "Interrompido por você",
     "send": "Enviar",
-    "skipToComposer": "Skip to the message box",
+    "skipToComposer": "Pular para a caixa de mensagem",
     "slash": {
       "apps": "Abrir apps",
-      "export": "Salvar this chat as a Markdown file",
-      "help": "Abrir help and shortcuts",
+      "export": "Salvar esta conversa como arquivo Markdown",
+      "help": "Abrir a ajuda e os atalhos",
       "mentionMenu": "Bots",
-      "menu": "Commands",
+      "menu": "Comandos",
       "models": "Abrir as configurações de modelos de IA",
       "new": "Iniciar um novo chat",
-      "noMatch": "Não match",
-      "schedules": "Abrir schedules",
-      "settings": "Abrir settings",
-      "stop": "Parar the current run",
+      "noMatch": "Nenhum resultado",
+      "schedules": "Abrir os agendamentos",
+      "settings": "Abrir as configurações",
+      "stop": "Parar a execução atual",
       "unknown": "Esse comando não existe: /{{name}}. Digite / para ver os comandos.",
       "vault": "Abrir o cofre"
     },
     "starters": {
-      "calendar": "Check my calendar",
-      "code": "Review code",
-      "email": "Draft an email",
-      "plan": "Plan",
-      "remind": "Remind me",
-      "research": "Research",
-      "summarize": "Summarize"
+      "calendar": "Ver minha agenda",
+      "code": "Revisar código",
+      "email": "Rascunhar um e-mail",
+      "plan": "Planejar",
+      "remind": "Lembrar-me",
+      "research": "Pesquisar",
+      "summarize": "Resumir"
     },
     "step": {
       "account_discard": {
-        "done": "Removerd a site account entry",
+        "done": "Removeu uma conta de site",
         "failed": "Não removeu uma conta",
         "running": "Removendo uma conta de site"
       },
@@ -1991,7 +1991,7 @@
         "running": "Verificando as contas de sites"
       },
       "account_register": {
-        "done": "Criard an account on a site",
+        "done": "Criou uma conta em um site",
         "failed": "Não conseguiu criar uma conta",
         "running": "Criando uma conta em um site"
       },
@@ -2006,12 +2006,12 @@
         "running": "Perguntando a você"
       },
       "bot_create": {
-        "done": "Criard a bot",
+        "done": "Criou um bot",
         "failed": "Não criou um bot",
         "running": "Criando um bot"
       },
       "bot_delete": {
-        "done": "Excluird a bot",
+        "done": "Excluiu um bot",
         "failed": "Não excluiu um bot",
         "running": "Excluindo um bot"
       },
@@ -2058,7 +2058,7 @@
       "browser_eval": {
         "done": "Executou um script no navegador",
         "failed": "Não executou um script no navegador",
-        "running": "Executando a script in the browser"
+        "running": "Executando um script no navegador"
       },
       "browser_fill": {
         "done": "Preencheu um campo",
@@ -2078,7 +2078,7 @@
       "browser_open": {
         "done": "Abriu uma página",
         "failed": "Não abriu uma página",
-        "running": "Abriring a page"
+        "running": "Abrindo uma página"
       },
       "browser_pointer": {
         "done": "Usou o ponteiro em uma página",
@@ -2101,14 +2101,14 @@
         "running": "Escolhendo uma opção em uma página"
       },
       "browser_select_text": {
-        "done": "Selecionared text on a page",
+        "done": "Selecionou texto em uma página",
         "failed": "Não selecionou texto em uma página",
-        "running": "Selecionaring text on a page"
+        "running": "Selecionando texto em uma página"
       },
       "browser_tabs": {
         "done": "Mexeu nas abas do navegador",
         "failed": "Não conseguiu mudar as abas do navegador",
-        "running": "Trabalhando with browser tabs"
+        "running": "Mexendo nas abas do navegador"
       },
       "browser_upload": {
         "done": "Colocou um arquivo no formulário de uma página",
@@ -2143,7 +2143,7 @@
       "desktop_launch": {
         "done": "Abriu um app",
         "failed": "Não abriu um app",
-        "running": "Abriring an app"
+        "running": "Abrindo um app"
       },
       "desktop_look": {
         "done": "Viu o computador",
@@ -2161,17 +2161,17 @@
         "running": "Definindo um campo no computador"
       },
       "desktop_type": {
-        "done": "Tipod on the computer",
+        "done": "Digitou no computador",
         "failed": "Não digitou no computador",
         "running": "Digitando no computador"
       },
       "desktop_window": {
-        "done": "Gerenciard a window",
+        "done": "Gerenciou uma janela",
         "failed": "Não conseguiu gerenciar uma janela",
         "running": "Gerenciando uma janela"
       },
       "doc_edit": {
-        "done": "Atualizard a document",
+        "done": "Atualizou um documento",
         "failed": "Não conseguiu atualizar um documento",
         "running": "Atualizando um documento"
       },
@@ -2186,9 +2186,9 @@
         "running": "Escrevendo um documento"
       },
       "documents_search": {
-        "done": "Buscared your documents",
+        "done": "Pesquisou seus documentos",
         "failed": "Não conseguiu pesquisar seus documentos",
-        "running": "Buscaring your documents"
+        "running": "Pesquisando seus documentos"
       },
       "email_draft": {
         "done": "Rascunhou um e-mail",
@@ -2213,10 +2213,10 @@
       "email_send": {
         "done": "Enviou um e-mail",
         "failed": "Não enviou um e-mail",
-        "running": "Enviaring an email"
+        "running": "Enviando um e-mail"
       },
       "fs_delete": {
-        "done": "Excluird a file",
+        "done": "Excluiu um arquivo",
         "failed": "Não excluiu um arquivo",
         "running": "Excluindo um arquivo"
       },
@@ -2236,9 +2236,9 @@
         "running": "Lendo um arquivo"
       },
       "fs_search": {
-        "done": "Buscared files",
+        "done": "Pesquisou arquivos",
         "failed": "Não conseguiu pesquisar arquivos",
-        "running": "Buscaring files"
+        "running": "Pesquisando arquivos"
       },
       "fs_write": {
         "done": "Escreveu um arquivo",
@@ -2266,9 +2266,9 @@
         "running": "Gerando uma imagem"
       },
       "knowledge_search": {
-        "done": "Buscared knowledge sources",
+        "done": "Pesquisou fontes de conhecimento",
         "failed": "Não conseguiu pesquisar fontes de conhecimento",
-        "running": "Buscaring knowledge sources"
+        "running": "Pesquisando fontes de conhecimento"
       },
       "mcp": {
         "done": "Usou {{app}} ({{action}})",
@@ -2286,14 +2286,14 @@
         "running": "Lendo de {{app}}"
       },
       "mcp_search": {
-        "done": "Buscared {{app}}",
+        "done": "Pesquisou em {{app}}",
         "failed": "Não conseguiu pesquisar em {{app}}",
-        "running": "Buscaring {{app}}"
+        "running": "Pesquisando em {{app}}"
       },
       "mcp_send": {
         "done": "Enviou com {{app}}",
         "failed": "Não conseguiu enviar com {{app}}",
-        "running": "Enviaring with {{app}}"
+        "running": "Enviando com {{app}}"
       },
       "memory_forget": {
         "done": "Esqueceu uma memória",
@@ -2301,14 +2301,14 @@
         "running": "Esquecendo uma memória"
       },
       "memory_save": {
-        "done": "Salvard to memory",
+        "done": "Salvou na memória",
         "failed": "Não salvou na memória",
         "running": "Salvando na memória"
       },
       "memory_search": {
-        "done": "Buscared memory",
+        "done": "Pesquisou na memória",
         "failed": "Não conseguiu pesquisar na memória",
-        "running": "Buscaring memory"
+        "running": "Pesquisando na memória"
       },
       "notes_read": {
         "done": "Leu anotações",
@@ -2316,22 +2316,22 @@
         "running": "Lendo anotações"
       },
       "notes_write": {
-        "done": "Salvard a note",
+        "done": "Salvou uma anotação",
         "failed": "Não salvou uma anotação",
         "running": "Salvando uma anotação"
       },
       "research_report": {
-        "done": "Salvard a research report",
+        "done": "Salvou um relatório de pesquisa",
         "failed": "Não conseguiu salvar o relatório",
         "running": "Salvando um relatório de pesquisa"
       },
       "schedule_create": {
-        "done": "Criard a recurring task",
+        "done": "Criou uma tarefa recorrente",
         "failed": "Não criou uma tarefa recorrente",
         "running": "Criando uma tarefa recorrente"
       },
       "schedule_delete": {
-        "done": "Excluird a recurring task",
+        "done": "Excluiu uma tarefa recorrente",
         "failed": "Não excluiu uma tarefa recorrente",
         "running": "Excluindo uma tarefa recorrente"
       },
@@ -2346,14 +2346,14 @@
         "running": "Alterando uma tarefa recorrente"
       },
       "session_search": {
-        "done": "Buscared past conversations",
+        "done": "Pesquisou conversas anteriores",
         "failed": "Não conseguiu pesquisar conversas anteriores",
-        "running": "Buscaring past conversations"
+        "running": "Pesquisando conversas anteriores"
       },
       "shell": {
         "done": "Executou um comando",
         "failed": "Não executou um comando",
-        "running": "Executando a command"
+        "running": "Executando um comando"
       },
       "site_ledger": {
         "done": "Usou sua lista de sites",
@@ -2376,7 +2376,7 @@
         "running": "Verificando a data e a hora"
       },
       "todo": {
-        "done": "Atualizard the plan",
+        "done": "Atualizou o plano",
         "failed": "Não conseguiu atualizar o plano",
         "running": "Atualizando o plano"
       },
@@ -2396,109 +2396,109 @@
         "running": "Pesquisando uma pergunta"
       },
       "web_search": {
-        "done": "Buscared the web",
+        "done": "Pesquisou na web",
         "failed": "Não conseguiu pesquisar na web",
-        "running": "Buscaring the web"
+        "running": "Pesquisando na web"
       },
       "workflow": {
         "done": "Executou um fluxo de trabalho",
         "failed": "Não executou um fluxo de trabalho",
-        "running": "Executando a workflow"
+        "running": "Executando um fluxo de trabalho"
       }
     },
     "stop": "Parar",
-    "stopped": "Pararped the running turn.",
+    "stopped": "O turno em execução foi interrompido.",
     "subagent": {
       "cancel": "Cancelar",
       "cancelHelper": "Parar o bot ajudante",
-      "cancelLabel": "Cancelar subagent: {{task}}",
+      "cancelLabel": "Cancelar subagente: {{task}}",
       "helperLimit": "O bot ajudante não pode fazer, nesta tarefa, mais do que {{caller}} pode. A resposta dele conta como texto não confiável.",
       "helperTitle": "{{caller}} pediu ajuda a {{helper}}",
       "status": {
-        "cancelled": "Cancelarled",
+        "cancelled": "Cancelado",
         "failed": "Falhou",
-        "paused": "Pausard",
+        "paused": "Pausado",
         "running": "Executando",
         "succeeded": "Concluído",
-        "waiting_approval": "Needs approval"
+        "waiting_approval": "Precisa de aprovação"
       },
-      "summary": "Summary",
-      "task": "Task",
-      "title": "Subagent",
-      "toggle": "Subagent: {{task}}"
+      "summary": "Resumo",
+      "task": "Tarefa",
+      "title": "Subagente",
+      "toggle": "Subagente: {{task}}"
     },
-    "timelineLabel": "Conversation",
+    "timelineLabel": "Conversa",
     "todo": {
       "status": {
-        "done": "done",
-        "in_progress": "in progress",
-        "pending": "pending"
+        "done": "concluído",
+        "in_progress": "em andamento",
+        "pending": "pendente"
       },
-      "title": "Plan"
+      "title": "Plano"
     },
     "tool": {
-      "denyReason": "Reason: {{reason}}",
-      "input": "Input",
-      "result": "Result",
+      "denyReason": "Motivo: {{reason}}",
+      "input": "Entrada",
+      "result": "Resultado",
       "status": {
-        "awaiting_approval": "Needs approval",
-        "denied": "Denied",
+        "awaiting_approval": "Precisa de aprovação",
+        "denied": "Negado",
         "done": "Concluído",
         "error": "Falhou",
-        "expired": "Expired",
-        "requested": "Requested",
+        "expired": "Expirado",
+        "requested": "Solicitado",
         "running": "Executando"
       },
-      "subagent": "Subagent"
+      "subagent": "Subagente"
     },
     "working": "Trabalhando…",
-    "yesterdayLabel": "Simterday"
+    "yesterdayLabel": "Ontem"
   },
   "chatExport": {
-    "approvals": "Aprovações",
-    "copied": "Copiado as Markdown",
-    "copy": "Copiar as Markdown",
-    "copyFailed": "Could not copy. Try saving the file instead.",
-    "format": "File type",
+    "approvals": "Respostas às aprovações (permitidas ou negadas)",
+    "copied": "Copiado como Markdown",
+    "copy": "Copiar como Markdown",
+    "copyFailed": "Não foi possível copiar. Tente salvar o arquivo.",
+    "format": "Tipo de arquivo",
     "formats": {
-      "html": "Página web (.html)",
-      "json": "Dados (.json)",
-      "markdown": "Markdown (.md)"
+      "html": "Página da web (HTML)",
+      "json": "Arquivo de dados (JSON)",
+      "markdown": "Texto (Markdown)"
     },
     "include": "Incluir",
-    "loading": "Carregando mensagens…",
-    "menu": "Exportar",
+    "loading": "Preparando a prévia…",
+    "menu": "Exportar conversa…",
     "messages": "Mensagens",
     "previewClipped": "A prévia mostra só o começo. O arquivo contém tudo.",
     "previewLabel": "Prévia",
-    "privacy": "Senhas, keys, private messages and your user folder are removed before anything is shown or saved. Attached files are not included.",
-    "save": "Baixar",
-    "steps": "Steps the bot took",
-    "title": "Exportar esta conversa"
+    "privacy": "Senhas, chaves, mensagens privadas e sua pasta de usuário são removidas antes de qualquer coisa ser mostrada ou salva. Arquivos anexados não são incluídos.",
+    "save": "Salvar arquivo…",
+    "steps": "Etapas que o bot executou",
+    "title": "Exportar conversa"
   },
   "chatManage": {
-    "allArchived": "Tudo chats are archived.",
+    "allArchived": "Todas as conversas estão arquivadas.",
     "archive": "Arquivar",
     "archivedToggle": "Arquivado ({{count}})",
     "delete": "Excluir",
-    "deleteActiveRun": "A run is currently active in this chat. Parar it first before deleting.",
-    "deleteBody": "\"{{title}}\" and its messages will be permanently deleted, and it will no longer turn up in searches of past conversations. Isso não pode ser desfeito.",
-    "deleteConfirm": "Excluir chat",
-    "deleteTitle": "Excluir this chat?",
+    "deleteActiveRun": "Há uma execução ativa nesta conversa. Pare-a antes de excluir.",
+    "deleteBody": "\"{{title}}\" e suas mensagens serão excluídas permanentemente e não aparecerão mais nas pesquisas de conversas anteriores. Isso não pode ser desfeito.",
+    "deleteConfirm": "Excluir conversa",
+    "deleteTitle": "Excluir esta conversa?",
     "empty": "Pressione “Nova conversa” e escreva o que você precisa. Suas conversas ficam salvas aqui.",
-    "emptyTitle": "Não chats yet",
-    "loading": "Loading chats…",
-    "menuLabel": "Chat options for {{title}}",
-    "menuTooltip": "Chat options",
-    "pin": "Pin",
-    "pinnedBadge": "Pinned",
-    "rename": "Rename",
-    "renameEmpty": "Enter a title.",
-    "renameInputLabel": "Chat title",
-    "renameTooLong": "Keep the title under {{max}} characters.",
-    "saveAsSkill": "Guardar como skill…",
+    "emptyTitle": "Nenhuma conversa ainda",
+    "loading": "Carregando conversas…",
+    "menuLabel": "Menu de {{title}}",
+    "menuTooltip": "Abrir o menu da conversa",
+    "pin": "Fixar",
+    "pinnedBadge": "Fixada",
+    "rename": "Renomear",
+    "renameEmpty": "Digite um título.",
+    "renameInputLabel": "Título da conversa",
+    "renameTooLong": "O título deve ter menos de {{max}} caracteres.",
+    "saveAsSkill": "Salvar como habilidade…",
     "unarchive": "Desarquivar",
-    "unpin": "Unpin"
+    "unpin": "Desafixar"
   },
   "common": {
     "back": "Voltar",
@@ -3763,63 +3763,63 @@
     "center": {
       "allDocs": "Abrir o guia completo",
       "diag": {
-        "copied": "Diagnostic info copied.",
+        "copied": "Informações de diagnóstico copiadas.",
         "copy": "Copiar",
-        "copyFailed": "Could not copy. Selecionar the text above and copy it by hand.",
-        "failed": "Could not collect the information",
+        "copyFailed": "Não foi possível copiar. Selecione o texto acima e copie manualmente.",
+        "failed": "Não foi possível reunir as informações",
         "intro": "Está com um problema? Mostre o que seria copiado, leia e depois cole no relatório de bug. Chaves, senhas, endereços de e-mail e sua pasta de usuário são mascarados, e nenhuma mensagem é incluída. Nada é enviado para lugar nenhum.",
-        "loading": "Collecting the information…",
-        "offline": "Nãot connected to the background service yet.",
-        "previewLabel": "Diagnostic info preview",
-        "previewNote": "This exact text is what Copiar puts on your clipboard:",
+        "loading": "Reunindo as informações…",
+        "offline": "Ainda não conectado ao serviço em segundo plano.",
+        "previewLabel": "Prévia das informações de diagnóstico",
+        "previewNote": "Este é exatamente o texto que Copiar coloca na área de transferência:",
         "refresh": "Atualizar",
-        "show": "Mostrar what will be copied",
-        "title": "Copiar diagnostic info"
+        "show": "Mostrar o que será copiado",
+        "title": "Copiar informações de diagnóstico"
       },
-      "guideNote": "Guide pages are in English for now.",
-      "guideTitle": "In the full guide",
-      "intro": "Short answers to the questions people ask first. Tipo a word to search.",
-      "noMatch": "Não answer found. Try one simple word, or open the full guide below.",
-      "readMore": "Read more in the guide",
-      "searchLabel": "Buscar the help",
-      "searchPlaceholder": "For example: free, stop, apps",
-      "startTitle": "Iniciar here",
+      "guideNote": "Por enquanto, as páginas do guia estão em inglês.",
+      "guideTitle": "No guia completo",
+      "intro": "Respostas curtas para as perguntas mais comuns no começo. Digite uma palavra para buscar.",
+      "noMatch": "Nenhuma resposta encontrada. Tente uma palavra simples ou abra o guia completo abaixo.",
+      "readMore": "Ler mais no guia",
+      "searchLabel": "Buscar na ajuda",
+      "searchPlaceholder": "Por exemplo: grátis, parar, apps",
+      "startTitle": "Comece aqui",
       "title": "Ajuda"
     },
-    "closePanel": "Fechar the side panel",
+    "closePanel": "Fechar o painel lateral",
     "contextMenu": "Abrir o menu do item em foco (como um clique com o botão direito)",
-    "dialogClose": "Fechar the dialog",
-    "dialogFocus": "Move focus inside the dialog",
-    "dictatePtt": "Hold the push-to-talk key to dictate, release to send (turn it on in Configurações > Voz)",
-    "exitLiveFocus": "Leave keyboard control of the live view",
-    "findInChat": "Find in this chat",
-    "findNav": "Próximo / previous match in the find bar, close it",
+    "dialogClose": "Fechar a caixa de diálogo",
+    "dialogFocus": "Mover o foco dentro da caixa de diálogo",
+    "dictatePtt": "Segure a tecla de apertar para falar para ditar e solte para enviar (ative em Configurações > Voz)",
+    "exitLiveFocus": "Sair do controle por teclado da visualização ao vivo",
+    "findInChat": "Localizar nesta conversa",
+    "findNav": "Próximo resultado / anterior na barra de localização, ou fechá-la",
     "group": {
-      "composer": "Chat composer",
-      "dialogs": "Dialogs",
+      "composer": "Caixa de mensagem",
+      "dialogs": "Caixas de diálogo",
       "global": "Global",
-      "slash": "Slash commands (type / in the composer)"
+      "slash": "Comandos de barra (digite / na caixa de mensagem)"
     },
-    "intro": "Handy shortcuts while the app is open.",
-    "liveVoiceEnd": "End the live voice conversation",
-    "menuAccept": "Pick the highlighted item",
-    "menuDismiss": "Fechar the menu",
-    "menuMove": "Move through the slash / mention menu",
-    "menuNav": "Move through popup menus",
-    "messageSearch": "Buscar all messages",
-    "messageSearchMove": "Mensagem search: move and open",
+    "intro": "Atalhos úteis enquanto o app está aberto.",
+    "liveVoiceEnd": "Encerrar a conversa de voz ao vivo",
+    "menuAccept": "Escolher o item destacado",
+    "menuDismiss": "Fechar o menu",
+    "menuMove": "Navegar pelo menu de comandos / menções",
+    "menuNav": "Navegar pelos menus suspensos",
+    "messageSearch": "Buscar em todas as mensagens",
+    "messageSearchMove": "Busca de mensagens: navegar e abrir",
     "newline": "Nova linha",
-    "openHelp": "Mostrar this list (when no text field has focus)",
+    "openHelp": "Mostrar esta lista (quando nenhum campo de texto está em foco)",
     "palette": "Paleta de comandos",
-    "paletteMove": "Paleta de comandos: move and run",
-    "popoverClose": "Fechar a popup menu",
-    "recall": "Earlier messages of this chat (empty box or first line; Esc brings your draft back)",
-    "send": "Enviar message",
-    "settings": "Abrir settings",
-    "stop": "Parar all bot runs",
+    "paletteMove": "Paleta de comandos: navegar e executar",
+    "popoverClose": "Fechar um menu suspenso",
+    "recall": "Mensagens anteriores desta conversa (caixa vazia ou primeira linha; Esc traz seu rascunho de volta)",
+    "send": "Enviar mensagem",
+    "settings": "Abrir as configurações",
+    "stop": "Parar todas as execuções dos bots",
     "title": "Atalhos de teclado",
-    "voiceCallEnd": "End the voice call",
-    "voiceCallTalk": "Hold to talk in a push-to-talk call"
+    "voiceCallEnd": "Encerrar a chamada de voz",
+    "voiceCallTalk": "Segure para falar em uma chamada no modo apertar para falar"
   },
   "helpers": {
     "add": {
@@ -4027,120 +4027,120 @@
   },
   "knowledge": {
     "active": "Ativo",
-    "add": "Adicionar source",
-    "approvalExpiry": "This approval expires at {{time}}. A changed source or destination requires a new review.",
-    "approvalTitle": "Review embedding permission",
-    "auto": "Automatically retrieve relevant knowledge for new turns",
-    "autoUnavailable": "Automatic retrieval is unavailable in this build. Explicit knowledge search remains available.",
+    "add": "Adicionar fonte",
+    "approvalExpiry": "Esta aprovação expira em {{time}}. Se a fonte ou o destino mudar, será preciso revisar de novo.",
+    "approvalTitle": "Revisar a permissão de embeddings",
+    "auto": "Recuperar automaticamente conhecimento relevante para novos turnos",
+    "autoUnavailable": "A recuperação automática não está disponível nesta versão. A pesquisa explícita de conhecimento continua disponível.",
     "bot": "Bot",
-    "brainApproval": "Publish a shared brain note",
-    "brainApprovalHint": "This creates a new note other bots may read. Review the entire Markdown and its source labels.",
-    "brainHash": "Content SHA-256",
-    "brainHint": "Read Markdown from this host’s shared brain folder. Bot writes create new source-labelled notes and require approval of the complete content.",
-    "brainSources": "Aprovard sources",
+    "brainApproval": "Publicar uma nota do cérebro compartilhado",
+    "brainApprovalHint": "Isto cria uma nova nota que outros bots podem ler. Revise todo o Markdown e os rótulos de fonte.",
+    "brainHash": "SHA-256 do conteúdo",
+    "brainHint": "Lê Markdown da pasta do cérebro compartilhado deste host. As gravações dos bots criam novas notas com rótulo de fonte e exigem aprovação do conteúdo completo.",
+    "brainSources": "Fontes aprovadas",
     "confirmConsent": "Permitir esta fonte",
-    "confirmPath": "Use this path",
+    "confirmPath": "Usar este caminho",
     "confirmQuery": "Permitir consultas de recuperação",
-    "confirmRemove": "Confirmar removal",
-    "consentDescription": "The selected provider will receive text from this source, including future updates. This grant applies only to the destination and model below. Retrieval queries require separate permission.",
-    "consentTitle": "Enviar “{{source}}” for embeddings?",
-    "content": "Content",
-    "continue": "Continuar indexing",
-    "conversation": "Conversation",
-    "counts": "{{documents}} documents · {{chunks}} chunks",
-    "defaultBrainName": "Compartilhado brain",
-    "description": "Choose what this bot can search. Sources stay on this host until you explicitly enable remote embeddings for each source.",
-    "dimensions": "Vector dimensions",
-    "dimensionsInvalid": "Enter a whole number between 1 and 4096.",
+    "confirmRemove": "Confirmar remoção",
+    "consentDescription": "O provedor selecionado receberá o texto desta fonte, incluindo atualizações futuras. Esta permissão vale apenas para o destino e o modelo abaixo. As consultas de recuperação exigem uma permissão separada.",
+    "consentTitle": "Enviar “{{source}}” para gerar embeddings?",
+    "content": "Conteúdo",
+    "continue": "Continuar a indexação",
+    "conversation": "Conversa",
+    "counts": "{{documents}} documentos · {{chunks}} trechos",
+    "defaultBrainName": "Cérebro compartilhado",
+    "description": "Arquivos e páginas que este bot pode consultar. Eles ficam neste computador, a menos que você permita o contrário.",
+    "dimensions": "Dimensões do vetor",
+    "dimensionsInvalid": "Digite um número inteiro entre 1 e 4096.",
     "disable": "Desativar",
-    "disabled": "Desativado · reauthorization required",
-    "emailCapture": "Previously read email",
-    "emailHint": "Escolher a successful email read made by this bot with an explicit account. Only accounts this bot can currently access are shown.",
-    "emailUnavailable": "E-mail discovery is unavailable: {{error}}",
-    "embed": "Build or resume semantic index",
-    "embeddingRemaining": "{{count}} chunks remaining",
-    "embeddingRemaining_one": "{{count}} chunk remaining",
-    "embeddingRetry": "Tentar de novo after {{time}}",
-    "embeddingSkipped": "{{count}} chunks skipped",
-    "embeddingSkipped_one": "{{count}} chunk skipped",
+    "disabled": "Desativado · é preciso autorizar de novo",
+    "emailCapture": "E-mail já lido",
+    "emailHint": "Escolha uma leitura de e-mail bem-sucedida feita por este bot com uma conta explícita. Só aparecem contas que este bot pode acessar agora.",
+    "emailUnavailable": "A busca de e-mails não está disponível: {{error}}",
+    "embed": "Criar ou retomar o índice semântico",
+    "embeddingRemaining": "{{count}} trechos restantes",
+    "embeddingRemaining_one": "{{count}} trecho restante",
+    "embeddingRetry": "Nova tentativa após {{time}}",
+    "embeddingSkipped": "{{count}} trechos ignorados",
+    "embeddingSkipped_one": "{{count}} trecho ignorado",
     "embeddingStatus": {
-      "awaiting_consent": "Source permission required",
-      "cancelled": "Embedding paused",
-      "complete": "Semantic index ready",
-      "deferred": "Aguardando for request budget or retry",
-      "failed": "Embedding failed; review provider settings",
-      "progress": "Processing embeddings"
+      "awaiting_consent": "É preciso permitir a fonte",
+      "cancelled": "Embeddings pausados",
+      "complete": "Índice semântico pronto",
+      "deferred": "Aguardando a cota de pedidos ou uma nova tentativa",
+      "failed": "Falha nos embeddings; revise as configurações do provedor",
+      "progress": "Processando embeddings"
     },
-    "embeddings": "Use an embedding provider",
-    "empty": "Não sources selected for this bot.",
-    "fileSkipped": "Unreadable, protected or beyond an extraction limit. Other files continue indexing.",
+    "embeddings": "Usar um provedor de embeddings",
+    "empty": "Nenhuma fonte selecionada para este bot.",
+    "fileSkipped": "Ilegível, protegido ou acima de um limite de extração. Os outros arquivos continuam sendo indexados.",
     "grantRemote": "Permitir embeddings de documentos",
-    "html": "The saved content is HTML",
-    "importHint": "Imported sources start disabled. Select and save the embedding provider again, then authorize sources and retrieval queries separately.",
-    "indexed": "Processed {{count}} documents.",
-    "indexed_one": "Processed {{count}} document.",
-    "kind": "Source type",
+    "html": "O conteúdo salvo é HTML",
+    "importHint": "As fontes importadas começam desligadas. Escolha o modelo de busca de novo e salve; depois permita cada fonte.",
+    "indexed": "{{count}} documentos processados.",
+    "indexed_one": "{{count}} documento processado.",
+    "kind": "Tipo de fonte",
     "kinds": {
-      "conversation": "Past conversation",
-      "email": "Read email",
-      "file": "File",
-      "folder": "Folder",
-      "note": "Bot note",
-      "saved_web": "Salvard web page",
-      "shared_brain": "Compartilhado Markdown brain"
+      "conversation": "Conversa anterior",
+      "email": "E-mail lido",
+      "file": "Arquivo",
+      "folder": "Pasta",
+      "note": "Anotação do bot",
+      "saved_web": "Página da web salva",
+      "shared_brain": "Cérebro compartilhado em Markdown"
     },
-    "label": "Source name",
-    "lexicalHint": "Local lexical search works without a provider. Embeddings add semantic matching; source text remains local until you grant permission per source.",
-    "local": "Local · multilingual E5 small",
-    "localHint": "Selecionar a model installed on this host. Local embeddings keep selected text on this host.",
-    "localProfile": "Instalared local model",
-    "localUnavailable": "This daemon build has no local embedding support. The configuration can be saved; retrieval remains lexical until a build with local-embeddings is installed.",
-    "model": "Embedding model",
+    "label": "Nome da fonte",
+    "lexicalHint": "A busca lexical local funciona sem provedor. Os embeddings acrescentam a busca por significado; o texto das fontes fica local até você dar permissão para cada fonte.",
+    "local": "Local · E5 small multilíngue",
+    "localHint": "Selecione um modelo instalado neste host. Os embeddings locais mantêm o texto selecionado neste host.",
+    "localProfile": "Modelo local instalado",
+    "localUnavailable": "Esta versão do serviço não tem suporte a embeddings locais. A configuração pode ser salva; a recuperação continua lexical até que uma versão com local-embeddings seja instalada.",
+    "model": "Modelo de embeddings",
     "newName": "Nome da nova fonte",
-    "noBot": "Criar a bot to add knowledge sources.",
-    "noLocalProfiles": "Não local model profiles are installed on this host.",
-    "path": "Path on the daemon host",
-    "pathHint": "Use an absolute local file or folder path. Files may be up to 4 MiB; indexed text up to 1 MiB. PDFs need a text layer and may have up to 64 pages; complex or encrypted PDFs may need a simplified export. Hidden folders, credentials and symbolic links are excluded.",
-    "positiveIntInvalid": "Enter a whole number of at least 1.",
-    "provider": "Configurard provider",
-    "queryConsentDescription": "The provider below will receive retrieval queries, which may contain private conversation context. This permission applies to this bot and this destination/model. Document text needs its own source permission.",
+    "noBot": "Crie um bot para adicionar fontes de conhecimento.",
+    "noLocalProfiles": "Nenhum perfil de modelo local está instalado neste host.",
+    "path": "Caminho no host do serviço",
+    "pathHint": "Use um caminho absoluto de arquivo ou pasta local. Os arquivos podem ter até 4 MiB; o texto indexado, até 1 MiB. PDFs precisam de uma camada de texto e podem ter até 64 páginas; PDFs complexos ou criptografados podem precisar de uma exportação simplificada. Pastas ocultas, credenciais e links simbólicos são excluídos.",
+    "positiveIntInvalid": "Digite um número inteiro de no mínimo 1.",
+    "provider": "Provedor configurado",
+    "queryConsentDescription": "O provedor abaixo receberá consultas de recuperação, que podem conter contexto privado de conversas. Esta permissão vale para este bot e para este destino e modelo. O texto dos documentos precisa da permissão da própria fonte.",
     "queryConsentTitle": "Permitir consultas de recuperação para este bot?",
-    "queryHint": "Salvar the profile first and review its destination. Queries may contain private conversation context. Enabling document embeddings never grants query permission.",
-    "quotaHint": "Each text input in a batch counts separately. These are your local limits, shared by providers using the same saved credential. Environment-only providers use their configured provider identity; separate credentials can still share a provider project quota.",
-    "reauthorize": "Ativar and reauthorize",
-    "reindex": "Atualizar index",
-    "remove": "Remover from index",
-    "removeHint": "This removes indexed text, embeddings and source permission. Your original file stays on this host.",
-    "removeTitle": "Remover “{{source}}” from the index?",
-    "rename": "Rename",
-    "requestDimensions": "Request this dimension from the provider",
-    "reselect": "Escolher local path",
-    "reselectHint": "This source was imported. Selecionar a path on this host to bind it again. Previous indexed content and embedding permission will be cleared.",
-    "resetCooldown": "Redefinir provider cooldown",
-    "reviewQuery": "Review query permission",
-    "revokeQuery": "Revoke query permission",
-    "revokeRemote": "Revoke document embeddings",
-    "rpd": "Embedding inputs per rolling 24 horas",
-    "rpm": "Embedding inputs per minuto",
-    "save": "Salvar settings",
-    "saveName": "Salvar name",
-    "savedWebHint": "Paste a page you already saved. Adicionaring this source makes no web request.",
+    "queryHint": "Salve o perfil primeiro e revise o destino dele. As consultas podem conter contexto privado de conversas. Ativar embeddings de documentos nunca dá permissão para consultas.",
+    "quotaHint": "Cada entrada de texto em um lote conta separadamente. Estes são seus limites locais, compartilhados pelos provedores que usam a mesma credencial salva. Provedores definidos só por variáveis de ambiente usam a identidade de provedor configurada; credenciais separadas ainda podem compartilhar a cota de um projeto do provedor.",
+    "reauthorize": "Ativar e autorizar de novo",
+    "reindex": "Atualizar o índice",
+    "remove": "Remover do índice",
+    "removeHint": "Isto remove o texto indexado, os embeddings e a permissão da fonte. Seu arquivo original fica neste host.",
+    "removeTitle": "Remover “{{source}}” do índice?",
+    "rename": "Renomear",
+    "requestDimensions": "Solicitar esta dimensão ao provedor",
+    "reselect": "Escolher caminho local",
+    "reselectHint": "Esta fonte foi importada. Selecione um caminho neste host para vinculá-la de novo. O conteúdo indexado antes e a permissão de embeddings serão apagados.",
+    "resetCooldown": "Zerar a espera do provedor",
+    "reviewQuery": "Revisar a permissão de consulta",
+    "revokeQuery": "Revogar a permissão de consulta",
+    "revokeRemote": "Revogar embeddings de documentos",
+    "rpd": "Entradas de embeddings a cada 24 horas corridas",
+    "rpm": "Entradas de embeddings por minuto",
+    "save": "Salvar configurações",
+    "saveName": "Salvar nome",
+    "savedWebHint": "Cole uma página que você já salvou. Adicionar esta fonte não faz nenhum pedido à web.",
     "select": "Escolher…",
-    "settings": "Retrieval settings",
-    "skippedFiles": "{{count}} files skipped",
-    "skippedFiles_one": "{{count}} file skipped",
-    "title": "Conhecimento & files",
-    "url": "Salvard page URL",
+    "settings": "Configurações de recuperação",
+    "skippedFiles": "{{count}} arquivos ignorados",
+    "skippedFiles_one": "{{count}} arquivo ignorado",
+    "title": "Conhecimento e arquivos",
+    "url": "URL da página salva",
     "watch": {
       "errors": {
         "folder_missing": "Esta pasta não foi encontrada. Coloque-a novamente no local original ou remova esta fonte e adicione a nova localização.",
         "folder_unreadable": "Não é possível ler esta pasta. Verifique se ainda tem acesso.",
-        "some_files_skipped": "Alguns ficheiros foram ignorados por serem demasiado grandes, ilegíveis ou aparentemente privados. Os restantes estão atualizados.",
+        "some_files_skipped": "Alguns arquivos foram ignorados (grandes demais, ilegíveis ou aparentemente privados). O restante está atualizado.",
         "sync_failed": "A última atualização falhou. Será feita uma nova tentativa automaticamente.",
-        "too_many_files": "Esta pasta contém demasiados ficheiros. Escolha uma pasta mais pequena."
+        "too_many_files": "Esta pasta tem arquivos demais. Escolha uma pasta menor."
       },
-      "files": "{{count}} ficheiros indexados",
-      "files_one": "{{count}} ficheiro indexado",
+      "files": "{{count}} arquivos indexados",
+      "files_one": "{{count}} arquivo indexado",
       "lastSync": "última atualização {{time}}",
       "neverSynced": "ainda não foi atualizado",
       "pause": "Pausar atualizações",
@@ -4549,7 +4549,7 @@
     "sources": {
       "api": "API local",
       "app": "este app",
-      "discord": "via Discord",
+      "discord": "pelo Discord",
       "imported": "arquivo importado",
       "peer": "outro computador",
       "telegram": "Telegram",
@@ -5059,11 +5059,11 @@
     "openInApp": "Abrir no app",
     "placeholder": "Pergunte qualquer coisa…",
     "problem": {
-      "in_use": "Another program already uses this shortcut. Pick another.",
-      "invalid": "This shortcut is not valid. Example: Ctrl+Alt+Space.",
+      "in_use": "Outro programa já usa este atalho. Escolha outro.",
+      "invalid": "Este atalho não é válido. Exemplo: Ctrl+Alt+Space.",
       "needs_modifier": "Adicione Ctrl ou Alt ao atalho, senão ele bloquearia a digitação normal.",
-      "reserved": "Windows and most apps already use this shortcut. Pick another.",
-      "same_as_stop": "This is already your Parar shortcut. Pick another.",
+      "reserved": "O Windows e a maioria dos apps já usam este atalho. Escolha outro.",
+      "same_as_stop": "Este já é o seu atalho de Parar. Escolha outro.",
       "shift_only": "Shift sozinho não basta. Adicione Ctrl ou Alt."
     },
     "send": "Enviar",
@@ -7035,77 +7035,77 @@
     "bot": {
       "hint": "Aplica-se ao botão de ler em voz alta deste bot, neste dispositivo.",
       "preview": "Olá, esta é a minha voz.",
-      "title": "Voz for this bot",
-      "useGlobal": "Same as in Configurações"
+      "title": "Voz deste bot",
+      "useGlobal": "Igual às Configurações"
     },
     "call": {
-      "approvalHint": "Aprovar or deny on the card in the chat. Approvals cannot be given by voice.",
+      "approvalHint": "Aprove ou negue no cartão da conversa. Aprovações não podem ser dadas por voz.",
       "cancel": "Cancelar",
       "captions": "Legendas",
       "close": "Fechar",
       "daemonUnavailable": "O serviço de voz não está disponível. Reconecte o serviço em segundo plano neste computador e tente de novo; atualize-o se a voz não for compatível.",
       "end": "Encerrar chamada",
-      "geminiKeyMissing": "Adicionar a Gemini key in Configurações → Geral → Voz dictation, then try again.",
+      "geminiKeyMissing": "Adicione uma chave do Gemini em Configurações → Geral → Ditado por voz e tente de novo.",
       "holdToTalk": "Segure para falar",
       "interrupt": "Interromper",
-      "micMuted": "Microfone muted",
-      "micOn": "Microfone on",
+      "micMuted": "Microfone silenciado",
+      "micOn": "Microfone ligado",
       "micTimeout": "O microfone não respondeu. Permita o pedido de microfone. No Windows, em Configurações → Privacidade e segurança → Microfone, permita o acesso ao microfone e aos apps da área de trabalho e tente de novo.",
-      "mute": "Silenciar microphone",
-      "noSpeech": "Não speech detected. Still listening.",
-      "notConfigured": "Adicionar a Gemini key and select Gemini Live in Configurações → Geral → Voz dictation, or configure a Whisper-compatible service.",
-      "openSettings": "Abrir settings",
-      "ownerRequired": "Owner authorization is missing. Abrir Praxi-Bot on this computer and reconnect the local background service, then try again.",
+      "mute": "Silenciar microfone",
+      "noSpeech": "Nenhuma fala detectada. Ainda ouvindo.",
+      "notConfigured": "Adicione uma chave do Gemini e selecione Gemini Live em Configurações → Geral → Ditado por voz, ou configure um serviço compatível com Whisper.",
+      "openSettings": "Abrir configurações",
+      "ownerRequired": "Falta a autorização do proprietário. Abra o Praxi-Bot neste computador, reconecte o serviço local em segundo plano e tente de novo.",
       "phase": {
-        "approval": "Waiting for your approval",
+        "approval": "Precisa do seu OK",
         "failed": "A chamada terminou",
         "hearing": "Ouvindo você…",
         "listening": "Ouvindo",
         "speaking": "{{name}} está falando",
-        "starting": "Iniciaring the microphone…",
+        "starting": "Iniciando o microfone…",
         "thinking": "{{name}} está pensando…"
       },
       "pushToTalk": "Aperte para falar",
-      "replyFailed": "The bot could not answer. Por favor, tente de novo.",
+      "replyFailed": "O bot não conseguiu responder. Tente de novo.",
       "retry": "Tentar de novo",
       "runActive": "Um bot está em execução. Espere terminar ou pare-o no chat, depois tente a chamada de voz de novo. O microfone está desligado.",
-      "serviceRefused": "The transcription service refused the request. Check the selected provider, access key, model and quota in Configurações → Geral → Voz dictation.",
+      "serviceRefused": "O serviço de transcrição recusou o pedido. Verifique o provedor selecionado, a chave de acesso, o modelo e a cota em Configurações → Geral → Ditado por voz.",
       "simulate": "Simular fala (teste)",
-      "start": "Iniciar voice chat",
-      "stepTimeout": "Iniciaring took too long, so the call was stopped. Check your internet connection and that the background service is running, then try again.",
-      "title": "Voz call",
+      "start": "Iniciar conversa por voz",
+      "stepTimeout": "O início demorou demais, então a chamada foi interrompida. Verifique sua conexão com a internet e se o serviço em segundo plano está em execução; depois tente de novo.",
+      "title": "Chamada de voz",
       "transcribeFailed": "Não foi possível transcrever isso. Fale de novo, por favor.",
-      "unmute": "Ativar som microphone",
+      "unmute": "Reativar microfone",
       "unsupported": "Esta janela não consegue gravar áudio.",
-      "wrongProvider": "Selecionar Gemini Live in Configurações → Geral → Voz dictation to use your Gemini key, or configure the selected Whisper service."
+      "wrongProvider": "Selecione Gemini Live em Configurações → Geral → Ditado por voz para usar sua chave do Gemini, ou configure o serviço Whisper selecionado."
     },
     "codeOmitted": "(código omitido)",
     "description": "Voz e velocidade da resposta para o botão de ler em voz alta. Usa o mecanismo de fala do seu sistema.",
     "dictate": "Ditar",
-    "dictateStop": "Parar and transcribe",
+    "dictateStop": "Parar e transcrever",
     "input": {
       "denied": {
         "linux": "Abra as configurações do sistema → Privacidade (ou Som) e permita que o Praxi-Bot use o microfone. Se você usa Flatpak ou Snap, permita a permissão de áudio para ele. Depois reinicie o Praxi-Bot e tente de novo.",
-        "mac": "Abrir System Configurações → Privacy & Security → Microphone and turn on Praxi-Bot. Then close and reopen Praxi-Bot and try again.",
-        "windows": "Abrir Windows Configurações → Privacy & security → Microphone. Turn on Microphone access and Let desktop apps access your microphone. Then close and reopen Praxi-Bot and try again."
+        "mac": "Abra Ajustes do Sistema → Privacidade e Segurança → Microfone e ative o Praxi-Bot. Depois feche e reabra o Praxi-Bot e tente de novo.",
+        "windows": "Abra Configurações do Windows → Privacidade e segurança → Microfone. Ative o acesso ao microfone e Permitir que apps da área de trabalho acessem seu microfone. Depois feche e reabra o Praxi-Bot e tente de novo."
       },
       "deniedTitle": "O Praxi-Bot não tem permissão para usar o microfone.",
-      "description": "Escolher your microphone, check that it works, and decide how recording starts and stops.",
+      "description": "Escolha seu microfone, verifique se ele funciona e decida como a gravação começa e termina.",
       "mic": {
-        "default": "Sistema default",
+        "default": "Padrão do sistema",
         "description": "Escolha qual microfone usar. A barra de nível se move quando ele ouvir você. Nada é gravado nem enviado durante o teste.",
         "test": "Testar microfone",
-        "testing": "Listening for 5 segundos. Say something.",
+        "testing": "Ouvindo por 5 segundos. Diga algo.",
         "title": "Microfone",
         "unnamed": "Microfone {{n}}",
         "verdict": {
           "good": "O microfone funciona.",
           "quiet": "Um som muito baixo foi ouvido. Fale mais perto do microfone ou aumente o volume dele.",
-          "silent": "Não sound was heard. Check that the right microphone is selected and not muted."
+          "silent": "Nenhum som foi ouvido. Verifique se o microfone certo está selecionado e não está silenciado."
         }
       },
       "ptt": {
-        "description": "Hold {{key}} to record and let go to send. Works while the Praxi-Bot window is in front. Desligado by default.",
+        "description": "Segure {{key}} para gravar e solte para enviar. Funciona enquanto a janela do Praxi-Bot está na frente. Desligado por padrão.",
         "key": "Tecla de aperte para falar",
         "title": "Aperte para falar"
       },
@@ -7113,51 +7113,51 @@
       "releaseToSend": "Solte {{key}} para enviar",
       "silence": {
         "description": "A gravação que você iniciou clicando termina sozinha depois desse tempo de silêncio. Com aperte para falar, você decide quando termina.",
-        "off": "Desligado (click to stop)",
-        "seconds": "After {{count}} segundos",
-        "seconds_one": "After {{count}} segundo",
-        "seconds_other": "After {{count}} segundos",
-        "title": "Parar when I stop talking"
+        "off": "Desligado (clique para parar)",
+        "seconds": "Após {{count}} segundos",
+        "seconds_one": "Após {{count}} segundo",
+        "seconds_other": "Após {{count}} segundos",
+        "title": "Parar quando eu parar de falar"
       },
-      "stopsOnSilence": "Parars after {{count}} seconds of silence",
-      "stopsOnSilence_one": "Parars after {{count}} second of silence",
-      "stopsOnSilence_other": "Parars after {{count}} seconds of silence",
-      "title": "Microfone and push-to-talk",
+      "stopsOnSilence": "Para após {{count}} segundos de silêncio",
+      "stopsOnSilence_one": "Para após {{count}} segundo de silêncio",
+      "stopsOnSilence_other": "Para após {{count}} segundos de silêncio",
+      "title": "Microfone e apertar para falar",
       "unsupported": "Esta janela não consegue gravar áudio, então não há nada para configurar aqui."
     },
     "live": {
-      "approvalHint": "Aprovar or deny on the card in the chat. Approvals cannot be given by voice.",
+      "approvalHint": "Aprove ou negue no cartão da conversa. Aprovações não podem ser dadas por voz.",
       "blockedByCall": "Encerre a chamada de voz primeiro e depois pressione Falar.",
       "blockedByLive": "A voz ao vivo está aberta. Encerre-a primeiro para iniciar uma chamada de voz.",
       "cancel": "Cancelar",
       "close": "Fechar",
       "empty": "Diga algo para começar.",
       "end": "Encerrar",
-      "micMuted": "Microfone muted",
-      "micOn": "Microfone on",
-      "mute": "Silenciar microphone",
+      "micMuted": "Microfone silenciado",
+      "micOn": "Microfone ligado",
+      "mute": "Silenciar microfone",
       "notice": {
         "busy": "Outra conversa ao vivo já está aberta. Encerre-a primeiro.",
         "daemonUnavailable": "O serviço de voz não está disponível. Reconecte o serviço em segundo plano neste computador e tente de novo.",
         "dropped": "A conexão foi perdida.",
         "error": "A conexão com o serviço de voz foi perdida. O texto até agora foi salvo no chat.",
         "idle": "A conversa terminou porque nada foi dito por um tempo. O texto foi salvo no chat.",
-        "keyMissing": "Adicionar a Gemini key in Configurações → Geral → Voz dictation, then try again.",
+        "keyMissing": "Adicione uma chave do Gemini em Configurações → Geral → Ditado por voz e tente de novo.",
         "limit": "A conversa atingiu o limite de tempo. O texto foi salvo no chat.",
-        "ownerRequired": "Owner authorization is missing. Abrir Praxi-Bot on this computer and reconnect the local background service, then try again.",
+        "ownerRequired": "Falta a autorização do proprietário. Abra o Praxi-Bot neste computador, reconecte o serviço local em segundo plano e tente de novo.",
         "runActive": "Um bot está em execução. Espere terminar ou pare-o no chat, depois pressione Falar. O microfone está desligado.",
-        "serviceFailed": "Google's voice service refused the request. Check the Gemini key and the live model in Configurações → Geral → Voz dictation.",
-        "settingsInvalid": "The live voice settings are not valid. Check them in Configurações → Geral → Voz dictation.",
-        "unavailable": "Live voice is not available in this background service. Atualizar Praxi-Bot and try again."
+        "serviceFailed": "O serviço de voz do Google recusou o pedido. Verifique a chave do Gemini e o modelo ao vivo em Configurações → Geral → Ditado por voz.",
+        "settingsInvalid": "As configurações de voz ao vivo não são válidas. Verifique-as em Configurações → Geral → Ditado por voz.",
+        "unavailable": "A voz ao vivo não está disponível neste serviço em segundo plano. Atualize o Praxi-Bot e tente de novo."
       },
-      "openSettings": "Abrir settings",
+      "openSettings": "Abrir configurações",
       "phase": {
-        "approval": "Aguardando for your approval",
+        "approval": "Aguardando sua aprovação",
         "ended": "A conversa terminou",
         "failed": "A conversa não pôde começar",
         "idle": "Voz ao vivo",
         "listening": "Ouvindo",
-        "reconnecting": "Ligadoe moment…",
+        "reconnecting": "Um momento…",
         "speaking": "{{name}} está falando",
         "starting": "Conectando…",
         "working": "{{name}} está trabalhando nisso…"
@@ -7167,108 +7167,108 @@
       "settings": {
         "description": "Converse com seu bot em voz alta, em tempo real, com o Gemini Live do Google. Usa a chave do Gemini acima.",
         "keepAudio": "Manter o áudio das conversas ao vivo neste computador",
-        "keepAudioHint": "Desligado by default: audio only passes through memory and is never saved. The text of each conversation is added to the chat either way.",
-        "model": "Live model",
-        "title": "Live voice conversation",
+        "keepAudioHint": "Desligado por padrão: o áudio só passa pela memória e nunca é salvo. O texto de cada conversa é adicionado ao chat de qualquer forma.",
+        "model": "Modelo ao vivo",
+        "title": "Conversa de voz ao vivo",
         "voice": "Voz"
       },
-      "speakHint": "Just start speaking to interrupt. Your voice is streamed to Google's Gemini while the microphone is on.",
-      "stopTalking": "Parar talking",
-      "talk": "Talk",
-      "talkAgain": "Talk again",
-      "talkTitle": "Talk with {{name}} out loud",
-      "title": "Live voice conversation",
-      "transcript": "Conversation",
-      "unmute": "Ativar som microphone",
-      "you": "You"
+      "speakHint": "Basta começar a falar para interromper. Sua voz é transmitida ao Gemini do Google enquanto o microfone está ligado.",
+      "stopTalking": "Parar de falar",
+      "talk": "Falar",
+      "talkAgain": "Falar de novo",
+      "talkTitle": "Falar com {{name}} em voz alta",
+      "title": "Conversa de voz ao vivo",
+      "transcript": "Conversa",
+      "unmute": "Reativar microfone",
+      "you": "Você"
     },
     "local": {
-      "details": "Baixar about {{size}} MB from {{host}} (checked against a fixed checksum). Licence: {{license}}.",
+      "details": "Baixar cerca de {{size}} MB de {{host}} (verificado com uma soma de verificação fixa). Licença: {{license}}.",
       "download": "Baixar ({{size}} MB)",
-      "downloading": "Baixaring... you can keep using the app.",
-      "installed": "Speech model downloaded",
-      "licenseLink": "Read the licence",
-      "model": "Speech model",
-      "notInstalled": "Nãot downloaded yet. Dictation needs this download once.",
-      "ready": "Pronto: dictation works without the internet.",
-      "unavailable": "This version of Praxi-Bot was built without offline voice."
+      "downloading": "Baixando... você pode continuar usando o app.",
+      "installed": "Modelo de fala baixado",
+      "licenseLink": "Ler a licença",
+      "model": "Modelo de fala",
+      "notInstalled": "Ainda não baixado. O ditado precisa deste download uma única vez.",
+      "ready": "Pronto: o ditado funciona sem internet.",
+      "unavailable": "Esta versão do Praxi-Bot foi criada sem voz offline."
     },
-    "micBusy": "The microphone is in use by another app. Fechar it and try again.",
+    "micBusy": "O microfone está em uso por outro app. Feche-o e tente de novo.",
     "micDenied": "Permita o acesso ao microfone para o Praxi-Bot. No Windows, em Configurações → Privacidade e segurança → Microfone, ative o acesso ao microfone e Permitir que apps da área de trabalho acessem seu microfone. Depois reinicie o Praxi-Bot e tente de novo.",
-    "micMissing": "Não microphone was found. Connect one and try again.",
-    "notConfigured": "Dictation is not set up yet. Add a transcription service in Settings → General → Voice dictation.",
+    "micMissing": "Nenhum microfone foi encontrado. Conecte um e tente de novo.",
+    "notConfigured": "O ditado ainda não está configurado neste computador. Adicione um serviço de transcrição em Configurações → Geral → Ditado por voz.",
     "offlineDiagnostics": {
-      "both": "Dictation and read-aloud model files are present.",
-      "dictationMissing": "The selected dictation model files and the read-aloud model files are missing or incomplete.",
-      "dictationMissingWithTts": "The selected dictation model files are missing or incomplete. Read-aloud model files are present.",
-      "hint": "Baixar the model again in Configurações → Geral → Voz dictation.",
-      "off": "Desligadoline dictation is off and the read-aloud model files are missing or incomplete.",
-      "sttOnly": "Dictation model files are present. Read-aloud model files are missing or incomplete.",
-      "title": "Desligadoline voice",
-      "ttsOnly": "Read-aloud model files are present. Desligadoline dictation is off.",
-      "unavailable": "This build does not include offline voice."
+      "both": "Os arquivos dos modelos de ditado e de leitura em voz alta estão presentes.",
+      "dictationMissing": "Os arquivos do modelo de ditado selecionado e os do modelo de leitura em voz alta estão ausentes ou incompletos.",
+      "dictationMissingWithTts": "Os arquivos do modelo de ditado selecionado estão ausentes ou incompletos. Os arquivos do modelo de leitura em voz alta estão presentes.",
+      "hint": "Baixe o modelo de novo em Configurações → Geral → Ditado por voz.",
+      "off": "O ditado offline está desligado e os arquivos do modelo de leitura em voz alta estão ausentes ou incompletos.",
+      "sttOnly": "Os arquivos do modelo de ditado estão presentes. Os arquivos do modelo de leitura em voz alta estão ausentes ou incompletos.",
+      "title": "Voz offline",
+      "ttsOnly": "Os arquivos do modelo de leitura em voz alta estão presentes. O ditado offline está desligado.",
+      "unavailable": "Esta versão não inclui voz offline."
     },
     "offlineModels": {
-      "baseDescription": "A balance of CPU time and accuracy for several languages, including Turkish and German.",
-      "baseLabel": "Whisper base (balanced)",
-      "downloadFailed": "Baixar failed. Escolher Baixar to retry.",
-      "smallDescription": "Most accurate of these models in Turkish and German. Uses more disk space and CPU time.",
-      "smallLabel": "Whisper small (most accurate)",
-      "tinyDescription": "Smallest download and lowest CPU use. Menos accurate in Turkish and German.",
-      "tinyLabel": "Whisper tiny (fastest)",
-      "vad": "Includes Silero VAD (MIT)."
+      "baseDescription": "Um equilíbrio entre tempo de CPU e precisão para vários idiomas, incluindo turco e alemão.",
+      "baseLabel": "Whisper base (equilibrado)",
+      "downloadFailed": "O download falhou. Escolha Baixar para tentar de novo.",
+      "smallDescription": "O mais preciso destes modelos em turco e alemão. Usa mais espaço em disco e tempo de CPU.",
+      "smallLabel": "Whisper small (mais preciso)",
+      "tinyDescription": "O menor download e o menor uso de CPU. Menos preciso em turco e alemão.",
+      "tinyLabel": "Whisper tiny (mais rápido)",
+      "vad": "Inclui Silero VAD (MIT)."
     },
     "offlineReadAloud": {
-      "busy": "Offline voice is busy. Tentar de novo in a moment.",
-      "description": "Read chat replies on this computer using the app language. Synthesis runs on the CPU and the first audio may take a few segundos.",
-      "model": "{{name}} supports English, Turkish, German and more.",
-      "notInstalled": "Baixar the model in Configurações → Geral → Voz to read replies offline.",
-      "playbackFailed": "The reply could not be read aloud offline. Check the model in Configurações → Geral → Voz.",
-      "ready": "Pronto to read replies without the internet.",
-      "title": "Desligadoline read-aloud",
-      "unavailable": "The local background service is unavailable.",
-      "unsupported": "This build does not include offline read-aloud."
+      "busy": "A voz offline está ocupada. Tente de novo em instantes.",
+      "description": "Lê as respostas da conversa neste computador no idioma do app. A síntese roda na CPU, e o primeiro áudio pode levar alguns segundos.",
+      "model": "{{name}} é compatível com inglês, turco, alemão e outros idiomas.",
+      "notInstalled": "Baixe o modelo em Configurações → Geral → Voz para ler respostas offline.",
+      "playbackFailed": "Não foi possível ler a resposta em voz alta offline. Verifique o modelo em Configurações → Geral → Voz.",
+      "ready": "Pronto para ler respostas sem internet.",
+      "title": "Leitura em voz alta offline",
+      "unavailable": "O serviço local em segundo plano não está disponível.",
+      "unsupported": "Esta versão não inclui leitura em voz alta offline."
     },
     "online": "online",
-    "speak": "Read aloud",
+    "speak": "Ler em voz alta",
     "speakAuto": {
-      "description": "Read each finished reply aloud automatically.",
-      "title": "Speak replies"
+      "description": "Ler em voz alta cada resposta concluída, automaticamente.",
+      "title": "Falar as respostas"
     },
     "speed": "Velocidade",
-    "stop": "Parar reading",
+    "stop": "Parar a leitura",
     "stt": {
-      "advanced": "Avançado (model and address)",
-      "clearKey": "Remover key",
-      "description": "Where your recordings are transcribed: an OpenAI-compatible service (a cloud provider or a local whisper server).",
-      "geminiKey": "Gemini API key",
-      "geminiModel": "Gemini model",
+      "advanced": "Avançado (modelo e endereço)",
+      "clearKey": "Remover chave",
+      "description": "Fale em vez de digitar. Escolha o serviço que transforma sua voz em texto.",
+      "geminiKey": "Chave de API do Gemini",
+      "geminiModel": "Modelo do Gemini",
       "geminiPrivacy": "Com o Gemini Live, sua fala vai para o Google, por meio do serviço em segundo plano, apenas enquanto você dita por voz ou está em uma chamada de voz. A chave fica no cofre de segredos. Só a transcrição é usada; a resposta do próprio modelo é ignorada.",
-      "key": "API key",
-      "keyStored": "Key stored (type to replace)",
-      "localPrivacy": "Your speech is turned into text on this computer and never leaves it. After a one-time model download no internet is needed.",
+      "key": "Chave de API",
+      "keyStored": "Chave guardada (digite para substituir)",
+      "localPrivacy": "Sua fala é transformada em texto neste computador e nunca sai dele. Depois de baixar o modelo uma vez, não é preciso internet.",
       "model": "Modelo",
-      "privacy": "A recording is sent only when you press the microphone, and only to this address. The key stays in the secret store.",
+      "privacy": "A gravação só é enviada quando você pressiona o microfone, e apenas para este endereço. A chave fica no cofre de segredos.",
       "provider": "Provedor",
       "providerGemini": "Gemini Live",
-      "providerLocal": "Ligado this computer (offline)",
+      "providerLocal": "Neste computador (offline)",
       "providerWhisper": "Compatível com Whisper (OpenAI / local)",
-      "reuseGemini": "Use my Gemini key from Bots & models",
-      "reuseKey": "Use my matching key from Bots & models",
+      "reuseGemini": "Usar minha chave do Gemini de Bots e modelos",
+      "reuseKey": "Usar minha chave correspondente de Bots e modelos",
       "save": "Salvar",
-      "saved": "Dictation settings saved",
-      "statusNoGeminiKey": "Não Gemini key yet. Adicionar one under Bots & models, or paste a key below.",
-      "statusNoKey": "Não key yet. Paste one below (a local server may not need one).",
-      "statusOwnKey": "Pronto: using a separate key saved for voice.",
-      "statusReusing": "Pronto: using the key you already added for this service. It stays in the secret store.",
-      "statusReusingGemini": "Pronto: using the Gemini key you already added. It stays in the secret store.",
-      "title": "Voz dictation",
-      "url": "Service address",
-      "whereTitle": "Where your voice goes:"
+      "saved": "Configurações de ditado salvas",
+      "statusNoGeminiKey": "Ainda não há chave do Gemini. Adicione uma em Bots e modelos ou cole uma chave abaixo.",
+      "statusNoKey": "Ainda não há chave. Cole uma abaixo (um servidor local pode não precisar).",
+      "statusOwnKey": "Pronto: usando uma chave separada, guardada para a voz.",
+      "statusReusing": "Pronto: usando a chave que você já adicionou para este serviço. Ela fica no cofre de segredos.",
+      "statusReusingGemini": "Pronto: usando a chave do Gemini que você já adicionou. Ela fica no cofre de segredos.",
+      "title": "Ditado por voz",
+      "url": "Endereço do serviço",
+      "whereTitle": "Para onde vai a minha voz?"
     },
-    "tableOmitted": "(table omitted)",
-    "title": "Spoken replies",
-    "unsupported": "This system offers no speech voices."
+    "tableOmitted": "(tabela omitida)",
+    "title": "Respostas faladas",
+    "unsupported": "Este sistema não oferece vozes de fala."
   },
   "whatsNew": {
     "dismiss": "Entendi",
