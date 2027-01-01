@@ -1424,194 +1424,194 @@
         "title": "{{count}} approvals needed"
       },
       "bot": {
-        "allToolsOfCaller": "all tools this bot can use",
-        "ceiling": "A bot can never give another bot more than it has itself. This approval covers only this change; it is asked every time.",
-        "changes": "What changes",
-        "classifier": "Classifier",
-        "deleteNote": "This bot and its settings are removed. It cannot be deleted while it has chats.",
-        "empty": "(not set)",
-        "except": "except {{list}}",
+        "allToolsOfCaller": "todas as ferramentas que este bot pode usar",
+        "ceiling": "Um bot nunca pode dar a outro bot mais do que ele mesmo tem. Esta aprovação vale só para esta mudança; ela é pedida toda vez.",
+        "changes": "O que muda",
+        "classifier": "Classificador",
+        "deleteNote": "Este bot e suas configurações serão removidos. Ele não pode ser excluído enquanto tiver conversas.",
+        "empty": "(não definido)",
+        "except": "exceto {{list}}",
         "model": "Modelo",
-        "permissions": "Permissions",
-        "persona": "Persona ({{count}} characters, shown in full):",
-        "planner": "Planner",
-        "profile": "Complete profile",
+        "permissions": "Permissões",
+        "persona": "Persona ({{count}} caracteres, mostrada por completo):",
+        "planner": "Planejador",
+        "profile": "Perfil completo",
         "title": {
-          "create": "Criar a new bot?",
-          "delete": "Excluir this bot?",
-          "update": "Change this bot?"
+          "create": "Criar um novo bot?",
+          "delete": "Excluir este bot?",
+          "update": "Alterar este bot?"
         },
-        "tools": "Tools"
+        "tools": "Ferramentas"
       },
-      "commandShortened": "Command shortened: only the first {{shown}} characters are shown.",
+      "commandShortened": "Comando encurtado: só os primeiros {{shown}} caracteres são mostrados.",
       "compact": {
         "allow": "Allow",
         "alwaysSite": "Sempre permitir",
         "alwaysTool": "Sempre permitir",
-        "controlGrant": "Compartilhar screen & keyboard control",
+        "controlGrant": "Compartilhar tela e controle do teclado",
         "deletePath": "Excluir {{path}}",
         "openSite": "Abrir {{site}}",
-        "openSite_idn": "Abrir {{site}} (international address, check it carefully)",
-        "openSite_mixed": "Abrir {{site}} (mixes alphabets, may imitate another site)",
+        "openSite_idn": "Abrir {{site}} (endereço internacional, verifique com cuidado)",
+        "openSite_mixed": "Abrir {{site}} (mistura alfabetos, pode imitar outro site)",
         "runCommand": "Executar {{command}}",
         "schedule": {
-          "create": "Criar schedule \"{{name}}\"",
-          "delete": "Excluir schedule \"{{name}}\"",
-          "edit": "Atualizar schedule \"{{name}}\""
+          "create": "Criar agendamento \"{{name}}\"",
+          "delete": "Excluir agendamento \"{{name}}\"",
+          "edit": "Atualizar agendamento \"{{name}}\""
         },
-        "sendMail": "Enviar mail to {{to}}"
+        "sendMail": "Enviar e-mail para {{to}}"
       },
-      "computer": "This action runs on {{kind}} \"{{name}}\" (id {{id}}).",
+      "computer": "Esta ação roda em {{kind}} \"{{name}}\" (id {{id}}).",
       "control": {
-        "button": "This task: {{program}}",
+        "button": "Esta tarefa: {{program}}",
         "covers": "O Praxi pode digitar em {{program}} ({{path}}) para esta tarefa: texto, algumas teclas de edição (Enter, Tab, setas, Esc, Ctrl+A/C/X/V/Z/Y/S/F) e valores. Nada mais.",
         "offered": "Permitir digitação em {{program}} só para esta tarefa?",
         "reason": {
-          "browser": "This is a browser. Use the browser tools instead.",
-          "chord": "These keys open a launcher or switch windows.",
-          "command_app": "This app has a built-in command line.",
-          "dialog": "This is a dialog. File dialogs and the Executar box always ask.",
-          "elevated": "This program runs elevated or could not be checked.",
-          "no_identity": "The program behind this window could not be identified.",
-          "password_field": "This is a password field.",
-          "password_manager": "This is a password manager.",
-          "remote_control": "This is a remote-desktop or virtual-machine viewer.",
-          "system_surface": "This is a system launcher or sign-in surface.",
-          "terminal": "This window is a terminal or shell.",
-          "unknown": "This call cannot be covered by a task-wide permission.",
-          "uwp_frame": "This packaged app cannot be tied to one program."
+          "browser": "Este é um navegador. Use as ferramentas do navegador em vez disso.",
+          "chord": "Estas teclas abrem um lançador ou trocam de janela.",
+          "command_app": "Este app tem uma linha de comando embutida.",
+          "dialog": "Isto é uma caixa de diálogo. Caixas de diálogo de arquivos e a caixa Executar sempre pedem confirmação.",
+          "elevated": "Este programa roda com privilégios elevados ou não pôde ser verificado.",
+          "no_identity": "Não foi possível identificar o programa por trás desta janela.",
+          "password_field": "Este é um campo de senha.",
+          "password_manager": "Este é um gerenciador de senhas.",
+          "remote_control": "Este é um visualizador de área de trabalho remota ou máquina virtual.",
+          "system_surface": "Esta é uma superfície do sistema, como lançador ou tela de entrada.",
+          "terminal": "Esta janela é um terminal ou shell.",
+          "unknown": "Esta chamada não pode ser coberta por uma permissão para toda a tarefa.",
+          "uwp_frame": "Este app empacotado não pode ser ligado a um único programa."
         },
-        "refused": "Não task-wide permission for {{program}}: approve this call once.",
-        "risk": "Praxi may type things it has read into this app.",
-        "stillAsks": "It asks again for other programs, launching, commands, scripts, dragging, file dialogs, password fields and any other key. Terminals, browsers, launchers and remote-desktop viewers are recognised by file name only, which is a heuristic: a renamed copy is not recognised. The permission ends with the task and is withdrawn after any stopped or failed send."
+        "refused": "Sem permissão para toda a tarefa para {{program}}: aprove esta ação só desta vez.",
+        "risk": "O Praxi pode digitar neste app coisas que ele leu.",
+        "stillAsks": "Ele volta a perguntar para outros programas, abertura de apps, comandos, scripts, arrastar, caixas de diálogo de arquivos, campos de senha e qualquer outra tecla. Terminais, navegadores, lançadores e visualizadores de área de trabalho remota são reconhecidos só pelo nome do arquivo, o que é uma heurística: uma cópia renomeada não é reconhecida. A permissão termina com a tarefa e é retirada depois de qualquer envio interrompido ou com falha."
       },
       "countdown": "Negar automaticamente em {{seconds}} s",
       "decidedElsewhere": "Esta solicitação já foi resolvida ou expirou.",
       "deny": "Negar",
       "egress": {
-        "hidden": "{{hidden}} invisible characters are shown as <U+XXXX>",
-        "host": "Destination: {{host}}",
+        "hidden": "{{hidden}} caracteres invisíveis são mostrados como <U+XXXX>",
+        "host": "Destino: {{host}}",
         "large": "Isto é longo demais para mostrar inteiro no cartão pequeno ({{bytes}} bytes). Abra o texto completo e role até o fim antes de aprovar.",
         "payload": {
-          "body": "Outgoing data (shown in full):",
-          "query": "Outgoing query (shown in full):",
-          "url": "Outgoing URL (shown in full):"
+          "body": "Dados que serão enviados (mostrados por completo):",
+          "query": "Consulta que será enviada (mostrada por completo):",
+          "url": "URL que será enviada (mostrada por completo):"
         },
-        "read": "This run read: {{list}}",
-        "reviewFull": "Read everything that will be sent"
+        "read": "Esta execução leu: {{list}}",
+        "reviewFull": "Ler tudo o que será enviado"
       },
       "image": {
-        "cost": "Paid image: up to ${{cost}} with {{model}} at {{host}}"
+        "cost": "Imagem paga: até ${{cost}} com {{model}} em {{host}}"
       },
       "input": {
-        "label": "Full input (check before you allow)",
-        "shortened": "Shortened: only the first {{shown}} characters are shown."
+        "label": "Entrada completa (confira antes de permitir)",
+        "shortened": "Encurtado: só os primeiros {{shown}} caracteres são mostrados."
       },
       "mail": {
-        "another": "Enviar from another address…",
-        "bcc": "Bcc",
+        "another": "Enviar de outro endereço…",
+        "bcc": "Cco",
         "cc": "Cc",
-        "draftOnly": "Drafts only",
-        "from": "From",
-        "legal": "Writing to someone who opted out, or sending commercial e-mail without an opt-out line, can be unlawful (in Turkey: Law 6563, ETK) and can lead to fines. This is not legal advice.",
-        "optOutOff": "Não opt-out line will be added to this e-mail.",
-        "optOutOn": "The system adds an opt-out line at the end (shown above).",
-        "ownerOnly": "Ligadoly you can decide this. The bot cannot send past these warnings on its own.",
-        "sendAnyway": "Enviar anyway",
-        "subject": "Subject",
-        "switchLabel": "Enviar from another address",
-        "title": "Enviar this e-mail?",
-        "to": "To",
-        "useThis": "Use this address",
+        "draftOnly": "Somente rascunhos",
+        "from": "De",
+        "legal": "Escrever para alguém que pediu para não receber mensagens, ou enviar e-mail comercial sem uma linha de descadastro, pode ser ilegal (na Turquia: Lei 6563, ETK) e pode gerar multas. Isto não é aconselhamento jurídico.",
+        "optOutOff": "Nenhuma linha de descadastro será adicionada a este e-mail.",
+        "optOutOn": "O sistema adiciona uma linha de descadastro no final (mostrada acima).",
+        "ownerOnly": "Só você pode decidir isso. O bot não pode enviar apesar desses avisos por conta própria.",
+        "sendAnyway": "Enviar mesmo assim",
+        "subject": "Assunto",
+        "switchLabel": "Enviar de outro endereço",
+        "title": "Enviar este e-mail?",
+        "to": "Para",
+        "useThis": "Usar este endereço",
         "warning": {
-          "daily_limit": "This would be {{count}} e-mails from this account in 24 horas. Your limit is {{limit}}.",
-          "guard_unreadable": "The mail guard could not read its saved {{list}}. The damaged file was set aside, not deleted, so opt-outs may be missing and nobody is checked against them.",
-          "no_opt_out_line": "This e-mail would go out without the line that lets people opt out.",
-          "opt_out_listed": "These people asked not to be written to: {{list}}.",
+          "daily_limit": "Isso seria {{count}} e-mails desta conta em 24 horas. Seu limite é {{limit}}.",
+          "guard_unreadable": "A proteção de e-mail não conseguiu ler {{list}} salvos. O arquivo danificado foi separado, não apagado, então pedidos de descadastro podem estar faltando e ninguém é verificado em relação a eles.",
+          "no_opt_out_line": "Este e-mail seria enviado sem a linha que permite às pessoas cancelar o recebimento.",
+          "opt_out_listed": "Estas pessoas pediram para não receber mensagens: {{list}}.",
           "same_recipient": "Você já escreveu para {{list}} nos últimos {{days}} dias."
         },
-        "warningsTitle": "Check before sending"
+        "warningsTitle": "Verifique antes de enviar"
       },
       "memory": {
         "always": "Sempre permitir {{target}} para este bot",
         "target": {
-          "command": "“{{value}}” commands",
-          "folder": "files in {{value}}",
-          "origin": "the site {{value}}"
+          "command": "comandos “{{value}}”",
+          "folder": "arquivos em {{value}}",
+          "origin": "o site {{value}}"
         },
         "thisChat": "Permitir {{target}} para esta conversa"
       },
       "once": "Permitir uma vez",
       "plain": {
         "action": {
-          "browser": "Abrir this page in the browser on {{where}}: {{url}}",
-          "browserMcpAction": "Praxi wants to use {{tool}} in your browser.",
-          "browserMcpCode": "Praxi wants to run code in your browser automation, outside the web page.",
-          "browserMcpFile": "Praxi wants to move a file between this computer and a page in your browser.",
-          "browserMcpOpen": "Praxi wants to open {{url}} in your browser.",
-          "generic": "Do something on {{where}}",
-          "launch": "Abrir the program {{name}} on {{where}}",
-          "pcBrowser": "Use the browser on YOUR computer",
-          "pcBrowserBack": "Go back in the browser on YOUR computer",
-          "pcBrowserClick": "Click element {{ref}} in the page open on YOUR computer",
-          "pcBrowserFill": "Tipo into element {{ref}} in the page open on YOUR computer: {{text}}",
-          "pcBrowserLook": "Look at the page open in the browser on YOUR computer",
-          "pcBrowserOpen": "Abrir this page in the browser on YOUR computer: {{url}}",
-          "pcBrowserPress": "Press {{key}} in the browser on YOUR computer",
-          "pcBrowserSelect": "Escolher \"{{value}}\" in element {{ref}} in the browser on YOUR computer",
-          "pcBrowserTab": "Switch to tab {{n}} in the browser on YOUR computer",
-          "pcLaunch": "Abrir the program {{name}} on YOUR computer",
-          "pcRead": "Read files on YOUR computer: {{path}}",
-          "pcScreen": "Use the screen of YOUR computer",
-          "pcScreenClick": "Click on the screen of YOUR computer",
-          "pcScreenKeys": "Press {{keys}} on YOUR computer",
-          "pcScreenLook": "Look at the screen of YOUR computer",
-          "pcScreenType": "Tipo on YOUR computer: {{text}}",
-          "pcShell": "Executar this command on YOUR computer:",
-          "pcWrite": "Write a file on YOUR computer: {{path}}",
-          "screen": "Use the screen of {{where}}",
-          "shell": "Executar this command on {{where}}:"
+          "browser": "Abrir esta página no navegador em {{where}}: {{url}}",
+          "browserMcpAction": "O Praxi quer usar {{tool}} no seu navegador.",
+          "browserMcpCode": "O Praxi quer executar código na automação do seu navegador, fora da página web.",
+          "browserMcpFile": "O Praxi quer mover um arquivo entre este computador e uma página no seu navegador.",
+          "browserMcpOpen": "O Praxi quer abrir {{url}} no seu navegador.",
+          "generic": "Fazer algo em {{where}}",
+          "launch": "Abrir o programa {{name}} em {{where}}",
+          "pcBrowser": "Usar o navegador no SEU computador",
+          "pcBrowserBack": "Voltar no navegador no SEU computador",
+          "pcBrowserClick": "Clicar no elemento {{ref}} na página aberta no SEU computador",
+          "pcBrowserFill": "Digitar no elemento {{ref}} da página aberta no SEU computador: {{text}}",
+          "pcBrowserLook": "Ver a página aberta no navegador no SEU computador",
+          "pcBrowserOpen": "Abrir esta página no navegador no SEU computador: {{url}}",
+          "pcBrowserPress": "Pressionar {{key}} no navegador no SEU computador",
+          "pcBrowserSelect": "Escolher \"{{value}}\" no elemento {{ref}} no navegador no SEU computador",
+          "pcBrowserTab": "Mudar para a aba {{n}} no navegador no SEU computador",
+          "pcLaunch": "Abrir o programa {{name}} no SEU computador",
+          "pcRead": "Ler arquivos no SEU computador: {{path}}",
+          "pcScreen": "Usar a tela do SEU computador",
+          "pcScreenClick": "Clicar na tela do SEU computador",
+          "pcScreenKeys": "Pressionar {{keys}} no SEU computador",
+          "pcScreenLook": "Ver a tela do SEU computador",
+          "pcScreenType": "Digitar no SEU computador: {{text}}",
+          "pcShell": "Executar este comando no SEU computador:",
+          "pcWrite": "Gravar um arquivo no SEU computador: {{path}}",
+          "screen": "Usar a tela de {{where}}",
+          "shell": "Executar este comando em {{where}}:"
         },
         "details": "Detalhes",
         "host": {
-          "bots": "your bots",
-          "browser": "the browser",
-          "desktop": "the desktop",
-          "mailbox": "the mailbox",
-          "mailboxNamed": "mailbox {{name}}",
-          "memory": "this bot's memory",
-          "scheduler": "this bot's scheduler",
-          "script": "a script",
-          "shell": "the command line"
+          "bots": "seus bots",
+          "browser": "o navegador",
+          "desktop": "a área de trabalho",
+          "mailbox": "a caixa de correio",
+          "mailboxNamed": "caixa de correio {{name}}",
+          "memory": "a memória deste bot",
+          "scheduler": "o agendador deste bot",
+          "script": "um script",
+          "shell": "a linha de comando"
         },
         "reason": {
-          "egress": "The bot read {{list}} and now wants to send data to {{host}}.",
-          "egressBrowser": "Procurarr actions run without asking after a web page alone. This task also read {{list}}, which is private, so Praxi asks: a web address or a page script could carry it out.",
-          "egressExecutes": "The bot read {{list}} and now wants to send data to {{host}} and start a program. Calls that start a program always ask.",
-          "unknownSources": "untrusted or private content"
+          "egress": "O bot leu {{list}} e agora quer enviar dados para {{host}}.",
+          "egressBrowser": "Ações no navegador rodam sem perguntar depois de uma página web sozinha. Esta tarefa também leu {{list}}, que é privado, então o Praxi pergunta: um endereço web ou script da página poderia levar isso para fora.",
+          "egressExecutes": "O bot leu {{list}} e agora quer enviar dados para {{host}} e iniciar um programa. Chamadas que iniciam um programa sempre pedem confirmação.",
+          "unknownSources": "conteúdo não confiável ou privado"
         },
         "source": {
-          "command": "command output",
-          "file": "file {{name}}",
-          "mailbox": "mailbox {{name}}",
+          "command": "saída de comando",
+          "file": "arquivo {{name}}",
+          "mailbox": "caixa de correio {{name}}",
           "mcp": "app {{name}}",
-          "memory": "memory",
-          "page": "page {{name}}",
-          "skill": "untrusted skill",
-          "tool": "tool {{name}}",
-          "window": "window {{name}}",
-          "workflow": "workflow replay"
+          "memory": "memória",
+          "page": "página {{name}}",
+          "skill": "habilidade não confiável",
+          "tool": "ferramenta {{name}}",
+          "window": "janela {{name}}",
+          "workflow": "reprodução de fluxo de trabalho"
         },
         "where": {
-          "server": "the {{name}} server",
-          "serverUnnamed": "the server",
-          "thisComputer": "this computer",
-          "user": "your computer ({{name}})"
+          "server": "o servidor {{name}}",
+          "serverUnnamed": "o servidor",
+          "thisComputer": "este computador",
+          "user": "seu computador ({{name}})"
         }
       },
       "reasonPlaceholder": "Reason for denying (optional)",
       "report": {
-        "path": "Report file path"
+        "path": "Caminho do arquivo de relatório"
       },
       "risk": {
         "allowDelete": "Permitir exclusão",
@@ -1626,47 +1626,47 @@
       "schedule": {
         "allowed": "Permitido sem perguntar: {{list}}.",
         "level": {
-          "ask_first": "asks before acting",
-          "full": "everything allowed",
-          "mixed": "partly allowed",
-          "read_only": "read-only"
+          "ask_first": "pede antes de agir",
+          "full": "tudo permitido",
+          "mixed": "parcialmente permitido",
+          "read_only": "somente leitura"
         },
-        "next": "Próximo runs:",
-        "note": "This approval covers only this change; it is asked every time.",
-        "permission": "Each run uses this bot's permissions ({{level}}).",
-        "prompt": "Executars this prompt each time ({{count}} characters; scroll to read all of it):",
-        "promptNew": "Nãovo prompt ({{count}} characters, runs every time):",
+        "next": "Próximas execuções:",
+        "note": "Esta aprovação vale só para esta mudança; ela é pedida toda vez.",
+        "permission": "Cada execução usa as permissões deste bot ({{level}}).",
+        "prompt": "Executa este prompt toda vez ({{count}} caracteres; role para ler tudo):",
+        "promptNew": "Novo prompt ({{count}} caracteres, executa toda vez):",
         "title": {
-          "create": "Criar a recurring task?",
-          "delete": "Excluir a recurring task?",
-          "pause": "Pausar a recurring task?",
-          "resume": "Retomar a recurring task?",
-          "update": "Change a recurring task?"
+          "create": "Criar uma tarefa recorrente?",
+          "delete": "Excluir uma tarefa recorrente?",
+          "pause": "Pausar uma tarefa recorrente?",
+          "resume": "Retomar uma tarefa recorrente?",
+          "update": "Alterar uma tarefa recorrente?"
         },
-        "was": "Was:"
+        "was": "Antes:"
       },
       "sendOnce": "Enviar",
-      "sendTitle": "Enviar on your behalf?",
+      "sendTitle": "Enviar em seu nome?",
       "steps": {
-        "click": "Click {{target}}",
-        "fill": "Tipo “{{text}}” into {{target}}",
-        "label": "Steps, in this order",
-        "press": "Press the {{key}} key",
-        "scroll": "Scroll {{target}}",
-        "scrollPage": "Scroll the page",
-        "select": "Escolher “{{value}}” in {{target}}",
-        "unknown": "an element that could not be identified ({{ref}})",
-        "wait": "Wait for {{what}}"
+        "click": "Clicar em {{target}}",
+        "fill": "Digitar \"{{text}}\" em {{target}}",
+        "label": "Etapas, nesta ordem",
+        "press": "Pressionar a tecla {{key}}",
+        "scroll": "Rolar {{target}}",
+        "scrollPage": "Rolar a página",
+        "select": "Escolher \"{{value}}\" em {{target}}",
+        "unknown": "um elemento que não pôde ser identificado ({{ref}})",
+        "wait": "Aguardar {{what}}"
       },
-      "thisChat": "This chat",
+      "thisChat": "Esta conversa",
       "title": "Approval needed",
       "why": {
-        "always_ask": "This action always asks, whatever the permission level (apps, secrets, code outside a browser page, browser file transfers).",
-        "browser_address": "This address is a file, your own computer or your network, not a public web page, so opening it asks first.",
-        "egress": "Untrusted content (a web page, mail, download) is in this chat, so sending data out asks first.",
-        "executes": "Untrusted content (a web page, mail, download) is in this chat, so typing, shell commands and launching programs ask first.",
-        "floor": "Payments and risky commands always ask, whatever the permission level.",
-        "policy": "This bot is set to ask before this kind of action."
+        "always_ask": "Esta ação sempre pede confirmação, qualquer que seja o nível de permissão (apps, segredos, código fora de uma página do navegador, transferências de arquivos do navegador).",
+        "browser_address": "Este endereço é um arquivo, seu próprio computador ou sua rede, não uma página web pública, então abrir pede confirmação antes.",
+        "egress": "Conteúdo não confiável (uma página web, e-mail, download) está nesta conversa, então enviar dados para fora pede confirmação antes.",
+        "executes": "Conteúdo não confiável (uma página web, e-mail, download) está nesta conversa, então digitar, comandos de shell e abrir programas pedem confirmação antes.",
+        "floor": "Pagamentos e comandos arriscados sempre pedem confirmação, qualquer que seja o nível de permissão.",
+        "policy": "Este bot está configurado para pedir confirmação antes deste tipo de ação."
       }
     },
     "approvalSkipped": "Skipped the waiting approval. Your message goes first.",
@@ -1697,7 +1697,7 @@
       "textTooLarge": "Text files can be at most 1 MB. Escolher a smaller file.",
       "tooLarge": "Too large (15 MB at most)",
       "tooMany": "At most 6 files per message",
-      "truncated": "Ligadoly the start of this file was read",
+      "truncated": "Só o início deste arquivo foi lido",
       "unsupported": "Use PNG, JPEG, GIF, WebP, PDF, DOCX, XLSX, PPTX or a UTF-8 text file. Audio, video and other binary files are not supported.",
       "untrusted": "Untrusted file content",
       "uploading": "Copiaring to the chat’s computer…"
@@ -1705,52 +1705,52 @@
     "chain": {
       "allowed": "Permitido por você",
       "approvedAt": "Aprovard · {{time}} into run",
-      "deniedAt": "Denied · {{time}} into run",
+      "deniedAt": "Negado · {{time}} de execução",
       "details": "Detalhes",
       "grant": {
-        "balancedLevel": "Balanced level — no question needed",
-        "fullAccess": "Full access — no question needed",
-        "ownerCard": "You approved · {{time}} into run",
-        "ownerCardNoTime": "You approved",
-        "ownerMission": "Full access, your mission — no question needed",
-        "ownerSchedule": "Full access, your scheduled run — no question needed",
-        "remembered": "Remembered choice",
+        "balancedLevel": "Nível equilibrado — nenhuma pergunta necessária",
+        "fullAccess": "Acesso total — nenhuma pergunta necessária",
+        "ownerCard": "Você aprovou · {{time}} de execução",
+        "ownerCardNoTime": "Você aprovou",
+        "ownerMission": "Acesso total, missão sua — nenhuma pergunta necessária",
+        "ownerSchedule": "Acesso total, execução agendada sua — nenhuma pergunta necessária",
+        "remembered": "Escolha lembrada",
         "rememberedAlways": "Lembrado: sempre permitir {{what}}",
         "rememberedCategory": "Lembrado: sempre permitir a categoria {{what}}",
-        "rememberedChat": "Remembered for this chat: {{what}}",
-        "rememberedTask": "Remembered for this task: {{what}}",
-        "siteRule": "Your site rule allowed it",
-        "standingGrant": "Your standing permission"
+        "rememberedChat": "Lembrado para esta conversa: {{what}}",
+        "rememberedTask": "Lembrado para esta tarefa: {{what}}",
+        "siteRule": "Sua regra do site permitiu",
+        "standingGrant": "Sua permissão permanente"
       },
       "groupApp": "{{app}} ×{{count}}",
       "groupSame": "{{what}} ×{{count}}",
       "groupSite": "Procurard {{host}}",
-      "problems_one": "{{count}} step failed",
-      "problems_other": "{{count}} steps failed",
+      "problems_one": "{{count}} etapa falhou",
+      "problems_other": "{{count}} etapas falharam",
       "reason": {
         "blocked": "Bloqueared by you",
         "noAnswer": "Não answer in time",
-        "other": "Did not work",
-        "skipped": "Skipped: you wrote a new message",
+        "other": "Não funcionou",
+        "skipped": "Ignorado: você escreveu uma nova mensagem",
         "stopped": "Pararped before finishing",
         "timeout": "Horad out",
         "timeoutAfter": "Tempo esgotado após {{seconds}} s"
       },
       "showAll": "Mostrar {{count}} more steps",
-      "slow": "Taking longer than usual",
+      "slow": "Demorando mais que o normal",
       "started": "Iniciared {{start}}",
       "startedFinished": "Iniciared {{start}} · finished {{end}}",
       "state": {
         "done": "Concluído",
         "failed": "Falhou",
         "running": "Trabalhando",
-        "skipped": "Skipped"
+        "skipped": "Ignorado"
       },
-      "stepCount_one": "{{count}} step",
-      "stepCount_other": "{{count}} steps",
-      "summary": "{{count}} steps · {{what}} · {{duration}}",
-      "summaryPlain": "{{count}} steps · {{duration}}",
-      "thought": "Thought for {{duration}}",
+      "stepCount_one": "{{count}} etapa",
+      "stepCount_other": "{{count}} etapas",
+      "summary": "{{count}} etapas · {{what}} · {{duration}}",
+      "summaryPlain": "{{count}} etapas · {{duration}}",
+      "thought": "Pensou por {{duration}}",
       "working": "Trabalhando step by step"
     },
     "changes": {
@@ -1795,7 +1795,7 @@
       "omitted": {
         "binary": "Binary file — inline diff omitted ({{before}} -> {{after}}).",
         "directory": "Directory — inline diff omitted.",
-        "line_endings": "Ligadoly line endings changed (LF/CRLF).",
+        "line_endings": "Só as quebras de linha mudaram (LF/CRLF).",
         "modified_since": "File changed on disk after this run finished.",
         "not_accessible": "Nãot accessible under current file access settings.",
         "run_budget_exceeded": "Executar diff budget exceeded — inline diff omitted ({{before}} -> {{after}}).",
@@ -1816,10 +1816,10 @@
       "viaLink": "Via link {{path}}"
     },
     "composerMenu": {
-      "attachDetail": "Images, PDFs and documents; you can also drop them on the box",
-      "commandsDetail": "/ for a command, @ for a bot",
+      "attachDetail": "Imagens, PDFs e documentos; você também pode soltá-los na caixa",
+      "commandsDetail": "/ para um comando, @ para um bot",
       "label": "Adicionar ou anexar",
-      "voiceDetail": "Talk instead of typing"
+      "voiceDetail": "Fale em vez de digitar"
     },
     "conversationLabel": "Hoje",
     "copyMessage": "Copiar message",
@@ -1852,9 +1852,9 @@
     "jumpToLatest": "Jump to latest",
     "keys": {
       "empty": "Tipo a message to send",
-      "newline": "new line",
-      "queue": "add to queue",
-      "send": "send"
+      "newline": "nova linha",
+      "queue": "adicionar à fila",
+      "send": "enviar"
     },
     "longMessage": {
       "less": "Mostrar menos",
@@ -1888,7 +1888,7 @@
     },
     "modeLabel": "While the bot is working",
     "newChatStarted": "Iniciared a new chat.",
-    "newMessages": "Nãovo messages",
+    "newMessages": "Novas mensagens",
     "notFound": "This chat does not exist.",
     "notice": {
       "checkpointRestorePartial": "Restore {{checkpointId}} failed; {{count}} file(s) may still be changed. Recover with safety checkpoint {{safetyId}}.",
@@ -1946,7 +1946,7 @@
       "human": "You are in control",
       "label": "Executar controls",
       "paused": "Pausard",
-      "stopUnconfirmed": "The service has not confirmed the stop after 5 segundos, so the run may still be working. Press Force stop to end it.",
+      "stopUnconfirmed": "O serviço não confirmou a interrupção após 5 segundos, então a execução ainda pode estar em andamento. Pressione Forçar parada para encerrá-la.",
       "stopUnreachable": "The Parar could not reach the computer this bot runs on. It keeps retrying; check the connection.",
       "stoppingDetail": "Aguardando for the run to end…",
       "waiting": "Waiting for your approval"
@@ -1961,7 +1961,7 @@
       "help": "Abrir help and shortcuts",
       "mentionMenu": "Bots",
       "menu": "Commands",
-      "models": "Abrir the AI models settings",
+      "models": "Abrir as configurações de modelos de IA",
       "new": "Iniciar um novo chat",
       "noMatch": "Não match",
       "schedules": "Abrir schedules",
@@ -1982,68 +1982,68 @@
     "step": {
       "account_discard": {
         "done": "Removerd a site account entry",
-        "failed": "Didn't remove an account entry",
-        "running": "Removing a site account entry"
+        "failed": "Não removeu uma conta",
+        "running": "Removendo uma conta de site"
       },
       "account_list": {
-        "done": "Checked its site accounts",
-        "failed": "Couldn't check its site accounts",
-        "running": "Checking its site accounts"
+        "done": "Verificou as contas de sites",
+        "failed": "Não conseguiu verificar as contas de sites",
+        "running": "Verificando as contas de sites"
       },
       "account_register": {
         "done": "Criard an account on a site",
-        "failed": "Couldn't create an account",
-        "running": "Creating an account on a site"
+        "failed": "Não conseguiu criar uma conta",
+        "running": "Criando uma conta em um site"
       },
       "agent": {
-        "done": "Handed off to a helper",
-        "failed": "Didn't hand off to a helper",
-        "running": "Handing off to a helper"
+        "done": "Passou para um ajudante",
+        "failed": "Não passou para um ajudante",
+        "running": "Passando para um ajudante"
       },
       "ask": {
-        "done": "Asked you",
-        "failed": "Couldn't ask you",
-        "running": "Asking you"
+        "done": "Perguntou a você",
+        "failed": "Não conseguiu perguntar a você",
+        "running": "Perguntando a você"
       },
       "bot_create": {
         "done": "Criard a bot",
-        "failed": "Didn't create a bot",
-        "running": "Creating a bot"
+        "failed": "Não criou um bot",
+        "running": "Criando um bot"
       },
       "bot_delete": {
         "done": "Excluird a bot",
-        "failed": "Didn't delete a bot",
-        "running": "Deleting a bot"
+        "failed": "Não excluiu um bot",
+        "running": "Excluindo um bot"
       },
       "bot_list": {
-        "done": "Checked your bots",
-        "failed": "Couldn't check your bots",
-        "running": "Checking your bots"
+        "done": "Verificou seus bots",
+        "failed": "Não conseguiu verificar seus bots",
+        "running": "Verificando seus bots"
       },
       "bot_update": {
-        "done": "Changed a bot",
-        "failed": "Didn't change a bot",
-        "running": "Changing a bot"
+        "done": "Alterou um bot",
+        "failed": "Não alterou um bot",
+        "running": "Alterando um bot"
       },
       "browser_act": {
-        "done": "Did several steps in the browser",
-        "failed": "Didn't finish the steps in the browser",
-        "running": "Doing several steps in the browser"
+        "done": "Fez vários passos no navegador",
+        "failed": "Não terminou os passos no navegador",
+        "running": "Fazendo vários passos no navegador"
       },
       "browser_attach": {
-        "done": "Chose which browser to use",
-        "failed": "Couldn't choose which browser to use",
-        "running": "Choosing which browser to use"
+        "done": "Escolheu qual navegador usar",
+        "failed": "Não conseguiu escolher qual navegador usar",
+        "running": "Escolhendo qual navegador usar"
       },
       "browser_capture_secret": {
-        "done": "Kept a value from the page in the vault",
-        "failed": "Couldn't keep a value from the page",
-        "running": "Keeping a value from the page in the vault"
+        "done": "Guardou um valor da página no cofre",
+        "failed": "Não conseguiu guardar um valor da página",
+        "running": "Guardando um valor da página no cofre"
       },
       "browser_click": {
-        "done": "Clicked on a page",
-        "failed": "Didn't click on a page",
-        "running": "Clicking on a page"
+        "done": "Clicou em uma página",
+        "failed": "Não clicou em uma página",
+        "running": "Clicando em uma página"
       },
       "browser_dismiss_consent": {
         "done": "Fechou o aviso de cookies de uma página",
@@ -2051,19 +2051,19 @@
         "running": "Fechando o aviso de cookies de uma página"
       },
       "browser_downloads": {
-        "done": "Checked the files the browser downloaded",
-        "failed": "Couldn't check the downloaded files",
-        "running": "Checking the downloaded files"
+        "done": "Verificou os arquivos baixados pelo navegador",
+        "failed": "Não conseguiu verificar os arquivos baixados",
+        "running": "Verificando os arquivos baixados"
       },
       "browser_eval": {
-        "done": "Ran a script in the browser",
-        "failed": "Didn't run a script in the browser",
+        "done": "Executou um script no navegador",
+        "failed": "Não executou um script no navegador",
         "running": "Executando a script in the browser"
       },
       "browser_fill": {
-        "done": "Filled in a field",
-        "failed": "Didn't fill in a field",
-        "running": "Filling in a field"
+        "done": "Preencheu um campo",
+        "failed": "Não preencheu um campo",
+        "running": "Preenchendo um campo"
       },
       "browser_handover": {
         "done": "Passou uma etapa para você",
@@ -2071,338 +2071,338 @@
         "running": "Pedindo uma etapa a você"
       },
       "browser_hover": {
-        "done": "Hovered over something on a page",
-        "failed": "Couldn't hover on a page",
-        "running": "Hovering over something on a page"
+        "done": "Passou o mouse sobre algo em uma página",
+        "failed": "Não conseguiu passar o mouse em uma página",
+        "running": "Passando o mouse sobre algo em uma página"
       },
       "browser_open": {
         "done": "Abriu uma página",
-        "failed": "Didn't open a page",
+        "failed": "Não abriu uma página",
         "running": "Abriring a page"
       },
       "browser_pointer": {
-        "done": "Used the pointer on a page",
-        "failed": "Couldn't use the pointer on a page",
-        "running": "Using the pointer on a page"
+        "done": "Usou o ponteiro em uma página",
+        "failed": "Não conseguiu usar o ponteiro em uma página",
+        "running": "Usando o ponteiro em uma página"
       },
       "browser_press": {
-        "done": "Pressed a key in the browser",
-        "failed": "Didn't press a key in the browser",
-        "running": "Pressing a key in the browser"
+        "done": "Pressionou uma tecla no navegador",
+        "failed": "Não pressionou uma tecla no navegador",
+        "running": "Pressionando uma tecla no navegador"
       },
       "browser_reload": {
-        "done": "Reloaded a page",
-        "failed": "Couldn't reload a page",
-        "running": "Reloading a page"
+        "done": "Recarregou uma página",
+        "failed": "Não conseguiu recarregar uma página",
+        "running": "Recarregando uma página"
       },
       "browser_select": {
-        "done": "Chose an option on a page",
-        "failed": "Didn't choose an option",
-        "running": "Choosing an option on a page"
+        "done": "Escolheu uma opção em uma página",
+        "failed": "Não escolheu uma opção",
+        "running": "Escolhendo uma opção em uma página"
       },
       "browser_select_text": {
         "done": "Selecionared text on a page",
-        "failed": "Didn't select text on a page",
+        "failed": "Não selecionou texto em uma página",
         "running": "Selecionaring text on a page"
       },
       "browser_tabs": {
-        "done": "Worked with browser tabs",
-        "failed": "Couldn't change browser tabs",
+        "done": "Mexeu nas abas do navegador",
+        "failed": "Não conseguiu mudar as abas do navegador",
         "running": "Trabalhando with browser tabs"
       },
       "browser_upload": {
-        "done": "Put a file into a page's form",
-        "failed": "Couldn't upload a file to a page",
-        "running": "Putting a file into a page's form"
+        "done": "Colocou um arquivo no formulário de uma página",
+        "failed": "Não conseguiu enviar um arquivo para uma página",
+        "running": "Colocando um arquivo no formulário de uma página"
       },
       "browser_view": {
-        "done": "Looked at a page",
-        "failed": "Couldn't look at a page",
-        "running": "Looking at a page"
+        "done": "Viu uma página",
+        "failed": "Não conseguiu ver uma página",
+        "running": "Vendo uma página"
       },
       "calculate": {
-        "done": "Calculated",
-        "failed": "Couldn't calculate",
-        "running": "Calculating"
+        "done": "Calculou",
+        "failed": "Não conseguiu calcular",
+        "running": "Calculando"
       },
       "desktop_clipboard": {
-        "done": "Used the clipboard",
-        "failed": "Couldn't use the clipboard",
-        "running": "Using the clipboard"
+        "done": "Usou a área de transferência",
+        "failed": "Não conseguiu usar a área de transferência",
+        "running": "Usando a área de transferência"
       },
       "desktop_element": {
-        "done": "Used a control on the computer",
-        "failed": "Couldn't use a control",
-        "running": "Using a control on the computer"
+        "done": "Usou um controle no computador",
+        "failed": "Não conseguiu usar um controle",
+        "running": "Usando um controle no computador"
       },
       "desktop_key": {
-        "done": "Pressed keys on the computer",
-        "failed": "Didn't press keys",
-        "running": "Pressing keys on the computer"
+        "done": "Pressionou teclas no computador",
+        "failed": "Não pressionou teclas",
+        "running": "Pressionando teclas no computador"
       },
       "desktop_launch": {
         "done": "Abriu um app",
-        "failed": "Didn't open an app",
+        "failed": "Não abriu um app",
         "running": "Abriring an app"
       },
       "desktop_look": {
-        "done": "Looked at the computer",
-        "failed": "Couldn't look at the computer",
-        "running": "Looking at the computer"
+        "done": "Viu o computador",
+        "failed": "Não conseguiu ver o computador",
+        "running": "Vendo o computador"
       },
       "desktop_pointer": {
-        "done": "Used the mouse",
-        "failed": "Didn't use the mouse",
-        "running": "Using the mouse"
+        "done": "Usou o mouse",
+        "failed": "Não usou o mouse",
+        "running": "Usando o mouse"
       },
       "desktop_set": {
-        "done": "Set a field on the computer",
-        "failed": "Didn't set a field",
-        "running": "Setting a field on the computer"
+        "done": "Definiu um campo no computador",
+        "failed": "Não definiu um campo",
+        "running": "Definindo um campo no computador"
       },
       "desktop_type": {
         "done": "Tipod on the computer",
-        "failed": "Didn't type on the computer",
-        "running": "Typing on the computer"
+        "failed": "Não digitou no computador",
+        "running": "Digitando no computador"
       },
       "desktop_window": {
         "done": "Gerenciard a window",
-        "failed": "Couldn't manage a window",
-        "running": "Managing a window"
+        "failed": "Não conseguiu gerenciar uma janela",
+        "running": "Gerenciando uma janela"
       },
       "doc_edit": {
         "done": "Atualizard a document",
-        "failed": "Couldn't update a document",
-        "running": "Updating a document"
+        "failed": "Não conseguiu atualizar um documento",
+        "running": "Atualizando um documento"
       },
       "doc_read": {
-        "done": "Read a document",
-        "failed": "Couldn't read a document",
-        "running": "Reading a document"
+        "done": "Leu um documento",
+        "failed": "Não conseguiu ler um documento",
+        "running": "Lendo um documento"
       },
       "doc_write": {
-        "done": "Wrote a document",
-        "failed": "Couldn't write a document",
-        "running": "Writing a document"
+        "done": "Escreveu um documento",
+        "failed": "Não conseguiu escrever um documento",
+        "running": "Escrevendo um documento"
       },
       "documents_search": {
         "done": "Buscared your documents",
-        "failed": "Couldn't search your documents",
+        "failed": "Não conseguiu pesquisar seus documentos",
         "running": "Buscaring your documents"
       },
       "email_draft": {
-        "done": "Drafted an email",
-        "failed": "Didn't draft an email",
-        "running": "Drafting an email"
+        "done": "Rascunhou um e-mail",
+        "failed": "Não rascunhou um e-mail",
+        "running": "Rascunhando um e-mail"
       },
       "email_identities": {
-        "done": "Checked the mail addresses",
-        "failed": "Couldn't check the mail addresses",
-        "running": "Checking which mail addresses it can use"
+        "done": "Verificou os endereços de e-mail",
+        "failed": "Não conseguiu verificar os endereços de e-mail",
+        "running": "Verificando quais endereços de e-mail pode usar"
       },
       "email_mark": {
-        "done": "Changed the read state of email",
-        "failed": "Didn't change the read state of email",
-        "running": "Changing the read state of email"
+        "done": "Alterou o estado de leitura do e-mail",
+        "failed": "Não alterou o estado de leitura do e-mail",
+        "running": "Alterando o estado de leitura do e-mail"
       },
       "email_read": {
-        "done": "Read email",
-        "failed": "Couldn't read email",
-        "running": "Reading email"
+        "done": "Leu e-mails",
+        "failed": "Não conseguiu ler e-mails",
+        "running": "Lendo e-mails"
       },
       "email_send": {
-        "done": "Sent an email",
-        "failed": "Didn't send an email",
+        "done": "Enviou um e-mail",
+        "failed": "Não enviou um e-mail",
         "running": "Enviaring an email"
       },
       "fs_delete": {
         "done": "Excluird a file",
-        "failed": "Didn't delete a file",
-        "running": "Deleting a file"
+        "failed": "Não excluiu um arquivo",
+        "running": "Excluindo um arquivo"
       },
       "fs_list": {
-        "done": "Looked through a folder",
-        "failed": "Couldn't look through a folder",
-        "running": "Looking through a folder"
+        "done": "Viu uma pasta",
+        "failed": "Não conseguiu ver uma pasta",
+        "running": "Vendo uma pasta"
       },
       "fs_move": {
-        "done": "Moved a file",
-        "failed": "Couldn't move a file",
-        "running": "Moving a file"
+        "done": "Moveu um arquivo",
+        "failed": "Não conseguiu mover um arquivo",
+        "running": "Movendo um arquivo"
       },
       "fs_read": {
-        "done": "Read a file",
-        "failed": "Couldn't read a file",
-        "running": "Reading a file"
+        "done": "Leu um arquivo",
+        "failed": "Não conseguiu ler um arquivo",
+        "running": "Lendo um arquivo"
       },
       "fs_search": {
         "done": "Buscared files",
-        "failed": "Couldn't search files",
+        "failed": "Não conseguiu pesquisar arquivos",
         "running": "Buscaring files"
       },
       "fs_write": {
-        "done": "Wrote a file",
-        "failed": "Couldn't write a file",
-        "running": "Writing a file"
+        "done": "Escreveu um arquivo",
+        "failed": "Não conseguiu escrever um arquivo",
+        "running": "Escrevendo um arquivo"
       },
       "generic": {
-        "done": "Used a tool",
-        "failed": "Couldn't use a tool",
-        "running": "Using a tool"
+        "done": "Usou uma ferramenta",
+        "failed": "Não conseguiu usar uma ferramenta",
+        "running": "Usando uma ferramenta"
       },
       "git_change": {
-        "done": "Changed a code repository",
-        "failed": "Didn't change a code repository",
-        "running": "Changing a code repository"
+        "done": "Alterou um repositório de código",
+        "failed": "Não alterou um repositório de código",
+        "running": "Alterando um repositório de código"
       },
       "git_read": {
-        "done": "Looked at a code repository",
-        "failed": "Couldn't look at a code repository",
-        "running": "Looking at a code repository"
+        "done": "Viu um repositório de código",
+        "failed": "Não conseguiu ver um repositório de código",
+        "running": "Vendo um repositório de código"
       },
       "image_generate": {
-        "done": "Generated an image",
-        "failed": "Couldn't generate an image",
-        "running": "Generating an image"
+        "done": "Gerou uma imagem",
+        "failed": "Não conseguiu gerar uma imagem",
+        "running": "Gerando uma imagem"
       },
       "knowledge_search": {
         "done": "Buscared knowledge sources",
-        "failed": "Couldn't search knowledge sources",
+        "failed": "Não conseguiu pesquisar fontes de conhecimento",
         "running": "Buscaring knowledge sources"
       },
       "mcp": {
-        "done": "Used {{app}} ({{action}})",
-        "failed": "Didn't complete {{app}} ({{action}})",
-        "running": "Using {{app}} ({{action}})"
+        "done": "Usou {{app}} ({{action}})",
+        "failed": "Não concluiu {{app}} ({{action}})",
+        "running": "Usando {{app}} ({{action}})"
       },
       "mcp_draft": {
-        "done": "Drafted in {{app}}",
-        "failed": "Couldn't draft in {{app}}",
-        "running": "Drafting in {{app}}"
+        "done": "Rascunhou em {{app}}",
+        "failed": "Não conseguiu rascunhar em {{app}}",
+        "running": "Rascunhando em {{app}}"
       },
       "mcp_read": {
-        "done": "Read from {{app}}",
-        "failed": "Couldn't read from {{app}}",
-        "running": "Reading from {{app}}"
+        "done": "Leu de {{app}}",
+        "failed": "Não conseguiu ler de {{app}}",
+        "running": "Lendo de {{app}}"
       },
       "mcp_search": {
         "done": "Buscared {{app}}",
-        "failed": "Couldn't search {{app}}",
+        "failed": "Não conseguiu pesquisar em {{app}}",
         "running": "Buscaring {{app}}"
       },
       "mcp_send": {
-        "done": "Sent with {{app}}",
-        "failed": "Couldn't send with {{app}}",
+        "done": "Enviou com {{app}}",
+        "failed": "Não conseguiu enviar com {{app}}",
         "running": "Enviaring with {{app}}"
       },
       "memory_forget": {
-        "done": "Forgot a memory",
-        "failed": "Didn't forget a memory",
-        "running": "Forgetting a memory"
+        "done": "Esqueceu uma memória",
+        "failed": "Não esqueceu uma memória",
+        "running": "Esquecendo uma memória"
       },
       "memory_save": {
         "done": "Salvard to memory",
-        "failed": "Didn't save to memory",
-        "running": "Saving to memory"
+        "failed": "Não salvou na memória",
+        "running": "Salvando na memória"
       },
       "memory_search": {
         "done": "Buscared memory",
-        "failed": "Couldn't search memory",
+        "failed": "Não conseguiu pesquisar na memória",
         "running": "Buscaring memory"
       },
       "notes_read": {
-        "done": "Read notes",
-        "failed": "Couldn't read notes",
-        "running": "Reading notes"
+        "done": "Leu anotações",
+        "failed": "Não conseguiu ler anotações",
+        "running": "Lendo anotações"
       },
       "notes_write": {
         "done": "Salvard a note",
-        "failed": "Didn't save a note",
-        "running": "Saving a note"
+        "failed": "Não salvou uma anotação",
+        "running": "Salvando uma anotação"
       },
       "research_report": {
         "done": "Salvard a research report",
-        "failed": "Couldn't save the report",
-        "running": "Saving a research report"
+        "failed": "Não conseguiu salvar o relatório",
+        "running": "Salvando um relatório de pesquisa"
       },
       "schedule_create": {
         "done": "Criard a recurring task",
-        "failed": "Didn't create a recurring task",
-        "running": "Creating a recurring task"
+        "failed": "Não criou uma tarefa recorrente",
+        "running": "Criando uma tarefa recorrente"
       },
       "schedule_delete": {
         "done": "Excluird a recurring task",
-        "failed": "Didn't delete a recurring task",
-        "running": "Deleting a recurring task"
+        "failed": "Não excluiu uma tarefa recorrente",
+        "running": "Excluindo uma tarefa recorrente"
       },
       "schedule_list": {
-        "done": "Checked recurring tasks",
-        "failed": "Couldn't check recurring tasks",
-        "running": "Checking recurring tasks"
+        "done": "Verificou as tarefas recorrentes",
+        "failed": "Não conseguiu verificar as tarefas recorrentes",
+        "running": "Verificando as tarefas recorrentes"
       },
       "schedule_update": {
-        "done": "Changed a recurring task",
-        "failed": "Didn't change a recurring task",
-        "running": "Changing a recurring task"
+        "done": "Alterou uma tarefa recorrente",
+        "failed": "Não alterou uma tarefa recorrente",
+        "running": "Alterando uma tarefa recorrente"
       },
       "session_search": {
         "done": "Buscared past conversations",
-        "failed": "Couldn't search past conversations",
+        "failed": "Não conseguiu pesquisar conversas anteriores",
         "running": "Buscaring past conversations"
       },
       "shell": {
-        "done": "Ran a command",
-        "failed": "Didn't run a command",
+        "done": "Executou um comando",
+        "failed": "Não executou um comando",
         "running": "Executando a command"
       },
       "site_ledger": {
-        "done": "Used its list of sites",
-        "failed": "Couldn't use its list of sites",
-        "running": "Using its list of sites"
+        "done": "Usou sua lista de sites",
+        "failed": "Não conseguiu usar sua lista de sites",
+        "running": "Usando sua lista de sites"
       },
       "skill_look": {
-        "done": "Looked up a skill",
-        "failed": "Couldn't look up a skill",
-        "running": "Looking up a skill"
+        "done": "Consultou uma habilidade",
+        "failed": "Não conseguiu consultar uma habilidade",
+        "running": "Consultando uma habilidade"
       },
       "skill_write": {
-        "done": "Wrote a skill",
-        "failed": "Didn't write a skill",
-        "running": "Writing a skill"
+        "done": "Escreveu uma habilidade",
+        "failed": "Não escreveu uma habilidade",
+        "running": "Escrevendo uma habilidade"
       },
       "time_now": {
-        "done": "Checked the date and time",
-        "failed": "Couldn't check the date and time",
-        "running": "Checking the date and time"
+        "done": "Verificou a data e a hora",
+        "failed": "Não conseguiu verificar a data e a hora",
+        "running": "Verificando a data e a hora"
       },
       "todo": {
         "done": "Atualizard the plan",
-        "failed": "Couldn't update the plan",
-        "running": "Updating the plan"
+        "failed": "Não conseguiu atualizar o plano",
+        "running": "Atualizando o plano"
       },
       "wait": {
-        "done": "Waited",
-        "failed": "Couldn't wait",
+        "done": "Aguardou",
+        "failed": "Não conseguiu aguardar",
         "running": "Aguardando"
       },
       "web_read": {
-        "done": "Read a page",
-        "failed": "Couldn't read a page",
-        "running": "Reading a page"
+        "done": "Leu uma página",
+        "failed": "Não conseguiu ler uma página",
+        "running": "Lendo uma página"
       },
       "web_research": {
-        "done": "Researched a question",
-        "failed": "Couldn't research the question",
-        "running": "Researching a question"
+        "done": "Pesquisou uma pergunta",
+        "failed": "Não conseguiu pesquisar a pergunta",
+        "running": "Pesquisando uma pergunta"
       },
       "web_search": {
         "done": "Buscared the web",
-        "failed": "Couldn't search the web",
+        "failed": "Não conseguiu pesquisar na web",
         "running": "Buscaring the web"
       },
       "workflow": {
-        "done": "Ran a workflow",
-        "failed": "Didn't run a workflow",
+        "done": "Executou um fluxo de trabalho",
+        "failed": "Não executou um fluxo de trabalho",
         "running": "Executando a workflow"
       }
     },
@@ -2485,7 +2485,7 @@
     "deleteBody": "\"{{title}}\" and its messages will be permanently deleted, and it will no longer turn up in searches of past conversations. Isso não pode ser desfeito.",
     "deleteConfirm": "Excluir chat",
     "deleteTitle": "Excluir this chat?",
-    "empty": "Press “Nãovo chat” and write what you need. Your chats are saved here.",
+    "empty": "Pressione “Nova conversa” e escreva o que você precisa. Suas conversas ficam salvas aqui.",
     "emptyTitle": "Não chats yet",
     "loading": "Loading chats…",
     "menuLabel": "Chat options for {{title}}",
@@ -3761,7 +3761,7 @@
   },
   "help": {
     "center": {
-      "allDocs": "Abrir the full guide",
+      "allDocs": "Abrir o guia completo",
       "diag": {
         "copied": "Diagnostic info copied.",
         "copy": "Copiar",
@@ -3787,7 +3787,7 @@
       "title": "Ajuda"
     },
     "closePanel": "Fechar the side panel",
-    "contextMenu": "Abrir the menu of the focused item (like a right-click)",
+    "contextMenu": "Abrir o menu do item em foco (como um clique com o botão direito)",
     "dialogClose": "Fechar the dialog",
     "dialogFocus": "Move focus inside the dialog",
     "dictatePtt": "Hold the push-to-talk key to dictate, release to send (turn it on in Configurações > Voz)",
@@ -3808,7 +3808,7 @@
     "menuNav": "Move through popup menus",
     "messageSearch": "Buscar all messages",
     "messageSearchMove": "Mensagem search: move and open",
-    "newline": "Nãovo line",
+    "newline": "Nova linha",
     "openHelp": "Mostrar this list (when no text field has focus)",
     "palette": "Paleta de comandos",
     "paletteMove": "Paleta de comandos: move and run",
@@ -4096,7 +4096,7 @@
     "localProfile": "Instalared local model",
     "localUnavailable": "This daemon build has no local embedding support. The configuration can be saved; retrieval remains lexical until a build with local-embeddings is installed.",
     "model": "Embedding model",
-    "newName": "Nãovo source name",
+    "newName": "Nome da nova fonte",
     "noBot": "Criar a bot to add knowledge sources.",
     "noLocalProfiles": "Não local model profiles are installed on this host.",
     "path": "Path on the daemon host",
@@ -7031,23 +7031,23 @@
     "title": "Vault"
   },
   "voice": {
-    "auto": "Automatic (matches the app language)",
+    "auto": "Automático (segue o idioma do app)",
     "bot": {
-      "hint": "Applies to the read-aloud button for this bot, on this device.",
-      "preview": "Hello, this is my voice.",
+      "hint": "Aplica-se ao botão de ler em voz alta deste bot, neste dispositivo.",
+      "preview": "Olá, esta é a minha voz.",
       "title": "Voz for this bot",
       "useGlobal": "Same as in Configurações"
     },
     "call": {
       "approvalHint": "Aprovar or deny on the card in the chat. Approvals cannot be given by voice.",
       "cancel": "Cancelar",
-      "captions": "Captions",
+      "captions": "Legendas",
       "close": "Fechar",
-      "daemonUnavailable": "The voice service is unavailable. Reconnect the background service on this computer and try again; update it if voice is not supported.",
-      "end": "End call",
+      "daemonUnavailable": "O serviço de voz não está disponível. Reconecte o serviço em segundo plano neste computador e tente de novo; atualize-o se a voz não for compatível.",
+      "end": "Encerrar chamada",
       "geminiKeyMissing": "Adicionar a Gemini key in Configurações → Geral → Voz dictation, then try again.",
-      "holdToTalk": "Hold to talk",
-      "interrupt": "Interrupt",
+      "holdToTalk": "Segure para falar",
+      "interrupt": "Interromper",
       "micMuted": "Microfone muted",
       "micOn": "Microfone on",
       "micTimeout": "O microfone não respondeu. Permita o pedido de microfone. No Windows, em Configurações → Privacidade e segurança → Microfone, permita o acesso ao microfone e aos apps da área de trabalho e tente de novo.",
@@ -7058,30 +7058,30 @@
       "ownerRequired": "Owner authorization is missing. Abrir Praxi-Bot on this computer and reconnect the local background service, then try again.",
       "phase": {
         "approval": "Waiting for your approval",
-        "failed": "The call ended",
-        "hearing": "Listening to you…",
-        "listening": "Listening",
-        "speaking": "{{name}} is speaking",
+        "failed": "A chamada terminou",
+        "hearing": "Ouvindo você…",
+        "listening": "Ouvindo",
+        "speaking": "{{name}} está falando",
         "starting": "Iniciaring the microphone…",
-        "thinking": "{{name}} is thinking…"
+        "thinking": "{{name}} está pensando…"
       },
-      "pushToTalk": "Push to talk",
+      "pushToTalk": "Aperte para falar",
       "replyFailed": "The bot could not answer. Por favor, tente de novo.",
       "retry": "Tentar de novo",
-      "runActive": "A bot is running. Wait for it to finish, or stop it in the chat, then try voice chat again. The microphone is off.",
+      "runActive": "Um bot está em execução. Espere terminar ou pare-o no chat, depois tente a chamada de voz de novo. O microfone está desligado.",
       "serviceRefused": "The transcription service refused the request. Check the selected provider, access key, model and quota in Configurações → Geral → Voz dictation.",
-      "simulate": "Simulate speech (mock)",
+      "simulate": "Simular fala (teste)",
       "start": "Iniciar voice chat",
       "stepTimeout": "Iniciaring took too long, so the call was stopped. Check your internet connection and that the background service is running, then try again.",
       "title": "Voz call",
-      "transcribeFailed": "Could not transcribe that. Please say it again.",
+      "transcribeFailed": "Não foi possível transcrever isso. Fale de novo, por favor.",
       "unmute": "Ativar som microphone",
-      "unsupported": "This window cannot record audio.",
+      "unsupported": "Esta janela não consegue gravar áudio.",
       "wrongProvider": "Selecionar Gemini Live in Configurações → Geral → Voz dictation to use your Gemini key, or configure the selected Whisper service."
     },
-    "codeOmitted": "(code omitted)",
-    "description": "Reply voice and speed for the read-aloud button. Uses your system's speech engine.",
-    "dictate": "Dictate",
+    "codeOmitted": "(código omitido)",
+    "description": "Voz e velocidade da resposta para o botão de ler em voz alta. Usa o mecanismo de fala do seu sistema.",
+    "dictate": "Ditar",
     "dictateStop": "Parar and transcribe",
     "input": {
       "denied": {
@@ -7089,7 +7089,7 @@
         "mac": "Abrir System Configurações → Privacy & Security → Microphone and turn on Praxi-Bot. Then close and reopen Praxi-Bot and try again.",
         "windows": "Abrir Windows Configurações → Privacy & security → Microphone. Turn on Microphone access and Let desktop apps access your microphone. Then close and reopen Praxi-Bot and try again."
       },
-      "deniedTitle": "Praxi-Bot is not allowed to use the microphone.",
+      "deniedTitle": "O Praxi-Bot não tem permissão para usar o microfone.",
       "description": "Escolher your microphone, check that it works, and decide how recording starts and stops.",
       "mic": {
         "default": "Sistema default",
@@ -7099,20 +7099,20 @@
         "title": "Microfone",
         "unnamed": "Microfone {{n}}",
         "verdict": {
-          "good": "The microphone works.",
-          "quiet": "A very quiet sound was heard. Speak closer to the microphone or raise its volume.",
+          "good": "O microfone funciona.",
+          "quiet": "Um som muito baixo foi ouvido. Fale mais perto do microfone ou aumente o volume dele.",
           "silent": "Não sound was heard. Check that the right microphone is selected and not muted."
         }
       },
       "ptt": {
         "description": "Hold {{key}} to record and let go to send. Works while the Praxi-Bot window is in front. Desligado by default.",
-        "key": "Push-to-talk key",
-        "title": "Push-to-talk"
+        "key": "Tecla de aperte para falar",
+        "title": "Aperte para falar"
       },
-      "recording": "Recording",
-      "releaseToSend": "Release {{key}} to send",
+      "recording": "Gravando",
+      "releaseToSend": "Solte {{key}} para enviar",
       "silence": {
-        "description": "Recording that you started by clicking ends by itself after this much silence. With push-to-talk you decide when it ends.",
+        "description": "A gravação que você iniciou clicando termina sozinha depois desse tempo de silêncio. Com aperte para falar, você decide quando termina.",
         "off": "Desligado (click to stop)",
         "seconds": "After {{count}} segundos",
         "seconds_one": "After {{count}} segundo",
@@ -7123,29 +7123,29 @@
       "stopsOnSilence_one": "Parars after {{count}} second of silence",
       "stopsOnSilence_other": "Parars after {{count}} seconds of silence",
       "title": "Microfone and push-to-talk",
-      "unsupported": "This window cannot record audio, so there is nothing to set up here."
+      "unsupported": "Esta janela não consegue gravar áudio, então não há nada para configurar aqui."
     },
     "live": {
       "approvalHint": "Aprovar or deny on the card in the chat. Approvals cannot be given by voice.",
-      "blockedByCall": "End the voice call first, then press Talk.",
-      "blockedByLive": "Live voice is open. End it first to start a voice call.",
+      "blockedByCall": "Encerre a chamada de voz primeiro e depois pressione Falar.",
+      "blockedByLive": "A voz ao vivo está aberta. Encerre-a primeiro para iniciar uma chamada de voz.",
       "cancel": "Cancelar",
       "close": "Fechar",
-      "empty": "Say something to get started.",
-      "end": "End",
+      "empty": "Diga algo para começar.",
+      "end": "Encerrar",
       "micMuted": "Microfone muted",
       "micOn": "Microfone on",
       "mute": "Silenciar microphone",
       "notice": {
-        "busy": "Another live conversation is already open. End it first.",
-        "daemonUnavailable": "The voice service is unavailable. Reconnect the background service on this computer and try again.",
-        "dropped": "The connection was lost.",
-        "error": "The connection to the voice service was lost. The text so far is saved in the chat.",
-        "idle": "The conversation ended because nothing was said for a while. The text is saved in the chat.",
+        "busy": "Outra conversa ao vivo já está aberta. Encerre-a primeiro.",
+        "daemonUnavailable": "O serviço de voz não está disponível. Reconecte o serviço em segundo plano neste computador e tente de novo.",
+        "dropped": "A conexão foi perdida.",
+        "error": "A conexão com o serviço de voz foi perdida. O texto até agora foi salvo no chat.",
+        "idle": "A conversa terminou porque nada foi dito por um tempo. O texto foi salvo no chat.",
         "keyMissing": "Adicionar a Gemini key in Configurações → Geral → Voz dictation, then try again.",
-        "limit": "The conversation reached its time limit. The text is saved in the chat.",
+        "limit": "A conversa atingiu o limite de tempo. O texto foi salvo no chat.",
         "ownerRequired": "Owner authorization is missing. Abrir Praxi-Bot on this computer and reconnect the local background service, then try again.",
-        "runActive": "A bot is running. Wait for it to finish, or stop it in the chat, then press Talk. The microphone is off.",
+        "runActive": "Um bot está em execução. Espere terminar ou pare-o no chat, depois pressione Falar. O microfone está desligado.",
         "serviceFailed": "Google's voice service refused the request. Check the Gemini key and the live model in Configurações → Geral → Voz dictation.",
         "settingsInvalid": "The live voice settings are not valid. Check them in Configurações → Geral → Voz dictation.",
         "unavailable": "Live voice is not available in this background service. Atualizar Praxi-Bot and try again."
@@ -7153,20 +7153,20 @@
       "openSettings": "Abrir settings",
       "phase": {
         "approval": "Aguardando for your approval",
-        "ended": "The conversation ended",
-        "failed": "The conversation could not start",
-        "idle": "Live voice",
-        "listening": "Listening",
+        "ended": "A conversa terminou",
+        "failed": "A conversa não pôde começar",
+        "idle": "Voz ao vivo",
+        "listening": "Ouvindo",
         "reconnecting": "Ligadoe moment…",
-        "speaking": "{{name}} is speaking",
+        "speaking": "{{name}} está falando",
         "starting": "Conectando…",
-        "working": "{{name}} is working on it…"
+        "working": "{{name}} está trabalhando nisso…"
       },
       "retry": "Tentar de novo",
-      "saveFailed": "The conversation could not be saved to the chat.",
+      "saveFailed": "A conversa não pôde ser salva no chat.",
       "settings": {
-        "description": "Talk with your bot out loud, in real time, with Google's Gemini Live. Uses the Gemini key above.",
-        "keepAudio": "Keep the audio of live conversations on this computer",
+        "description": "Converse com seu bot em voz alta, em tempo real, com o Gemini Live do Google. Usa a chave do Gemini acima.",
+        "keepAudio": "Manter o áudio das conversas ao vivo neste computador",
         "keepAudioHint": "Desligado by default: audio only passes through memory and is never saved. The text of each conversation is added to the chat either way.",
         "model": "Live model",
         "title": "Live voice conversation",
@@ -7243,7 +7243,7 @@
       "description": "Where your recordings are transcribed: an OpenAI-compatible service (a cloud provider or a local whisper server).",
       "geminiKey": "Gemini API key",
       "geminiModel": "Gemini model",
-      "geminiPrivacy": "With Gemini Live your speech goes to Google, through the background service, only while you dictate or are in a voice call. The key stays in the secret store. Ligadoly the transcript is used; the model's own answer is ignored.",
+      "geminiPrivacy": "Com o Gemini Live, sua fala vai para o Google, por meio do serviço em segundo plano, apenas enquanto você dita por voz ou está em uma chamada de voz. A chave fica no cofre de segredos. Só a transcrição é usada; a resposta do próprio modelo é ignorada.",
       "key": "API key",
       "keyStored": "Key stored (type to replace)",
       "localPrivacy": "Your speech is turned into text on this computer and never leaves it. After a one-time model download no internet is needed.",
